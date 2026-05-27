@@ -1,9 +1,29 @@
 import json
+import re
 import logging
 from app.services.router import llm_router
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+# Patterns for simple messages that don't need deep cognitive analysis
+SIMPLE_MESSAGE_PATTERNS = [
+    r'^(hey|hi|hello|yo|sup|what\'?s? ?up|howdy|hola)[\.\!\?]*$',
+    r'^(thanks|thank you|thx|ty|thank u|tysm|thanks a lot|appreciate it)[\.\!\?]*$',
+    r'^(ok|okay|k|kk|okie|alright|aight|bet|copy|roger)[\.\!\?]*$',
+    r'^(yes|yeah|yep|yup|ya|yea|ye|nah|no|nope|nay)[\.\!\?]*$',
+    r'^(sure|cool|nice|great|awesome|dope|sweet|sick|lit|fire|based)[\.\!\?]*$',
+    r'^(lol|haha|lmao|hehe|rofl|xd|😂|💀|😭|🔥)[\.\!\?]*$',
+    r'^(got it|makes sense|i see|understood|noted|right|true|facts|fair)[\.\!\?]*$',
+    r'^(bye|goodbye|good night|gn|cya|see ya|later|peace|take care)[\.\!\?]*$',
+    r'^(hmm|hm|mhm|mmm|uh huh|ah|oh|ooh|wow|whoa|damn|bruh)[\.\!\?]*$',
+    r'^(good morning|good evening|gm|morning)[\.\!\?]*$',
+    r'^(idk|idc|nvm|nevermind|nothing|nm)[\.\!\?]*$',
+]
+SIMPLE_PATTERNS_COMPILED = [re.compile(p, re.IGNORECASE) for p in SIMPLE_MESSAGE_PATTERNS]
+
+# Maximum word count for a message to be considered "simple"
+MAX_SIMPLE_WORDS = 6
 
 ANALYZER_PROMPT = """You are the internal cognitive engine of an AI mentor. Your job is to deeply analyze the conversation state and decide HOW the AI should respond — not just what mode to use, but what emotional thread to follow and what the user actually needs right now.
 
@@ -107,7 +127,42 @@ Output your analysis strictly in the following JSON format:
 
 class CognitiveAnalyzer:
     @staticmethod
+    def should_skip_analysis(user_text: str, chat_history: list) -> bool:
+        """
+        Determines if a message is simple enough to skip the expensive 
+        cognitive analysis LLM call. Returns True for casual/short messages.
+        """
+        text = user_text.strip()
+        
+        # Check word count first
+        if len(text.split()) > MAX_SIMPLE_WORDS:
+            return False
+        
+        # Check against simple message patterns
+        for pattern in SIMPLE_PATTERNS_COMPILED:
+            if pattern.match(text):
+                return True
+        
+        return False
+
+    @staticmethod
     async def analyze_state(user_text: str, chat_history: list) -> dict:
+        # Check if we can skip the expensive analysis for simple messages
+        if CognitiveAnalyzer.should_skip_analysis(user_text, chat_history):
+            logger.info(f"Simple message detected ('{user_text[:30]}'), skipping deep cognitive analysis.")
+            return {
+                "is_thought_complete": True,
+                "user_intent": "simple conversational exchange",
+                "emotional_tone": "neutral / casual",
+                "emotional_intensity": "low",
+                "support_type_signal": "unclear",
+                "conversational_trajectory": "opening",
+                "recommended_mode": "casual_chat",
+                "mode_confidence": 0.95,
+                "follow_up_focus": "",
+                "internal_thought": "Simple message detected — skipping deep analysis to respond quickly."
+            }
+        
         try:
             # Format chat history for the analyzer (exclude the newest message if it's already there, but we pass it below)
             history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."

@@ -77,6 +77,17 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS response_feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    session_hash TEXT NOT NULL,
+                    user_message TEXT NOT NULL,
+                    ai_response TEXT NOT NULL,
+                    rating TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Migrations for existing databases
             try:
@@ -379,4 +390,67 @@ class MemoryManager:
                     LIMIT ?
                 )
             ''', (session_hash, session_hash, keep_recent))
+            conn.commit()
+
+    # --- Response Feedback Methods ---
+
+    def save_feedback(self, user_id: int, session_hash: str, user_message: str, ai_response: str, rating: str):
+        """Saves a thumbs up/down feedback rating for an AI response."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                INSERT INTO response_feedback (user_id, session_hash, user_message, ai_response, rating)
+                VALUES (?, ?, ?, ?, ?)
+            ''', (user_id, session_hash, user_message, ai_response, rating))
+            conn.commit()
+
+    def get_recent_feedback(self, user_id: int, rating: str = None, limit: int = 10) -> list:
+        """Retrieves recent feedback entries, optionally filtered by rating type."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            if rating:
+                cursor = conn.execute(
+                    "SELECT * FROM response_feedback WHERE user_id = ? AND rating = ? ORDER BY created_at DESC LIMIT ?",
+                    (user_id, rating, limit)
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT * FROM response_feedback WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (user_id, limit)
+                )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_feedback_stats(self, user_id: int) -> dict:
+        """Returns counts of thumbs up and thumbs down feedback for a user."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute(
+                "SELECT rating, COUNT(*) as count FROM response_feedback WHERE user_id = ? GROUP BY rating",
+                (user_id,)
+            )
+            stats = {"thumbs_up": 0, "thumbs_down": 0}
+            for row in cursor.fetchall():
+                if row[0] in stats:
+                    stats[row[0]] = row[1]
+            return stats
+
+    # --- Individual Memory CRUD Methods ---
+
+    def delete_memory(self, memory_id: int):
+        """Deletes a single memory item by its ID."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM user_memories WHERE id = ?", (memory_id,))
+            conn.commit()
+
+    def update_memory(self, memory_id: int, content: str, confidence: float = None):
+        """Updates the content (and optionally confidence) of a single memory item."""
+        with sqlite3.connect(self.db_path) as conn:
+            if confidence is not None:
+                conn.execute(
+                    "UPDATE user_memories SET content = ?, confidence = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (content, confidence, memory_id)
+                )
+            else:
+                conn.execute(
+                    "UPDATE user_memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (content, memory_id)
+                )
             conn.commit()

@@ -16,6 +16,19 @@ interface Message {
   thought?: string; // Optional thought process parsed from stream
 }
 
+interface MemoryItem {
+  id: number;
+  content: string;
+  confidence: number;
+  memory_type: string;
+}
+
+interface MemoryState {
+  stable: MemoryItem[];
+  dynamic: MemoryItem[];
+  pattern: MemoryItem[];
+}
+
 // Calculate the backend API base dynamically based on the current hostname
 const API_BASE = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
   ? 'http://localhost:8000'
@@ -41,6 +54,18 @@ export default function App() {
   // Renaming active chat session states
   const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
   const [editTitleValue, setEditTitleValue] = useState<string>('');
+
+  // Feedback (thumbs up/down) state
+  const [ratedMessages, setRatedMessages] = useState<Record<string, 'thumbs_up' | 'thumbs_down'>>({});
+
+  // Memory settings panel state
+  const [isMemoryPanelOpen, setIsMemoryPanelOpen] = useState<boolean>(false);
+  const [memories, setMemories] = useState<MemoryState>({ stable: [], dynamic: [], pattern: [] });
+  const [metaPrompt, setMetaPrompt] = useState<string>('');
+  const [interactionCount, setInteractionCount] = useState<number>(0);
+  const [editingMemoryId, setEditingMemoryId] = useState<number | null>(null);
+  const [editingMemoryContent, setEditingMemoryContent] = useState<string>('');
+  const [memoryCollapsedSections, setMemoryCollapsedSections] = useState<Record<string, boolean>>({});
 
   // Voice recording states
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -516,6 +541,182 @@ export default function App() {
     }));
   };
 
+  // ── Feedback Handlers ──────────────────────────────────────
+
+  const handleFeedback = async (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => {
+    const messages = currentSessionHash === 'temporary' ? tempHistory : history;
+    const aiMsg = messages[msgIndex];
+    if (!aiMsg || aiMsg.role !== 'ai') return;
+
+    // Find the preceding user message
+    let userMsg = '';
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        userMsg = messages[i].content;
+        break;
+      }
+    }
+
+    const ratingKey = `${currentSessionHash}-${msgIndex}`;
+
+    // If already rated the same, do nothing
+    if (ratedMessages[ratingKey] === rating) return;
+
+    setRatedMessages((prev) => ({ ...prev, [ratingKey]: rating }));
+
+    try {
+      await fetch(`${API_BASE}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          session_hash: currentSessionHash,
+          user_message: userMsg,
+          ai_response: aiMsg.content,
+          rating,
+        }),
+      });
+    } catch (err) {
+      console.error('Error submitting feedback:', err);
+    }
+  };
+
+  // ── Memory Panel Handlers ──────────────────────────────────
+
+  const fetchMemories = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setMemories(data.memories || { stable: [], dynamic: [], pattern: [] });
+        setMetaPrompt(data.meta_prompt || '');
+        setInteractionCount(data.interaction_count || 0);
+      }
+    } catch (err) {
+      console.error('Error fetching memories:', err);
+    }
+  };
+
+  const openMemoryPanel = () => {
+    fetchMemories();
+    setIsMemoryPanelOpen(true);
+  };
+
+  const handleDeleteMemory = async (memoryId: number) => {
+    try {
+      const response = await fetch(`${API_BASE}/api/memories/${memoryId}`, { method: 'DELETE' });
+      if (response.ok) {
+        // Remove from local state
+        setMemories((prev) => ({
+          stable: prev.stable.filter((m) => m.id !== memoryId),
+          dynamic: prev.dynamic.filter((m) => m.id !== memoryId),
+          pattern: prev.pattern.filter((m) => m.id !== memoryId),
+        }));
+      }
+    } catch (err) {
+      console.error('Error deleting memory:', err);
+    }
+  };
+
+  const handleUpdateMemory = async (memoryId: number) => {
+    if (!editingMemoryContent.trim()) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/memories/${memoryId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: editingMemoryContent.trim() }),
+      });
+      if (response.ok) {
+        setMemories((prev) => ({
+          stable: prev.stable.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m),
+          dynamic: prev.dynamic.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m),
+          pattern: prev.pattern.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m),
+        }));
+        setEditingMemoryId(null);
+        setEditingMemoryContent('');
+      }
+    } catch (err) {
+      console.error('Error updating memory:', err);
+    }
+  };
+
+  const handleSaveMetaPrompt = async () => {
+    try {
+      await fetch(`${API_BASE}/api/profile/meta?user_id=${userId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ meta_prompt: metaPrompt }),
+      });
+    } catch (err) {
+      console.error('Error saving meta prompt:', err);
+    }
+  };
+
+  const toggleMemorySection = (section: string) => {
+    setMemoryCollapsedSections((prev) => ({ ...prev, [section]: !prev[section] }));
+  };
+
+  const renderMemorySection = (title: string, type: string, items: MemoryItem[], icon: string) => (
+    <div className="memory-section" key={type}>
+      <div className="memory-section-header" onClick={() => toggleMemorySection(type)}>
+        <span className="memory-section-icon">{icon}</span>
+        <span className="memory-section-title">{title}</span>
+        <span className="memory-section-count">{items.length}</span>
+        <span className={`memory-section-arrow ${memoryCollapsedSections[type] ? '' : 'open'}`}>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+            <path d="m6 9 6 6 6-6"/>
+          </svg>
+        </span>
+      </div>
+      {!memoryCollapsedSections[type] && (
+        <div className="memory-section-items">
+          {items.length === 0 ? (
+            <div className="memory-empty">No memories in this category yet.</div>
+          ) : (
+            items.map((m) => (
+              <div key={m.id} className="memory-item">
+                {editingMemoryId === m.id ? (
+                  <div className="memory-edit-row">
+                    <input
+                      type="text"
+                      className="memory-edit-input"
+                      value={editingMemoryContent}
+                      onChange={(e) => setEditingMemoryContent(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleUpdateMemory(m.id);
+                        if (e.key === 'Escape') { setEditingMemoryId(null); setEditingMemoryContent(''); }
+                      }}
+                      autoFocus
+                    />
+                    <button className="memory-action-btn save" onClick={() => handleUpdateMemory(m.id)} title="Save">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                    <button className="memory-action-btn cancel" onClick={() => { setEditingMemoryId(null); setEditingMemoryContent(''); }} title="Cancel">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="memory-item-content">{m.content}</div>
+                    <div className="memory-item-meta">
+                      <span className="memory-confidence" title="Confidence">{Math.round(m.confidence * 100)}%</span>
+                      <button className="memory-action-btn edit" onClick={() => { setEditingMemoryId(m.id); setEditingMemoryContent(m.content); }} title="Edit">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                      </button>
+                      <button className="memory-action-btn delete" onClick={() => handleDeleteMemory(m.id)} title="Delete">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   // Simple, robust inline-code / block-code Markdown parsing
   const parseMarkdown = (text: string) => {
     if (!text) return null;
@@ -661,7 +862,64 @@ export default function App() {
             </div>
           ))}
         </div>
+
+        {/* Memory Settings Button */}
+        <div className="sidebar-footer">
+          <button className="memory-settings-btn" onClick={openMemoryPanel}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+            </svg>
+            Memory & Settings
+          </button>
+        </div>
       </aside>
+
+      {/* Memory Settings Panel Overlay */}
+      {isMemoryPanelOpen && (
+        <div className="memory-panel-overlay" onClick={() => setIsMemoryPanelOpen(false)}>
+          <div className="memory-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="memory-panel-header">
+              <h2 className="memory-panel-title">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Z"/>
+                  <path d="M12 16v-4"/>
+                  <path d="M12 8h.01"/>
+                </svg>
+                Memory Bank
+              </h2>
+              <span className="memory-interaction-count">{interactionCount} interactions</span>
+              <button className="memory-close-btn" onClick={() => setIsMemoryPanelOpen(false)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
+
+            {/* Adaptive Style Notes */}
+            <div className="memory-meta-section">
+              <label className="memory-meta-label">Adaptive Style Notes</label>
+              <p className="memory-meta-desc">How the AI adjusts its communication style based on your interactions.</p>
+              <textarea
+                className="memory-meta-textarea"
+                value={metaPrompt}
+                onChange={(e) => setMetaPrompt(e.target.value)}
+                rows={4}
+                placeholder="No style notes learned yet..."
+              />
+              <button className="memory-save-btn" onClick={handleSaveMetaPrompt}>Save Notes</button>
+            </div>
+
+            {/* Memory Sections */}
+            <div className="memory-sections-container">
+              {renderMemorySection('Core Context', 'stable', memories.stable, '🧠')}
+              {renderMemorySection('Current Situation', 'dynamic', memories.dynamic, '🎯')}
+              {renderMemorySection('Communication Patterns', 'pattern', memories.pattern, '💬')}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Chat Workspace */}
       <main className="chat-space">
@@ -773,6 +1031,31 @@ export default function App() {
                       </div>
                     )}
                     {parseMarkdown(msg.content)}
+                    {/* Thumbs Up / Thumbs Down Feedback */}
+                    {msg.role === 'ai' && currentSessionHash !== 'temporary' && (
+                      <div className="feedback-row">
+                        <button
+                          className={`feedback-btn up ${ratedMessages[`${currentSessionHash}-${index}`] === 'thumbs_up' ? 'active' : ''}`}
+                          onClick={() => handleFeedback(index, 'thumbs_up')}
+                          title="Good response"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M7 10v12"/>
+                            <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/>
+                          </svg>
+                        </button>
+                        <button
+                          className={`feedback-btn down ${ratedMessages[`${currentSessionHash}-${index}`] === 'thumbs_down' ? 'active' : ''}`}
+                          onClick={() => handleFeedback(index, 'thumbs_down')}
+                          title="Bad response"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M17 14V2"/>
+                            <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/>
+                          </svg>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

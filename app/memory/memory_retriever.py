@@ -46,6 +46,19 @@ def format_memories_for_prompt(user_id: int, memory_manager: MemoryManager) -> s
         for s in summaries:
             formatted += f"- {s['summary']}\n"
     
+    # Include response preference examples from feedback
+    try:
+        liked_responses = memory_manager.get_recent_feedback(user_id, rating="thumbs_up", limit=5)
+        if liked_responses:
+            formatted += "\nRESPONSE STYLE PREFERENCES (examples of responses the user liked):\n"
+            for fb in liked_responses:
+                # Truncate long responses to keep prompt manageable
+                ai_snippet = fb["ai_response"][:200] + "..." if len(fb["ai_response"]) > 200 else fb["ai_response"]
+                formatted += f"- When asked \"{fb['user_message'][:80]}\", they liked: \"{ai_snippet}\"\n"
+            formatted += "Aim to match this style and tone in your responses.\n"
+    except Exception:
+        pass  # Don't break the prompt if feedback retrieval fails
+    
     formatted += "\nUse this context naturally. Don't reference it explicitly or quiz the user about it. Let it inform your responses without being obvious about it."
     
     return formatted

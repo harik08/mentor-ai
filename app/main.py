@@ -12,6 +12,7 @@ from app.memory.memory_manager import MemoryManager
 from app.memory.memory_retriever import format_memories_for_prompt
 from app.memory.vector_store import VectorMemoryManager
 from app.scheduler.summarization_scheduler import start_summarization_scheduler
+from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.services.router import llm_router
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.services.cognitive_analyzer import CognitiveAnalyzer
@@ -33,14 +34,19 @@ async def lifespan(app: FastAPI):
     summarization_task = start_summarization_scheduler(memory_manager)
     logger.info("Background summarization scheduler started.")
     
+    # Start the background memory consolidation scheduler
+    consolidation_task = start_consolidation_scheduler(memory_manager)
+    logger.info("Background memory consolidation scheduler started.")
+    
     yield  # The app is running
     
     # Shutdown actions
     logger.info("Shutting down FastAPI application...")
     
-    # Cancel the summarization scheduler
+    # Cancel background schedulers
     summarization_task.cancel()
-    logger.info("Summarization scheduler stopped.")
+    consolidation_task.cancel()
+    logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
 app = FastAPI(
@@ -76,6 +82,20 @@ class ChatStreamRequest(BaseModel):
     session_hash: str
     message: str
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
+
+class FeedbackRequest(BaseModel):
+    user_id: int = 12345
+    session_hash: str
+    user_message: str
+    ai_response: str
+    rating: str  # "thumbs_up" or "thumbs_down"
+
+class MemoryUpdateRequest(BaseModel):
+    content: str
+    confidence: Optional[float] = None
+
+class MetaUpdateRequest(BaseModel):
+    meta_prompt: str
 
 # --- REST Endpoints ---
 
@@ -244,6 +264,81 @@ async def chat_stream(req: ChatStreamRequest):
         logger.error(f"Error starting chat stream: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+
+# --- Feedback Endpoints ---
+
+@app.post("/api/feedback")
+async def submit_feedback(req: FeedbackRequest):
+    """Saves a thumbs up/down feedback rating for an AI response."""
+    try:
+        if req.rating not in ("thumbs_up", "thumbs_down"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rating must be 'thumbs_up' or 'thumbs_down'")
+        memory_manager.save_feedback(req.user_id, req.session_hash, req.user_message, req.ai_response, req.rating)
+        return {"status": "ok"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error saving feedback: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.get("/api/feedback/stats")
+async def get_feedback_stats(user_id: int = 12345):
+    """Returns feedback statistics for the user."""
+    try:
+        stats = memory_manager.get_feedback_stats(user_id)
+        return stats
+    except Exception as e:
+        logger.error(f"Error fetching feedback stats: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# --- Memory Management Endpoints ---
+
+@app.get("/api/memories")
+async def get_memories(user_id: int = 12345):
+    """Retrieves all structured memories and adaptive style notes for the user."""
+    try:
+        memories = memory_manager.get_user_memories(user_id)
+        profile = memory_manager.get_user_profile(user_id)
+        return {
+            "memories": memories,
+            "meta_prompt": profile.get("meta_prompt", ""),
+            "interaction_count": profile.get("interaction_count", 0)
+        }
+    except Exception as e:
+        logger.error(f"Error fetching memories: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.delete("/api/memories/{memory_id}")
+async def delete_memory(memory_id: int):
+    """Deletes a specific memory item by ID."""
+    try:
+        memory_manager.delete_memory(memory_id)
+        return {"status": "ok", "deleted_id": memory_id}
+    except Exception as e:
+        logger.error(f"Error deleting memory {memory_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.put("/api/memories/{memory_id}")
+async def update_memory(memory_id: int, req: MemoryUpdateRequest):
+    """Updates a specific memory item's content and optionally confidence."""
+    try:
+        memory_manager.update_memory(memory_id, req.content, req.confidence)
+        return {"status": "ok", "updated_id": memory_id}
+    except Exception as e:
+        logger.error(f"Error updating memory {memory_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.put("/api/profile/meta")
+async def update_meta_prompt(req: MetaUpdateRequest, user_id: int = 12345):
+    """Updates the adaptive style notes (meta_prompt) for the user."""
+    try:
+        memory_manager.update_user_profile(user_id, req.meta_prompt)
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Error updating meta prompt: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# --- Audio Transcription ---
 
 @app.post("/api/audio/transcribe")
 async def transcribe_audio(file: UploadFile = File(...)):
