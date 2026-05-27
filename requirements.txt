@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+litellm
+python-dotenv
+pydantic
+pydantic-settings
+langchain
+langchain-community
+chromadb
+sentence-transformers
+langchain-chroma

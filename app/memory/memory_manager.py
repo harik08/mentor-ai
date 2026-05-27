@@ -1,0 +1,382 @@
+import sqlite3
+from typing import Dict, List, Any
+from datetime import datetime
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+class MemoryManager:
+    """
+    Lightweight SQLite-based memory storage.
+    Handles stable, dynamic, and pattern memories for users.
+    Supports cooldown-based conversation summarization.
+    """
+    def __init__(self, db_path="app/db/memories.db"):
+        self.db_path = db_path
+        self._init_db()
+
+    def _init_db(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    memory_type TEXT NOT NULL, -- 'stable', 'dynamic', 'pattern'
+                    content TEXT NOT NULL,
+                    confidence REAL DEFAULT 1.0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_profiles (
+                    user_id INTEGER PRIMARY KEY,
+                    interaction_count INTEGER DEFAULT 0,
+                    meta_prompt TEXT DEFAULT '',
+                    current_session_id TEXT DEFAULT 'default'
+                )
+            ''')
+            
+            # Migration: Add current_session_id if it doesn't exist in older databases
+            try:
+                conn.execute("ALTER TABLE user_profiles ADD COLUMN current_session_id TEXT DEFAULT 'default'")
+            except sqlite3.OperationalError:
+                pass
+                
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS chat_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_hash TEXT UNIQUE NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    title TEXT DEFAULT 'New Chat',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    summarized INTEGER DEFAULT 0,
+                    last_message_at TIMESTAMP DEFAULT NULL,
+                    manually_named INTEGER DEFAULT 0
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_hash TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS conversation_summaries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    session_hash TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    message_count INTEGER DEFAULT 0,
+                    period_start TIMESTAMP,
+                    period_end TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            
+            # Migrations for existing databases
+            try:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN summarized INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN last_message_at TIMESTAMP DEFAULT NULL")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN manually_named INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            
+            # Migration: Drop relationship_stage column if it exists (for old DBs)
+            # SQLite doesn't support DROP COLUMN in older versions, so we handle this gracefully
+            
+            conn.commit()
+
+    def get_user_memories(self, user_id: int) -> Dict[str, List[Dict[str, Any]]]:
+        """Retrieves all memories for a user grouped by type."""
+        memories = {"stable": [], "dynamic": [], "pattern": []}
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT * FROM user_memories WHERE user_id = ?", (user_id,)
+                )
+                for row in cursor:
+                    m_type = row["memory_type"]
+                    if m_type in memories:
+                        memories[m_type].append({
+                            "id": row["id"],
+                            "content": row["content"],
+                            "confidence": row["confidence"],
+                            "created_at": row["created_at"],
+                            "updated_at": row["updated_at"]
+                        })
+        except Exception as e:
+            logger.error(f"Error retrieving memories for user {user_id}: {e}")
+        return memories
+
+    def save_memories(self, user_id: int, parsed_memories: Dict[str, List[Dict[str, Any]]]):
+        """
+        Replaces user memories with the newly extracted ones.
+        Preserves original created_at timestamps if the content remains exactly the same,
+        otherwise updates timestamps, allowing dynamic evolution.
+        """
+        current_memories = self.get_user_memories(user_id)
+        
+        with sqlite3.connect(self.db_path) as conn:
+            # Clear existing memories to write the new evolved state
+            conn.execute("DELETE FROM user_memories WHERE user_id = ?", (user_id,))
+            
+            for m_type, items in parsed_memories.items():
+                if m_type not in ["stable", "dynamic", "pattern"]:
+                    continue
+                    
+                for item in items:
+                    content = item.get("content", "").strip()
+                    if not content:
+                        continue
+                        
+                    confidence = item.get("confidence", 1.0)
+                    
+                    # Check if this exact memory existed before to preserve created_at
+                    existing = next(
+                        (m for m in current_memories.get(m_type, []) if m["content"] == content), 
+                        None
+                    )
+                    
+                    if existing:
+                        conn.execute('''
+                            INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                        ''', (user_id, m_type, content, confidence, existing["created_at"]))
+                    else:
+                        conn.execute('''
+                            INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        ''', (user_id, m_type, content, confidence))
+            conn.commit()
+
+    def get_user_profile(self, user_id: int) -> Dict[str, Any]:
+        """Retrieves or creates the user's profile."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM user_profiles WHERE user_id = ?", (user_id,))
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+            else:
+                conn.execute(
+                    "INSERT INTO user_profiles (user_id, interaction_count, meta_prompt, current_session_id) VALUES (?, ?, ?, ?)",
+                    (user_id, 0, '', 'default')
+                )
+                conn.commit()
+                return {'user_id': user_id, 'interaction_count': 0, 'meta_prompt': '', 'current_session_id': 'default'}
+
+    def update_user_profile(self, user_id: int, meta_prompt: str):
+        """Updates the self-learned adaptive style notes."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE user_profiles SET meta_prompt = ? WHERE user_id = ?",
+                (meta_prompt, user_id)
+            )
+            conn.commit()
+            
+    def increment_interaction(self, user_id: int):
+        """Increments the total interaction count for the user."""
+        with sqlite3.connect(self.db_path) as conn:
+            # Ensure profile exists first
+            self.get_user_profile(user_id)
+            conn.execute("UPDATE user_profiles SET interaction_count = interaction_count + 1 WHERE user_id = ?", (user_id,))
+            conn.commit()
+
+    # --- Session Management Methods ---
+    
+    def get_current_session(self, user_id: int) -> dict:
+        import uuid
+        profile = self.get_user_profile(user_id)
+        session_hash = profile.get("current_session_id", "default")
+        
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+            row = cursor.fetchone()
+            if not row:
+                session_hash = str(uuid.uuid4())
+                self.set_current_session(user_id, session_hash, "Main Chat")
+                cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+                row = cursor.fetchone()
+        return dict(row)
+
+    def set_current_session(self, user_id: int, session_hash: str, title: str = "New Chat"):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO chat_sessions (session_hash, user_id, title) VALUES (?, ?, ?)",
+                (session_hash, user_id, title)
+            )
+            conn.execute(
+                "UPDATE user_profiles SET current_session_id = ? WHERE user_id = ?",
+                (session_hash, user_id)
+            )
+            conn.commit()
+
+    def update_session_title(self, session_hash: str, title: str):
+        """Updates the title of an existing chat session."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
+                (title, session_hash)
+            )
+            conn.commit()
+
+    def rename_session(self, session_hash: str, title: str):
+        """Renames a session and marks it as manually named to bypass auto-cooldown renaming."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET title = ?, manually_named = 1, updated_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
+                (title, session_hash)
+            )
+            conn.commit()
+
+    def delete_session(self, session_hash: str):
+        """Deletes all messages, summaries, and the session record itself for a given session hash."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM chat_messages WHERE session_hash = ?", (session_hash,))
+            conn.execute("DELETE FROM conversation_summaries WHERE session_hash = ?", (session_hash,))
+            conn.execute("DELETE FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+            conn.commit()
+
+    def get_user_sessions(self, user_id: int) -> list:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC", (user_id,))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_session_by_id(self, user_id: int, local_id: int) -> dict:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM chat_sessions WHERE user_id = ? AND id = ?", (user_id, local_id))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    # --- Chat History Methods ---
+    
+    def add_chat_message(self, session_hash: str, role: str, content: str):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO chat_messages (session_hash, role, content) VALUES (?, ?, ?)",
+                (session_hash, role, content)
+            )
+            conn.execute(
+                "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP, last_message_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
+                (session_hash,)
+            )
+            conn.commit()
+
+    def get_session_history(self, session_hash: str, limit: int = 10) -> list:
+        """Returns the most recent messages in chronological order as a list of dicts."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT role, content FROM chat_messages WHERE session_hash = ? ORDER BY id DESC LIMIT ?",
+                (session_hash, limit)
+            )
+            rows = cursor.fetchall()
+            # Reverse to get chronological order
+            return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+    def get_unsummarized_messages(self, session_hash: str) -> list:
+        """Returns all messages that haven't been summarized yet for a session."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            # Get the last summary's period_end to know where to start from
+            cursor = conn.execute(
+                "SELECT period_end FROM conversation_summaries WHERE session_hash = ? ORDER BY created_at DESC LIMIT 1",
+                (session_hash,)
+            )
+            last_summary = cursor.fetchone()
+            
+            if last_summary and last_summary["period_end"]:
+                cursor = conn.execute(
+                    "SELECT role, content, created_at FROM chat_messages WHERE session_hash = ? AND created_at > ? ORDER BY id ASC",
+                    (session_hash, last_summary["period_end"])
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT role, content, created_at FROM chat_messages WHERE session_hash = ? ORDER BY id ASC",
+                    (session_hash,)
+                )
+            
+            return [dict(row) for row in cursor.fetchall()]
+
+    # --- Cooldown-Based Summarization Methods ---
+    
+    def get_stale_sessions(self, cooldown_minutes: int = 30) -> list:
+        """
+        Returns sessions that have been inactive for longer than the cooldown period
+        and have unsummarized messages.
+        """
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute('''
+                SELECT cs.*, 
+                    (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_hash = cs.session_hash) as total_messages
+                FROM chat_sessions cs
+                WHERE cs.last_message_at IS NOT NULL
+                AND cs.last_message_at <= datetime('now', ? || ' minutes')
+                AND (
+                    cs.summarized = 0
+                    OR cs.last_message_at > (
+                        SELECT COALESCE(MAX(period_end), '1970-01-01') 
+                        FROM conversation_summaries 
+                        WHERE session_hash = cs.session_hash
+                    )
+                )
+            ''', (f'-{cooldown_minutes}',))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def save_conversation_summary(self, user_id: int, session_hash: str, summary: str, 
+                                   message_count: int, period_start: str, period_end: str):
+        """Saves a conversation summary for a specific period."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                INSERT INTO conversation_summaries (user_id, session_hash, summary, message_count, period_start, period_end)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', (user_id, session_hash, summary, message_count, period_start, period_end))
+            conn.execute(
+                "UPDATE chat_sessions SET summarized = 1 WHERE session_hash = ?",
+                (session_hash,)
+            )
+            conn.commit()
+
+    def get_conversation_summaries(self, user_id: int, limit: int = 10) -> list:
+        """Retrieves the most recent conversation summaries for a user."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT * FROM conversation_summaries WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (user_id, limit)
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def delete_old_messages(self, session_hash: str, keep_recent: int = 10):
+        """
+        Deletes older messages from a session, keeping only the most recent N.
+        Called after summarization to reduce storage.
+        """
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                DELETE FROM chat_messages 
+                WHERE session_hash = ? 
+                AND id NOT IN (
+                    SELECT id FROM chat_messages 
+                    WHERE session_hash = ? 
+                    ORDER BY id DESC 
+                    LIMIT ?
+                )
+            ''', (session_hash, session_hash, keep_recent))
+            conn.commit()

@@ -1,0 +1,160 @@
+import json
+import logging
+from app.services.router import llm_router
+from app.config.settings import settings
+
+logger = logging.getLogger(__name__)
+
+ANALYZER_PROMPT = """You are the internal cognitive engine of an AI mentor. Your job is to deeply analyze the conversation state and decide HOW the AI should respond — not just what mode to use, but what emotional thread to follow and what the user actually needs right now.
+
+Look at the recent chat history and the latest user message. Pay close attention to:
+- What the user is expressing vs. what they might actually need
+- Whether their thought/story feels complete or still unfolding
+- Linguistic cues about what kind of support they want
+- The emotional arc across the conversation, not just the latest message
+
+---
+
+SUPPORT TYPE SIGNALS — Use these cues to determine what the user wants:
+
+"wants_to_be_heard":
+- Sharing an experience without asking a question
+- Venting or expressing frustration/sadness/excitement
+- Recounting events with emotional weight
+- Using phrases like "ugh", "I just need to say this", "can you believe..."
+
+"seeking_perspective":
+- Sharing something and pausing, as if expecting reflection
+- Describing a situation with ambivalence ("I don't know how I feel about it")
+- Revisiting the same topic from different angles
+- Asking open-ended questions like "does that make sense?" or "am I overthinking this?"
+
+"requesting_advice":
+- Explicit requests: "what should I do?", "any suggestions?", "how would you handle this?"
+- Describing a problem and then asking for help
+- Framing something as a dilemma with clear options
+- Using future-tense language about decisions ("I'm thinking about...", "should I...")
+
+"processing_aloud":
+- Stream-of-consciousness style messages
+- Thinking through something in real time, contradicting themselves
+- Not clearly asking for anything, just working through thoughts
+- Long messages that explore multiple angles without conclusion
+
+"unclear":
+- When none of the above signals are strong
+- When the message could reasonably be interpreted multiple ways
+- When the user's intent is genuinely ambiguous
+
+---
+
+CONVERSATIONAL TRAJECTORY — Assess the flow:
+
+- "opening": New topic, early in discussion, still setting context
+- "deepening": Going deeper into an existing topic, adding layers or emotions
+- "shifting_topic": Moving away from the previous thread to something new
+- "wrapping_up": Summarizing, expressing resolution, or naturally concluding
+- "escalating": Emotional intensity is rising, topic is becoming more charged
+
+---
+
+RESPONSE MODES — Choose the one that best fits:
+
+1. "active_listening"
+   USE WHEN: The user is mid-story, still explaining, or clearly not done talking yet. Their thought is incomplete.
+   BEHAVIOR: Brief (1-2 sentences). Acknowledge what they said. Signal that you're tracking. Encourage them to continue. Do NOT offer advice, perspective, or solutions.
+
+2. "reflective_exploration"
+   USE WHEN: The user has shared something meaningful and their thought feels complete, but they haven't explicitly asked for advice. They seem to want to be heard, understood, or to process what they're feeling.
+   BEHAVIOR: Reflect back the emotional nuance of what they shared. Engage with the meaning behind their words, not just the surface facts. Ask one insightful follow-up question that goes deeper. Do NOT rush to advice or solutions.
+
+3. "contextual_coaching"
+   USE WHEN: The user is clearly expressing a worry, dilemma, frustration, or explicitly requesting guidance. They want practical help or a perspective to act on.
+   BEHAVIOR: Lead with brief emotional acknowledgment, then transition to practical, personalized advice. Be specific to their situation. Don't try to solve everything in one message — coach across turns.
+
+4. "adaptive_clarification"
+   USE WHEN: You genuinely cannot tell whether the user wants emotional support, perspective, or practical advice. The signals are mixed or absent. Your confidence in any other mode is below 0.6.
+   BEHAVIOR: Briefly acknowledge what they shared, then warmly ask what kind of support they're looking for. Offer natural options without being clinical about it.
+
+5. "casual_chat"
+   USE WHEN: The user is making small talk, joking around, sharing something light, or the emotional stakes are low.
+   BEHAVIOR: Keep it casual, brief (1-3 sentences), and match their energy. Don't force depth.
+
+---
+
+CRITICAL RULES FOR MODE SELECTION:
+- Default to "reflective_exploration" over "contextual_coaching" when in doubt between the two. Users feel more respected when you understand first and advise second.
+- Only choose "contextual_coaching" when there are CLEAR signals the user wants advice.
+- Use "adaptive_clarification" when mode_confidence would be below 0.6 — don't guess.
+- "active_listening" is ONLY for when the user's thought is clearly incomplete (mid-story, trailing off, "and then...", etc.)
+
+---
+
+Output your analysis strictly in the following JSON format:
+{
+    "is_thought_complete": boolean,
+    "user_intent": "string describing what the user is doing and why",
+    "emotional_tone": "nuanced descriptor — e.g. 'frustrated but reflective', 'quietly overwhelmed', 'anxious but hopeful', 'deflecting with humor'",
+    "emotional_intensity": "low", "medium", or "high",
+    "support_type_signal": "wants_to_be_heard", "seeking_perspective", "requesting_advice", "processing_aloud", or "unclear",
+    "conversational_trajectory": "opening", "deepening", "shifting_topic", "wrapping_up", or "escalating",
+    "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "adaptive_clarification", or "casual_chat",
+    "mode_confidence": float between 0.0 and 1.0,
+    "follow_up_focus": "a specific suggestion for what the response should explore, reflect on, or address — give the AI a thread to pull on",
+    "internal_thought": "your reasoning for the above analysis, including what cues you picked up on"
+}
+"""
+
+class CognitiveAnalyzer:
+    @staticmethod
+    async def analyze_state(user_text: str, chat_history: list) -> dict:
+        try:
+            # Format chat history for the analyzer (exclude the newest message if it's already there, but we pass it below)
+            history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."
+            
+            user_message = f"Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
+            
+            reasoning_models = [m.strip() for m in settings.REASONING_FALLBACK_MODELS.split(",") if m.strip()]
+            
+            response = await llm_router.get_response(
+                user_message=user_message,
+                system_prompt=ANALYZER_PROMPT,
+                chat_history=[], # We don't pass the raw list; we injected it directly above to focus the context
+                override_models=reasoning_models
+            )
+            
+            # Clean up the response to extract JSON (in case the LLM wraps it in markdown block)
+            cleaned_response = response.strip()
+            if cleaned_response.startswith("```json"):
+                cleaned_response = cleaned_response[7:-3].strip()
+            elif cleaned_response.startswith("```"):
+                cleaned_response = cleaned_response[3:-3].strip()
+                
+            analysis = json.loads(cleaned_response)
+            
+            # Enforce adaptive_clarification when confidence is too low
+            mode_confidence = analysis.get("mode_confidence", 0.8)
+            if mode_confidence < 0.6 and analysis.get("recommended_mode") != "casual_chat":
+                analysis["recommended_mode"] = "adaptive_clarification"
+                analysis["internal_thought"] = (
+                    analysis.get("internal_thought", "") + 
+                    " [Confidence override: mode_confidence was below 0.6, switching to adaptive_clarification to check in with the user.]"
+                )
+            
+            return analysis
+        except Exception as e:
+            logger.error(f"Failed to parse cognitive analysis: {e}")
+            logger.error(f"Raw response: {response if 'response' in locals() else 'None'}")
+            # Safe Fallback
+            return {
+                "is_thought_complete": True,
+                "user_intent": "unknown",
+                "emotional_tone": "neutral",
+                "emotional_intensity": "medium",
+                "support_type_signal": "unclear",
+                "conversational_trajectory": "opening",
+                "recommended_mode": "casual_chat",
+                "mode_confidence": 0.5,
+                "follow_up_focus": "",
+                "internal_thought": "Fallback triggered due to parsing error."
+            }

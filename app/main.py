@@ -1,0 +1,285 @@
+from fastapi import FastAPI, HTTPException, status, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from contextlib import asynccontextmanager
+from pydantic import BaseModel
+from typing import Optional, List, Dict
+import uuid
+from datetime import datetime
+
+from app.utils.logger import get_logger
+from app.memory.memory_manager import MemoryManager
+from app.memory.memory_retriever import format_memories_for_prompt
+from app.memory.vector_store import VectorMemoryManager
+from app.scheduler.summarization_scheduler import start_summarization_scheduler
+from app.services.router import llm_router
+from app.prompts.dynamic_prompt import generate_dynamic_prompt
+from app.services.cognitive_analyzer import CognitiveAnalyzer
+from app.services.groq_service import groq_service
+from app.config.settings import settings
+
+logger = get_logger(__name__)
+
+# Initialize memory managers globally
+memory_manager = MemoryManager()
+vector_memory = VectorMemoryManager()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup actions
+    logger.info("Starting FastAPI application...")
+    
+    # Start the background summarization scheduler
+    summarization_task = start_summarization_scheduler(memory_manager)
+    logger.info("Background summarization scheduler started.")
+    
+    yield  # The app is running
+    
+    # Shutdown actions
+    logger.info("Shutting down FastAPI application...")
+    
+    # Cancel the summarization scheduler
+    summarization_task.cancel()
+    logger.info("Summarization scheduler stopped.")
+
+# Initialize FastAPI app with the lifespan context manager
+app = FastAPI(
+    title="AI Mentor Backend",
+    description="REST Backend system for the personal AI mentor React Web Chat",
+    lifespan=lifespan
+)
+
+# CORS middleware configuration
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # React app runs on http://localhost:5173
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# --- Request/Response Schemas ---
+
+class SessionCreateRequest(BaseModel):
+    user_id: int = 12345
+    title: Optional[str] = None
+
+class SessionRenameRequest(BaseModel):
+    title: str
+
+class SwitchSessionRequest(BaseModel):
+    user_id: int = 12345
+    session_hash: str
+
+class ChatStreamRequest(BaseModel):
+    user_id: int = 12345
+    session_hash: str
+    message: str
+    chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
+
+# --- REST Endpoints ---
+
+@app.get("/")
+async def root():
+    return {
+        "status": "AI Mentor Backend is running"
+    }
+
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"}
+
+@app.get("/api/sessions")
+async def get_sessions(user_id: int = 12345):
+    """Retrieves all chat sessions for the user."""
+    try:
+        sessions = memory_manager.get_user_sessions(user_id)
+        # Ensure at least one session is active/created if list is empty
+        if not sessions:
+            memory_manager.get_current_session(user_id)
+            sessions = memory_manager.get_user_sessions(user_id)
+        return {"sessions": sessions}
+    except Exception as e:
+        logger.error(f"Error fetching sessions: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/sessions")
+async def create_session(req: SessionCreateRequest):
+    """Creates a new session and returns it."""
+    try:
+        new_session_hash = str(uuid.uuid4())
+        title = req.title or f"Chat {datetime.now().strftime('%m/%d %H:%M')}"
+        memory_manager.set_current_session(req.user_id, new_session_hash, title)
+        
+        # Retrieve the updated session list to return the newly created session item
+        sessions = memory_manager.get_user_sessions(req.user_id)
+        new_session = next((s for s in sessions if s["session_hash"] == new_session_hash), None)
+        
+        return {"status": "ok", "session": new_session}
+    except Exception as e:
+        logger.error(f"Error creating session: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/sessions/switch")
+async def switch_session(req: SwitchSessionRequest):
+    """Switches the active session to the provided session_hash."""
+    try:
+        sessions = memory_manager.get_user_sessions(req.user_id)
+        session = next((s for s in sessions if s["session_hash"] == req.session_hash), None)
+        if not session:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        
+        memory_manager.set_current_session(req.user_id, req.session_hash, session["title"])
+        return {"status": "ok", "current_session": session}
+    except Exception as e:
+        logger.error(f"Error switching session: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.get("/api/sessions/{session_hash}/history")
+async def get_history(session_hash: str):
+    """Retrieves conversation history for a specific session."""
+    try:
+        if session_hash == "temporary":
+            return {"history": []}
+            
+        history = memory_manager.get_session_history(session_hash, limit=100)
+        return {"history": history}
+    except Exception as e:
+        logger.error(f"Error fetching history: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/sessions/{session_hash}/rename")
+async def rename_session(session_hash: str, req: SessionRenameRequest):
+    """Renames a session and marks manually_named = 1 to disable auto-renaming."""
+    try:
+        memory_manager.rename_session(session_hash, req.title)
+        return {"status": "ok", "title": req.title}
+    except Exception as e:
+        logger.error(f"Error renaming session {session_hash}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.delete("/api/sessions/{session_hash}")
+async def delete_session(session_hash: str):
+    """Deletes the chat session, SQLite history, summaries, and ChromaDB vector memories."""
+    try:
+        # 1. Delete vectors from ChromaDB
+        vector_memory.delete_session_interactions(session_hash)
+        
+        # 2. Delete entries from SQLite database
+        memory_manager.delete_session(session_hash)
+        
+        return {"status": "ok", "deleted_session": session_hash}
+    except Exception as e:
+        logger.error(f"Error deleting session {session_hash}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatStreamRequest):
+    """Handles an incoming chat message, processes memories/monologue, and streams the reply."""
+    try:
+        is_temporary = req.session_hash == "temporary"
+        
+        # 1. Save user message to database (if not temporary)
+        if not is_temporary:
+            memory_manager.add_chat_message(req.session_hash, "user", req.message)
+            memory_manager.increment_interaction(req.user_id)
+        
+        # 2. Retrieve structured memories (profile style/adaptive notes)
+        memory_context = format_memories_for_prompt(req.user_id, memory_manager)
+        
+        # 3. Retrieve Semantic Vector Memories (skip for temporary to isolate it)
+        semantic_history = ""
+        if not is_temporary:
+            semantic_history = vector_memory.retrieve_relevant_context(req.user_id, req.message)
+        
+        # 4. Fetch per-chat history (use client-side history if temporary)
+        if is_temporary:
+            chat_history = req.chat_history or []
+        else:
+            chat_history = memory_manager.get_session_history(req.session_hash, limit=10)
+        
+        # 5. Cognitive Analysis
+        cognitive_state = await CognitiveAnalyzer.analyze_state(req.message, chat_history)
+        logger.info(f"Cognitive monologue completed: {cognitive_state.get('internal_thought', '')}")
+        
+        # 6. Generate system prompt
+        full_prompt = generate_dynamic_prompt(
+            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state
+        )
+        
+        async def event_generator():
+            accumulated_response = []
+            
+            # Send the cognitive thought first so frontend can display the AI's "thought process"
+            if "internal_thought" in cognitive_state:
+                thought = cognitive_state["internal_thought"]
+                # Prefix with metadata tag to help client separate thought from actual reply
+                yield f"[THOUGHT] {thought}\n[CONTENT] "
+                
+            try:
+                response_models = [m.strip() for m in settings.RESPONSE_FALLBACK_MODELS.split(",") if m.strip()]
+                # Stream the content chunks
+                async for chunk in llm_router.get_response_stream(
+                    user_message=req.message,
+                    system_prompt=full_prompt,
+                    chat_history=chat_history,
+                    override_models=response_models
+                ):
+                    accumulated_response.append(chunk)
+                    yield chunk
+            except Exception as stream_err:
+                logger.error(f"Streaming error occurred: {stream_err}")
+                yield " [AI Mentor Connection Error]"
+            
+            # Save the final compiled AI response (skip for temporary)
+            full_reply = "".join(accumulated_response)
+            if full_reply and not is_temporary:
+                memory_manager.add_chat_message(req.session_hash, "ai", full_reply)
+                vector_memory.add_interaction(req.user_id, req.message, full_reply, session_hash=req.session_hash)
+                logger.info(f"Successfully saved AI response for session {req.session_hash}")
+                
+        return StreamingResponse(event_generator(), media_type="text/event-stream")
+        
+    except Exception as e:
+        logger.error(f"Error starting chat stream: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@app.post("/api/audio/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)):
+    """Receives an audio file and returns transcription text via Groq Whisper API."""
+    try:
+        # Validate file size (25 MB limit for Groq free tier)
+        max_size = 25 * 1024 * 1024  # 25 MB
+        audio_bytes = await file.read()
+
+        if len(audio_bytes) > max_size:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Audio file is too large ({len(audio_bytes) / (1024*1024):.1f} MB). Maximum allowed is 25 MB."
+            )
+
+        if len(audio_bytes) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Audio file is empty."
+            )
+
+        result = await groq_service.transcribe_audio(
+            audio_bytes=audio_bytes,
+            filename=file.filename or "recording.webm",
+        )
+
+        if "error" in result:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=result["error"]
+            )
+
+        return {"text": result["text"]}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in audio transcription: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
