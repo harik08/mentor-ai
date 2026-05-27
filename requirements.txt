@@ -9,3 +9,5 @@ langchain-community
 chromadb
 sentence-transformers
 langchain-chroma
+python-multipart
+
