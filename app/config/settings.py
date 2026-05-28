@@ -10,10 +10,14 @@ class Settings(BaseSettings):
     RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-3-flash,gemini/gemini-3.5-flash,gemini/gemini-3.1-flash-lite"
     TEMPERATURE: float = 0.9
     TOP_P: float = 0.95
-    MAX_TOKENS: int = 1200
+    MAX_TOKENS: int = 4096
     GROQ_API_KEY: str = ""
     GROQ_AUDIO_MODEL: str = "whisper-large-v3-turbo"
     class Config:
         env_file = ".env"
 
 settings = Settings()
+
+# Enforce a minimum of 4096 tokens to prevent response truncation due to thinking tokens
+if settings.MAX_TOKENS < 4096:
+    settings.MAX_TOKENS = 4096

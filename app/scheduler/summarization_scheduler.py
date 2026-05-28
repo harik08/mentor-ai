@@ -47,13 +47,15 @@ async def process_stale_session(session: dict, memory_manager: MemoryManager):
             logger.warning(f"Failed to generate summary/title for session {session_hash}")
             return
             
-        # Update the session title only if the user hasn't manually named it
+        # Update the session title only if the user hasn't manually named it and it hasn't been auto-named yet
         is_manually_named = session.get("manually_named", 0) == 1
-        if title and not is_manually_named:
+        is_auto_named = session.get("auto_named", 0) == 1
+        if title and not is_manually_named and not is_auto_named:
             logger.info(f"Updating session {session_hash} title to: {title}")
             memory_manager.update_session_title(session_hash, title)
         else:
-            logger.info(f"Session {session_hash} is manually named ('{session.get('title')}'), bypassing auto-rename.")
+            reason = "manually named" if is_manually_named else "already auto-named" if is_auto_named else "no title generated"
+            logger.info(f"Session {session_hash} title change bypassed. Reason: {reason}.")
 
         
         # Extract and update long-term memories from the conversation

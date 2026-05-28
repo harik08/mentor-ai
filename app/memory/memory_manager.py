@@ -53,7 +53,8 @@ class MemoryManager:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     summarized INTEGER DEFAULT 0,
                     last_message_at TIMESTAMP DEFAULT NULL,
-                    manually_named INTEGER DEFAULT 0
+                    manually_named INTEGER DEFAULT 0,
+                    auto_named INTEGER DEFAULT 0
                 )
             ''')
             conn.execute('''
@@ -100,6 +101,10 @@ class MemoryManager:
                 pass
             try:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN manually_named INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN auto_named INTEGER DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
             
@@ -236,10 +241,10 @@ class MemoryManager:
             conn.commit()
 
     def update_session_title(self, session_hash: str, title: str):
-        """Updates the title of an existing chat session."""
+        """Updates the title of an existing chat session and marks it as auto named."""
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
-                "UPDATE chat_sessions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
+                "UPDATE chat_sessions SET title = ?, auto_named = 1, updated_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
                 (title, session_hash)
             )
             conn.commit()

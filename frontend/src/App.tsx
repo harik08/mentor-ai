@@ -187,9 +187,16 @@ export default function App() {
   
   const [inputValue, setInputValue] = useState<string>('');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
-  const [isStreaming, setIsStreaming] = useState<boolean>(false);
-  const [streamingThought, setStreamingThought] = useState<string>('');
-  const [streamingContent, setStreamingContent] = useState<string>('');
+  // Per-session streaming state (ref-based to isolate each chat)
+  const streamingSessionsRef = useRef<Map<string, {
+    phase: 'thinking' | 'streaming';
+    thought: string;
+    rawContent: string;
+    displayedContent: string;
+    charIndex: number;
+  }>>(new Map());
+  const streamIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [streamTick, setStreamTick] = useState<number>(0);
   const [openThoughtIds, setOpenThoughtIds] = useState<Record<number, boolean>>({});
 
   // Renaming active chat session states
@@ -229,7 +236,24 @@ export default function App() {
     currentSessionHashRef.current = currentSessionHash;
   }, [currentSessionHash]);
 
-
+  // Typewriter interval — drips characters smoothly for ChatGPT-like streaming
+  useEffect(() => {
+    const id = setInterval(() => {
+      const currentHash = currentSessionHashRef.current;
+      const stream = streamingSessionsRef.current.get(currentHash);
+      if (!stream || stream.phase === 'thinking') return;
+      
+      if (stream.rawContent.length > stream.charIndex) {
+        const pending = stream.rawContent.length - stream.charIndex;
+        const advance = Math.max(1, Math.min(12, Math.ceil(pending / 3)));
+        stream.charIndex += advance;
+        stream.displayedContent = stream.rawContent.substring(0, stream.charIndex);
+        setStreamTick(t => t + 1);
+      }
+    }, 30);
+    streamIntervalRef.current = id;
+    return () => clearInterval(id);
+  }, []);
 
   // Fetch all chat sessions from backend
   const fetchSessions = useCallback(async () => {
@@ -306,7 +330,7 @@ export default function App() {
   // Scroll to bottom when messages or stream change
   useEffect(() => {
     scrollToBottom();
-  }, [history, tempHistory, streamingContent, streamingThought, scrollToBottom]);
+  }, [history, tempHistory, streamTick, scrollToBottom]);
 
   // Switch session active state
   const handleSwitchSession = useCallback(async (hash: string) => {
@@ -411,9 +435,10 @@ export default function App() {
 
   const handleSendMessage = useCallback(async () => {
     const text = inputValue.trim();
-    if (!text || isStreaming || !currentSessionHash) return;
+    if (!text || streamingSessionsRef.current.has(currentSessionHash) || !currentSessionHash) return;
 
-    const isTemp = currentSessionHash === 'temporary';
+    const capturedHash = currentSessionHash;
+    const isTemp = capturedHash === 'temporary';
 
     // Add user message to UI immediately
     if (isTemp) {
@@ -434,10 +459,17 @@ export default function App() {
       scrollToBottom(true);
     }, 50);
 
+    // Initialize per-session streaming state
+    streamingSessionsRef.current.set(capturedHash, {
+      phase: 'thinking',
+      thought: '',
+      rawContent: '',
+      displayedContent: '',
+      charIndex: 0,
+    });
+    setStreamTick(t => t + 1);
+
     try {
-      setIsStreaming(true);
-      setStreamingThought('');
-      setStreamingContent('');
 
       // If temporary, we construct and send the client history list to backend
       const historyContext = isTemp 
@@ -449,7 +481,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: userId,
-          session_hash: currentSessionHash,
+          session_hash: capturedHash,
           message: text,
           chat_history: isTemp ? historyContext : undefined,
         }),
@@ -463,10 +495,6 @@ export default function App() {
       const decoder = new TextDecoder();
       let done = false;
       let accumulatedText = '';
-      let hasParsedTags = false;
-      let finalThought = '';
-      let finalContent = '';
-
       while (!done) {
         const { value, done: readerDone } = await reader.read();
         done = readerDone;
@@ -475,51 +503,50 @@ export default function App() {
           const chunk = decoder.decode(value, { stream: !done });
           accumulatedText += chunk;
 
-          // Parse tags: [THOUGHT] thought text \n[CONTENT] content text
+          const stream = streamingSessionsRef.current.get(capturedHash);
+          if (!stream) break;
+
+          // Parse [THOUGHT] and [CONTENT] tags
           if (accumulatedText.includes('[THOUGHT]') && accumulatedText.includes('[CONTENT]')) {
             const thoughtIdx = accumulatedText.indexOf('[THOUGHT]');
             const contentIdx = accumulatedText.indexOf('[CONTENT]');
-            
-            finalThought = accumulatedText.substring(thoughtIdx + 9, contentIdx).trim();
-            finalContent = accumulatedText.substring(contentIdx + 9);
-            
-            setStreamingThought(finalThought);
-            setStreamingContent(finalContent);
-            hasParsedTags = true;
+            stream.thought = accumulatedText.substring(thoughtIdx + 9, contentIdx).trim();
+            stream.rawContent = accumulatedText.substring(contentIdx + 9);
+            stream.phase = 'streaming';
           } else if (accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[CONTENT]')) {
-            finalThought = accumulatedText.substring(9).trim();
-            setStreamingThought(finalThought);
+            stream.thought = accumulatedText.substring(accumulatedText.indexOf('[THOUGHT]') + 9).trim();
           } else {
-            if (hasParsedTags) {
-              const contentIdx = accumulatedText.indexOf('[CONTENT]');
-              finalContent = accumulatedText.substring(contentIdx + 9);
-              setStreamingContent(finalContent);
-            } else {
-              finalContent = accumulatedText;
-              setStreamingContent(finalContent);
-            }
+            stream.rawContent = accumulatedText;
+            stream.phase = 'streaming';
+          }
+
+          // Trigger re-render if viewing this session
+          if (currentSessionHashRef.current === capturedHash) {
+            setStreamTick(t => t + 1);
           }
         }
       }
 
-      // Append compiled response to history
-      const newResponseMsg: Message = {
-        role: 'ai',
-        content: finalContent || accumulatedText,
-        thought: finalThought || undefined
-      };
+      // Stream complete — flush remaining and append to history
+      const stream = streamingSessionsRef.current.get(capturedHash);
+      if (stream) {
+        const finalContent = stream.rawContent || accumulatedText;
+        const newResponseMsg: Message = {
+          role: 'ai',
+          content: finalContent,
+          thought: stream.thought || undefined
+        };
 
-      if (isTemp) {
-        setTempHistory((prev) => [...prev, newResponseMsg]);
-      } else {
-        setHistory((prev) => [...prev, newResponseMsg]);
-        // Refresh session list to show updated timestamps or auto-naming titles
-        fetchSessions();
+        if (isTemp) {
+          setTempHistory((prev) => [...prev, newResponseMsg]);
+        } else if (currentSessionHashRef.current === capturedHash) {
+          setHistory((prev) => [...prev, newResponseMsg]);
+        }
+        if (!isTemp) fetchSessions();
+
+        streamingSessionsRef.current.delete(capturedHash);
+        setStreamTick(t => t + 1);
       }
-      
-      setIsStreaming(false);
-      setStreamingThought('');
-      setStreamingContent('');
       
     } catch (err) {
       console.error('Error in chat stream:', err);
@@ -527,12 +554,14 @@ export default function App() {
       
       if (isTemp) {
         setTempHistory((prev) => [...prev, errMsg]);
-      } else {
+      } else if (currentSessionHashRef.current === capturedHash) {
         setHistory((prev) => [...prev, errMsg]);
       }
-      setIsStreaming(false);
+      
+      streamingSessionsRef.current.delete(capturedHash);
+      setStreamTick(t => t + 1);
     }
-  }, [inputValue, isStreaming, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom]);
 
   // Adjust text area size dynamically
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -959,6 +988,8 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.session_hash === currentSessionHash);
   const currentMessages = currentSessionHash === 'temporary' ? tempHistory : history;
+  const currentStream = streamingSessionsRef.current.get(currentSessionHash);
+  const isCurrentSessionStreaming = !!currentStream;
 
   const startRenameMode = () => {
     if (currentSessionHash === 'temporary') return;
@@ -1160,7 +1191,7 @@ export default function App() {
 
         {/* Message Log viewport */}
         <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
-          {currentMessages.length === 0 && !isStreaming ? (
+          {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
             <div className="welcome-screen">
               <div className="welcome-logo">
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
@@ -1194,17 +1225,29 @@ export default function App() {
               ))}
 
               {/* Streaming UI */}
-              {isStreaming && (streamingThought || streamingContent) && (
+              {isCurrentSessionStreaming && currentStream && (
                 <div className="message-row ai">
                   <div className="message-bubble">
-                    {streamingThought && (
+                    {/* Thinking indicator — shown before any data arrives */}
+                    {currentStream.phase === 'thinking' && !currentStream.thought && (
+                      <div className="thinking-indicator">
+                        <svg className="thinking-brain" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z"/>
+                          <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z"/>
+                        </svg>
+                        <span className="thinking-text">Thinking</span>
+                        <span className="thinking-dots"><span>.</span><span>.</span><span>.</span></span>
+                      </div>
+                    )}
+                    {/* Thought monologue */}
+                    {currentStream.thought && (
                       <div className="thought-log-container">
                         <div className="thought-log-header" onClick={() => toggleThought(999999)}>
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                             <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z"/>
                             <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z"/>
                           </svg>
-                          Thinking...
+                          Internal Monologue
                           <span className={`thought-log-arrow ${openThoughtIds[999999] !== false ? 'open' : ''}`}>
                             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                               <path d="m6 9 6 6 6-6"/>
@@ -1213,13 +1256,14 @@ export default function App() {
                         </div>
                         {openThoughtIds[999999] !== false && (
                           <div className="thought-log-body">
-                            {streamingThought}
+                            {currentStream.thought}
                           </div>
                         )}
                       </div>
                     )}
-                    {parseMarkdown(streamingContent)}
-                    <span className="typing-cursor" />
+                    {/* Streamed content with typewriter effect */}
+                    {currentStream.displayedContent && parseMarkdown(currentStream.displayedContent)}
+                    {currentStream.phase === 'streaming' && <span className="typing-cursor" />}
                   </div>
                 </div>
               )}
@@ -1278,12 +1322,12 @@ export default function App() {
                   value={inputValue}
                   onChange={handleInputChange}
                   onKeyDown={handleKeyDown}
-                  disabled={isStreaming}
+                  disabled={isCurrentSessionStreaming}
                 />
                 <button
                   className="mic-btn"
                   onClick={startRecording}
-                  disabled={isStreaming || !currentSessionHash}
+                  disabled={isCurrentSessionStreaming || !currentSessionHash}
                   title="Record voice message"
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1296,7 +1340,7 @@ export default function App() {
                 <button
                   className="send-btn"
                   onClick={handleSendMessage}
-                  disabled={!inputValue.trim() || isStreaming || !currentSessionHash}
+                  disabled={!inputValue.trim() || isCurrentSessionStreaming || !currentSessionHash}
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <line x1="22" y1="2" x2="11" y2="13"/>
