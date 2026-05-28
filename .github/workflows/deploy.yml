@@ -3,7 +3,7 @@ name: Deploy to VPS
 on:
   push:
     branches:
-      - hari  # Triggers the deployment when you push to the 'hari' branch
+      - main  # Triggers the deployment when you push to the 'main' branch
 
 jobs:
   deploy:
@@ -14,16 +14,16 @@ jobs:
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
-          key: ${{ secrets.VPS_SSH_KEY }}
+          password: ${{ secrets.VPS_PASSWORD }}
           port: ${{ secrets.VPS_PORT || 22 }}
           script: |
             # 1. Navigate to the app directory on the VPS
             cd /var/www/mentor-ai
             
-            # 2. Fetch changes and checkout the 'hari' branch
+            # 2. Fetch changes and checkout the 'main' branch
             git fetch origin
-            git checkout hari
-            git pull origin hari
+            git checkout main
+            git pull origin main
             
             # 3. Rebuild the frontend static files
             cd frontend
