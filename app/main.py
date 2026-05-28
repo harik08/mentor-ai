@@ -108,7 +108,6 @@ async def root():
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
-
 @app.get("/api/sessions")
 async def get_sessions(user_id: int = 12345):
     """Retrieves all chat sessions for the user."""

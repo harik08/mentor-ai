@@ -34,6 +34,147 @@ const API_BASE = window.location.hostname === 'localhost' || window.location.hos
   ? 'http://localhost:8000'
   : '';
 
+// Simple, robust inline-code / block-code Markdown parsing
+const renderInline = (text: string) => {
+  const inlineRegex = /(\*\*\*.*?\*\*\*|\*\*.*?\*\*|\*.*?\*|`.*?`)/g;
+  const parts = text.split(inlineRegex);
+  return parts.map((part, idx) => {
+    if (part.startsWith('***') && part.endsWith('***')) {
+      return <strong key={idx}><em>{part.slice(3, -3)}</em></strong>;
+    }
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={idx} className="inline-code">{part.slice(1, -1)}</code>;
+    }
+    return part;
+  });
+};
+
+const parseMarkdown = (text: string) => {
+  if (!text) return null;
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  
+  return parts.map((part, index) => {
+    // Code Blocks
+    if (part.startsWith('```') && part.endsWith('```')) {
+      const codeLines = part.slice(3, -3).trim().split('\n');
+      let lang = 'code';
+      let code = codeLines.join('\n');
+      
+      if (codeLines[0] && !codeLines[0].includes(' ') && codeLines[0].length < 15) {
+        lang = codeLines[0];
+        code = codeLines.slice(1).join('\n');
+      }
+      return (
+        <pre key={index} className="code-block">
+          <div className="code-header">{lang}</div>
+          <code>{code}</code>
+        </pre>
+      );
+    }
+
+    // Paragraphs & Inline parsing
+    const lines = part.split('\n');
+    return (
+      <div key={index} className="text-paragraph">
+        {lines.map((line, lIdx) => {
+          if (line.trim().startsWith('- ')) {
+            return <li key={lIdx}>{renderInline(line.trim().substring(2))}</li>;
+          }
+          if (line.trim().startsWith('* ')) {
+            return <li key={lIdx}>{renderInline(line.trim().substring(2))}</li>;
+          }
+          if (!line.trim()) return <div key={lIdx} style={{ height: '8px' }} />;
+          return <p key={lIdx}>{renderInline(line)}</p>;
+        })}
+      </div>
+    );
+  });
+};
+
+// Memoized Message Item Component
+interface MessageItemProps {
+  msg: Message;
+  index: number;
+  currentSessionHash: string;
+  rating?: 'thumbs_up' | 'thumbs_down';
+  isThoughtOpen: boolean;
+  onToggleThought: (index: number) => void;
+  onFeedback: (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => void;
+}
+
+const MessageItem = React.memo(function MessageItem({
+  msg,
+  index,
+  currentSessionHash,
+  rating,
+  isThoughtOpen,
+  onToggleThought,
+  onFeedback
+}: MessageItemProps) {
+  return (
+    <div className={`message-row ${msg.role}`}>
+      <div className="message-bubble">
+        {msg.role === 'ai' && msg.thought && (
+          <div className="thought-log-container">
+            <div 
+              className="thought-log-header" 
+              onClick={() => onToggleThought(index)}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z"/>
+                <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z"/>
+              </svg>
+              Internal Monologue
+              <span className={`thought-log-arrow ${isThoughtOpen ? 'open' : ''}`}>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </span>
+            </div>
+            {isThoughtOpen && (
+              <div className="thought-log-body">
+                {msg.thought}
+              </div>
+            )}
+          </div>
+        )}
+        {parseMarkdown(msg.content)}
+        {/* Thumbs Up / Thumbs Down Feedback */}
+        {msg.role === 'ai' && currentSessionHash !== 'temporary' && (
+          <div className="feedback-row">
+            <button
+              className={`feedback-btn up ${rating === 'thumbs_up' ? 'active' : ''}`}
+              onClick={() => onFeedback(index, 'thumbs_up')}
+              title="Good response"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M7 10v12"/>
+                <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/>
+              </svg>
+            </button>
+            <button
+              className={`feedback-btn down ${rating === 'thumbs_down' ? 'active' : ''}`}
+              onClick={() => onFeedback(index, 'thumbs_down')}
+              title="Bad response"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M17 14V2"/>
+                <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/>
+              </svg>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export default function App() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState<string>('');
@@ -71,40 +212,27 @@ export default function App() {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [recordingTime, setRecordingTime] = useState<number>(0);
+  const userName = 'Hari';
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef<boolean>(true);
+  const currentSessionHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const userId = 12345; // Default matching backend configuration
 
-  // Fetch session list on mount
+  // Keep hash ref in sync
   useEffect(() => {
-    fetchSessions();
-  }, []);
-
-  // Fetch history when currentSessionHash changes
-  useEffect(() => {
-    setIsEditingTitle(false);
-    if (currentSessionHash && currentSessionHash !== 'temporary') {
-      fetchHistory(currentSessionHash);
-    } else if (currentSessionHash === 'temporary') {
-      // Temporary chat has no persistent history, but we keep the client-side state
-    }
+    currentSessionHashRef.current = currentSessionHash;
   }, [currentSessionHash]);
 
-  // Scroll to bottom when messages or stream change
-  useEffect(() => {
-    scrollToBottom();
-  }, [history, tempHistory, streamingContent, streamingThought]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
 
   // Fetch all chat sessions from backend
-  const fetchSessions = async () => {
+  const fetchSessions = useCallback(async () => {
     try {
       const response = await fetch(`${API_BASE}/api/sessions?user_id=${userId}`);
       if (response.ok) {
@@ -112,17 +240,17 @@ export default function App() {
         setSessions(data.sessions || []);
         
         // Default to the first session if none is selected
-        if (data.sessions && data.sessions.length > 0 && !currentSessionHash) {
+        if (data.sessions && data.sessions.length > 0 && !currentSessionHashRef.current) {
           setCurrentSessionHash(data.sessions[0].session_hash);
         }
       }
     } catch (err) {
       console.error('Error fetching sessions:', err);
     }
-  };
+  }, [userId]);
 
   // Fetch chat history for a session
-  const fetchHistory = async (hash: string) => {
+  const fetchHistory = useCallback(async (hash: string) => {
     try {
       const response = await fetch(`${API_BASE}/api/sessions/${hash}/history`);
       if (response.ok) {
@@ -132,10 +260,56 @@ export default function App() {
     } catch (err) {
       console.error('Error loading history:', err);
     }
-  };
+  }, []);
+
+  // Fetch session list on mount
+  useEffect(() => {
+    fetchSessions();
+  }, [fetchSessions]);
+
+  const scrollToBottom = useCallback((force = false) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    
+    if (force || isNearBottomRef.current) {
+      requestAnimationFrame(() => {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: force ? 'smooth' : 'auto'
+        });
+      });
+    }
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const threshold = 150;
+    const isNear = container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+    isNearBottomRef.current = isNear;
+  }, []);
+
+  // Fetch history when currentSessionHash changes
+  useEffect(() => {
+    setIsEditingTitle(false);
+    if (currentSessionHash && currentSessionHash !== 'temporary') {
+      fetchHistory(currentSessionHash);
+    }
+    // Set near bottom to true for the new session
+    isNearBottomRef.current = true;
+    const timer = setTimeout(() => {
+      scrollToBottom(true);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [currentSessionHash, fetchHistory, scrollToBottom]);
+
+  // Scroll to bottom when messages or stream change
+  useEffect(() => {
+    scrollToBottom();
+  }, [history, tempHistory, streamingContent, streamingThought, scrollToBottom]);
 
   // Switch session active state
-  const handleSwitchSession = async (hash: string) => {
+  const handleSwitchSession = useCallback(async (hash: string) => {
     try {
       const response = await fetch(`${API_BASE}/api/sessions/switch`, {
         method: 'POST',
@@ -149,10 +323,10 @@ export default function App() {
     } catch (err) {
       console.error('Error switching session:', err);
     }
-  };
+  }, [userId]);
 
   // Create a new session
-  const handleNewSession = async () => {
+  const handleNewSession = useCallback(async () => {
     try {
       const response = await fetch(`${API_BASE}/api/sessions`, {
         method: 'POST',
@@ -171,17 +345,17 @@ export default function App() {
     } catch (err) {
       console.error('Error creating new session:', err);
     }
-  };
+  }, [userId]);
 
   // Set up a temporary chat
-  const handleNewTemporarySession = () => {
+  const handleNewTemporarySession = useCallback(() => {
     setCurrentSessionHash('temporary');
     setTempHistory([]);
     setIsSidebarOpen(false);
-  };
+  }, []);
 
   // Rename a session
-  const handleRenameSession = async () => {
+  const handleRenameSession = useCallback(async () => {
     const title = editTitleValue.trim();
     if (!title || currentSessionHash === 'temporary') return;
 
@@ -202,10 +376,10 @@ export default function App() {
     } catch (err) {
       console.error('Error renaming session:', err);
     }
-  };
+  }, [editTitleValue, currentSessionHash]);
 
   // Delete a session
-  const handleDeleteSession = async (e: React.MouseEvent, hash: string) => {
+  const handleDeleteSession = useCallback(async (e: React.MouseEvent, hash: string) => {
     e.stopPropagation(); // Avoid triggering switch session click event
     if (!window.confirm('Are you sure you want to delete this chat? This will erase all database history and vector memories.')) {
       return;
@@ -216,28 +390,26 @@ export default function App() {
         method: 'DELETE',
       });
       if (response.ok) {
-        // Remove from local list
-        const updatedSessions = sessions.filter((s) => s.session_hash !== hash);
-        setSessions(updatedSessions);
-        
-        // If we deleted the active session, switch to another one
-        if (currentSessionHash === hash) {
-          if (updatedSessions.length > 0) {
-            setCurrentSessionHash(updatedSessions[0].session_hash);
-          } else {
-            // Default to temporary chat if nothing left
-            setCurrentSessionHash('temporary');
-            setTempHistory([]);
+        setSessions((prev) => {
+          const updatedSessions = prev.filter((s) => s.session_hash !== hash);
+          // If we deleted the active session, switch to another one
+          if (currentSessionHashRef.current === hash) {
+            if (updatedSessions.length > 0) {
+              setCurrentSessionHash(updatedSessions[0].session_hash);
+            } else {
+              setCurrentSessionHash('temporary');
+              setTempHistory([]);
+            }
           }
-        }
+          return updatedSessions;
+        });
       }
     } catch (err) {
       console.error('Error deleting session:', err);
     }
-  };
+  }, []);
 
-  // Send message and stream response
-  const handleSendMessage = async () => {
+  const handleSendMessage = useCallback(async () => {
     const text = inputValue.trim();
     if (!text || isStreaming || !currentSessionHash) return;
 
@@ -256,6 +428,11 @@ export default function App() {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
+
+    // Force smooth scroll to bottom
+    setTimeout(() => {
+      scrollToBottom(true);
+    }, 50);
 
     try {
       setIsStreaming(true);
@@ -355,24 +532,24 @@ export default function App() {
       }
       setIsStreaming(false);
     }
-  };
+  }, [inputValue, isStreaming, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom]);
 
   // Adjust text area size dynamically
-  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInputValue(e.target.value);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
       textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
     }
-  };
+  }, []);
 
   // Handle Enter to send, Shift+Enter for newlines
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSendMessage();
     }
-  };
+  }, [handleSendMessage]);
 
   // ── Voice Recording Handlers ──────────────────────────────
 
@@ -534,16 +711,16 @@ export default function App() {
   };
 
   // Toggle open thought logs accordion
-  const toggleThought = (index: number) => {
+  const toggleThought = useCallback((index: number) => {
     setOpenThoughtIds((prev) => ({
       ...prev,
       [index]: !prev[index]
     }));
-  };
+  }, []);
 
   // ── Feedback Handlers ──────────────────────────────────────
 
-  const handleFeedback = async (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => {
+  const handleFeedback = useCallback(async (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => {
     const messages = currentSessionHash === 'temporary' ? tempHistory : history;
     const aiMsg = messages[msgIndex];
     if (!aiMsg || aiMsg.role !== 'ai') return;
@@ -579,7 +756,7 @@ export default function App() {
     } catch (err) {
       console.error('Error submitting feedback:', err);
     }
-  };
+  }, [currentSessionHash, tempHistory, history, ratedMessages, userId]);
 
   // ── Memory Panel Handlers ──────────────────────────────────
 
@@ -982,7 +1159,7 @@ export default function App() {
         </header>
 
         {/* Message Log viewport */}
-        <div className="messages-container">
+        <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           {currentMessages.length === 0 && !isStreaming ? (
             <div className="welcome-screen">
               <div className="welcome-logo">
@@ -993,7 +1170,7 @@ export default function App() {
                 </svg>
               </div>
               <h2 className="welcome-title">
-                {currentSessionHash === 'temporary' ? 'Temporary AI Mentoring' : "Hey, I'm your AI Mentor"}
+                {currentSessionHash === 'temporary' ? 'Temporary AI Mentoring' : `Hey ${userName}, I'm your AI Mentor`}
               </h2>
               <p className="welcome-desc">
                 {currentSessionHash === 'temporary' 
@@ -1004,60 +1181,16 @@ export default function App() {
           ) : (
             <>
               {currentMessages.map((msg, index) => (
-                <div key={index} className={`message-row ${msg.role}`}>
-                  <div className="message-bubble">
-                    {msg.role === 'ai' && msg.thought && (
-                      <div className="thought-log-container">
-                        <div 
-                          className="thought-log-header" 
-                          onClick={() => toggleThought(index)}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                            <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z"/>
-                            <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z"/>
-                          </svg>
-                          Internal Monologue
-                          <span className={`thought-log-arrow ${openThoughtIds[index] ? 'open' : ''}`}>
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                              <path d="m6 9 6 6 6-6"/>
-                            </svg>
-                          </span>
-                        </div>
-                        {openThoughtIds[index] && (
-                          <div className="thought-log-body">
-                            {msg.thought}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {parseMarkdown(msg.content)}
-                    {/* Thumbs Up / Thumbs Down Feedback */}
-                    {msg.role === 'ai' && currentSessionHash !== 'temporary' && (
-                      <div className="feedback-row">
-                        <button
-                          className={`feedback-btn up ${ratedMessages[`${currentSessionHash}-${index}`] === 'thumbs_up' ? 'active' : ''}`}
-                          onClick={() => handleFeedback(index, 'thumbs_up')}
-                          title="Good response"
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M7 10v12"/>
-                            <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/>
-                          </svg>
-                        </button>
-                        <button
-                          className={`feedback-btn down ${ratedMessages[`${currentSessionHash}-${index}`] === 'thumbs_down' ? 'active' : ''}`}
-                          onClick={() => handleFeedback(index, 'thumbs_down')}
-                          title="Bad response"
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M17 14V2"/>
-                            <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/>
-                          </svg>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <MessageItem
+                  key={index}
+                  msg={msg}
+                  index={index}
+                  currentSessionHash={currentSessionHash}
+                  rating={ratedMessages[`${currentSessionHash}-${index}`]}
+                  isThoughtOpen={!!openThoughtIds[index]}
+                  onToggleThought={toggleThought}
+                  onFeedback={handleFeedback}
+                />
               ))}
 
               {/* Streaming UI */}

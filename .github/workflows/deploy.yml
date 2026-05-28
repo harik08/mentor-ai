@@ -1,0 +1,35 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches:
+      - hari  # Triggers the deployment when you push to the 'hari' branch
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy using SSH
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            # 1. Navigate to the app directory on the VPS
+            cd /var/www/mentor-ai
+            
+            # 2. Fetch changes and checkout the 'hari' branch
+            git fetch origin
+            git checkout hari
+            git pull origin hari
+            
+            # 3. Rebuild the frontend static files
+            cd frontend
+            npm install
+            npm run build
+            
+            # 4. Restart backend/frontend processes (uncomment if you use pm2 or systemd)
+            # pm2 restart all
+            # sudo systemctl restart mentor-ai-backend
