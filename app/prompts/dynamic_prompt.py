@@ -170,7 +170,7 @@ The user is expressing strong emotions right now. Whatever mode you're in, prior
 """
 
 
-def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None) -> str:
+def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None) -> str:
     """
     Constructs the system prompt dynamically based on
     self-learned communication preferences and memory context,
@@ -220,6 +220,13 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     
     if semantic_history:
         prompt += f"\n{semantic_history}\n"
+        
+    if session_hash:
+        session_summaries = memory_manager.get_session_summaries(session_hash)
+        if session_summaries:
+            prompt += f"\nSUMMARY OF EARLIER CONVERSATION IN THIS THREAD:\n"
+            for s in session_summaries:
+                prompt += f"- {s['summary']}\n"
         
     if per_chat_history:
         prompt += f"\nRECENT CONVERSATION CONTEXT:\n"

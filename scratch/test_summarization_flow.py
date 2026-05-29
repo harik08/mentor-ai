@@ -1,0 +1,202 @@
+import asyncio
+import sqlite3
+import os
+import shutil
+import json
+from unittest.mock import AsyncMock, patch
+
+# Ensure test DB operates in scratch directory
+TEST_DB_PATH = "scratch/test_memories.db"
+
+# Setup scratch directory and clean previous DB
+os.makedirs("scratch", exist_ok=True)
+if os.path.exists(TEST_DB_PATH):
+    os.remove(TEST_DB_PATH)
+
+from app.memory.memory_manager import MemoryManager
+from app.prompts.dynamic_prompt import generate_dynamic_prompt
+from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+from app.config.settings import settings
+
+# Define mock LLM responses
+mock_responses = {
+    "extract": json.dumps({
+        "meta_prompt": "User prefers direct technical communication and Python testing.",
+        "memories": {
+            "stable": [{"content": "User is a software developer named Hari.", "confidence": 0.95}],
+            "dynamic": [{"content": "Currently optimizing database scaling.", "confidence": 0.85}],
+            "pattern": [{"content": "Always verifies changes with unit tests.", "confidence": 0.90}]
+        }
+    }),
+    # Mock summaries for different ranges
+    "sum_1_20": json.dumps({
+        "title": "Thread Introduction",
+        "summary": "Hari started the session, introduced his project setup, and discussed plans to implement proactive database cleanup."
+    }),
+    "sum_21_30": json.dumps({
+        "title": "Database Optimization",
+        "summary": "Hari added test cases, debugged transaction isolation levels, and successfully ran the first 20-message simulation."
+    }),
+    "sum_31_40": json.dumps({
+        "title": "Verification Phase",
+        "summary": "Hari completed unit testing, validated the rolling summaries prompt injection, and reviewed the final outputs."
+    })
+}
+
+async def mock_llm_response(user_message, system_prompt, chat_history=None, override_models=None):
+    # Determine what prompt we are responding to
+    if "Return the updated state in JSON format" in user_message or "EXTRACTOR_PROMPT" in system_prompt:
+        return mock_responses["extract"]
+    elif "Provide the JSON summary and title" in user_message or "SUMMARY_AND_TITLE_PROMPT" in system_prompt:
+        # Inspect system prompt to guess which batch we are summarizing
+        if "Message 1" in system_prompt and "Message 20" in system_prompt:
+            return mock_responses["sum_1_20"]
+        elif "Message 21" in system_prompt and "Message 30" in system_prompt:
+            return mock_responses["sum_21_30"]
+        elif "Message 31" in system_prompt and "Message 40" in system_prompt:
+            return mock_responses["sum_31_40"]
+        else:
+            return json.dumps({
+                "title": "Ongoing Topic",
+                "summary": "Ongoing discussion about system optimizations."
+            })
+    return "Generic mock reply"
+
+def add_chat_message_with_time(db_path, session_hash, role, content, minutes_offset):
+    # Inserts a chat message with a precise timestamp offset (in minutes from 'now') to ensure strict progression
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO chat_messages (session_hash, role, content, created_at) "
+            "VALUES (?, ?, ?, datetime('now', ? || ' minutes'))",
+            (session_hash, role, content, f"{minutes_offset}")
+        )
+        conn.execute(
+            "UPDATE chat_sessions SET updated_at = datetime('now', ? || ' minutes'), last_message_at = datetime('now', ? || ' minutes') "
+            "WHERE session_hash = ?",
+            (f"{minutes_offset}", f"{minutes_offset}", session_hash)
+        )
+        conn.commit()
+
+async def run_simulation():
+    print("==================================================")
+    print("STARTING SUMMARIZATION FLOW SIMULATION (35+ MESSAGES)")
+    print("==================================================")
+    
+    # Initialize MemoryManager on test DB
+    memory_manager = MemoryManager(db_path=TEST_DB_PATH)
+    user_id = 12345
+    session_hash = "simulated_session_hash"
+    
+    # Override settings for simulation
+    settings.ACTIVE_SESSION_SUMMARIZATION_THRESHOLD = 20
+    
+    # Create the session
+    memory_manager.set_current_session(user_id, session_hash, "Initial Thread Name")
+    
+    # Helper to print database status
+    def print_db_status(step_name):
+        print(f"\n--- Database Status: {step_name} ---")
+        with sqlite3.connect(TEST_DB_PATH) as conn:
+            # Check message count
+            msg_count = conn.execute("SELECT COUNT(*) FROM chat_messages WHERE session_hash = ?", (session_hash,)).fetchone()[0]
+            print(f"Total messages in chat_messages table: {msg_count}")
+            if msg_count > 0:
+                rows = conn.execute("SELECT id, role, content, created_at FROM chat_messages WHERE session_hash = ? ORDER BY id ASC", (session_hash,)).fetchall()
+                print(f"First message: ID={rows[0][0]}, {rows[0][1].upper()}: '{rows[0][2][:40]}...' (Created: {rows[0][3]})")
+                print(f"Last message:  ID={rows[-1][0]}, {rows[-1][1].upper()}: '{rows[-1][2][:40]}...' (Created: {rows[-1][3]})")
+            
+            # Check summaries
+            sum_count = conn.execute("SELECT COUNT(*) FROM conversation_summaries WHERE session_hash = ?", (session_hash,)).fetchone()[0]
+            print(f"Total summaries in conversation_summaries table: {sum_count}")
+            if sum_count > 0:
+                rows = conn.execute("SELECT id, summary, period_start, period_end FROM conversation_summaries WHERE session_hash = ? ORDER BY id ASC", (session_hash,)).fetchall()
+                for r in rows:
+                    print(f"  * [Summary ID={r[0]}]: '{r[1]}' (messages from {r[2]} to {r[3]})")
+            
+            # Check session title
+            title = conn.execute("SELECT title FROM chat_sessions WHERE session_hash = ?", (session_hash,)).fetchone()[0]
+            print(f"Active Session Title: '{title}'")
+            
+            # Check long-term memories
+            mem_count = conn.execute("SELECT COUNT(*) FROM user_memories WHERE user_id = ?", (user_id,)).fetchone()[0]
+            print(f"Total long-term memories extracted: {mem_count}")
+            if mem_count > 0:
+                rows = conn.execute("SELECT memory_type, content FROM user_memories WHERE user_id = ?", (user_id,)).fetchall()
+                for r in rows:
+                    print(f"  - [{r[0].upper()}]: '{r[1]}'")
+                    
+    # Simulate adding first 20 messages (10 turns) with offsets -40 to -21 minutes
+    print("\n[Step 1] Adding first 20 messages...")
+    for i in range(1, 21):
+        role = "user" if i % 2 != 0 else "ai"
+        content = f"This is Message {i}. " + ("Hari talking about setup." if role == "user" else "AI responding to setup.")
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -40 + (i - 1))
+        
+    print_db_status("Added 20 messages (Before active trigger)")
+    
+    # Run active check (threshold 20 reached)
+    print("\n[Step 2] Triggering active session check/summarizer...")
+    await check_and_summarize_active_session(user_id, session_hash, memory_manager)
+    print_db_status("After 1st Summarization (Pruned down to 10 messages)")
+    
+    # Let's inspect the generated dynamic prompt at this stage
+    prompt = generate_dynamic_prompt(
+        user_id=user_id,
+        memory_manager=memory_manager,
+        memory_context="Mock memory context",
+        per_chat_history=memory_manager.get_session_history(session_hash),
+        session_hash=session_hash
+    )
+    print("\n--- INJECTED SYSTEM PROMPT CONTEXT (After 1st summarize) ---")
+    lines = prompt.split("\n")
+    # Print only the summary/history injection lines at the bottom
+    for line in lines[-20:]:
+        if line.strip():
+            print("  ", line)
+            
+    # Add 10 more messages (offsets -20 to -11 minutes, bringing total in DB to 20)
+    print("\n[Step 3] Adding 10 more messages (total reaches threshold 20 again in DB)...")
+    for i in range(21, 31):
+        role = "user" if i % 2 != 0 else "ai"
+        content = f"This is Message {i}. " + ("Hari debugging database." if role == "user" else "AI assisting with database.")
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -20 + (i - 21))
+        
+    print_db_status("Added 10 more (DB reaches 20 messages)")
+    
+    # Trigger summarizer again
+    print("\n[Step 4] Triggering active session check/summarizer again...")
+    await check_and_summarize_active_session(user_id, session_hash, memory_manager)
+    print_db_status("After 2nd Summarization (Pruned down to 10 messages)")
+    
+    # Add 5 final messages (offsets -10 to -6 minutes, total 15 in DB)
+    print("\n[Step 5] Adding 5 final messages (current total in DB: 15)...")
+    for i in range(31, 36):
+        role = "user" if i % 2 != 0 else "ai"
+        content = f"This is Message {i}. " + ("Hari verifying dynamic summaries." if role == "user" else "AI explaining context.")
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -10 + (i - 31))
+        
+    print_db_status("Final state (15 messages in DB, no trigger since < 20)")
+    
+    # Final Dynamic Prompt verification
+    final_prompt = generate_dynamic_prompt(
+        user_id=user_id,
+        memory_manager=memory_manager,
+        memory_context="Mock memory context",
+        per_chat_history=memory_manager.get_session_history(session_hash),
+        session_hash=session_hash
+    )
+    print("\n--- FINAL INJECTED SYSTEM PROMPT CONTEXT ---")
+    lines = final_prompt.split("\n")
+    for line in lines[-25:]:
+        if line.strip():
+            print("  ", line)
+            
+    print("\n==================================================")
+    print("SIMULATION COMPLETED SUCCESSFULLY!")
+    print("==================================================")
+
+if __name__ == "__main__":
+    # Patch the LLM router completion call to return our mock responses
+    with patch("app.services.router.llm_router.get_response", new_callable=AsyncMock) as mock_get:
+        mock_get.side_effect = mock_llm_response
+        asyncio.run(run_simulation())

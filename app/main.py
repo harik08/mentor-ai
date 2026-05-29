@@ -223,7 +223,7 @@ async def chat_stream(req: ChatStreamRequest):
         
         # 6. Generate system prompt
         full_prompt = generate_dynamic_prompt(
-            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state
+            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash
         )
         
         async def event_generator():
@@ -257,7 +257,26 @@ async def chat_stream(req: ChatStreamRequest):
                 vector_memory.add_interaction(req.user_id, req.message, full_reply, session_hash=req.session_hash)
                 logger.info(f"Successfully saved AI response for session {req.session_hash}")
                 
-        return StreamingResponse(event_generator(), media_type="text/event-stream")
+                # Proactively check and run summarization in the background
+                try:
+                    import asyncio
+                    from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+                    asyncio.create_task(
+                        check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
+                    )
+                except Exception as bg_err:
+                    logger.error(f"Failed to start background active-session summarization task: {bg_err}")
+                
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no"
+            }
+        )
         
     except Exception as e:
         logger.error(f"Error starting chat stream: {e}")

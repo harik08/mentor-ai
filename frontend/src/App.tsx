@@ -194,6 +194,7 @@ export default function App() {
     rawContent: string;
     displayedContent: string;
     charIndex: number;
+    isNetworkDone?: boolean;
   }>>(new Map());
   const streamIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [streamTick, setStreamTick] = useState<number>(0);
@@ -239,21 +240,51 @@ export default function App() {
   // Typewriter interval — drips characters smoothly for ChatGPT-like streaming
   useEffect(() => {
     const id = setInterval(() => {
-      const currentHash = currentSessionHashRef.current;
-      const stream = streamingSessionsRef.current.get(currentHash);
-      if (!stream || stream.phase === 'thinking') return;
+      let changed = false;
       
-      if (stream.rawContent.length > stream.charIndex) {
-        const pending = stream.rawContent.length - stream.charIndex;
-        const advance = Math.max(1, Math.min(12, Math.ceil(pending / 3)));
-        stream.charIndex += advance;
-        stream.displayedContent = stream.rawContent.substring(0, stream.charIndex);
+      streamingSessionsRef.current.forEach((stream, hash) => {
+        if (stream.phase === 'thinking') return;
+        
+        if (stream.rawContent.length > stream.charIndex) {
+          const pending = stream.rawContent.length - stream.charIndex;
+          const advance = Math.max(1, Math.min(12, Math.ceil(pending / 3)));
+          stream.charIndex += advance;
+          stream.displayedContent = stream.rawContent.substring(0, stream.charIndex);
+          changed = true;
+        } else if (stream.isNetworkDone) {
+          // The typewriter has finished typing, and the network is also done!
+          // We can now commit this message to the history and delete the stream.
+          const finalContent = stream.rawContent;
+          const newResponseMsg: Message = {
+            role: 'ai',
+            content: finalContent,
+            thought: stream.thought || undefined
+          };
+
+          const isTemp = hash === 'temporary';
+          if (isTemp) {
+            setTempHistory((prev) => [...prev, newResponseMsg]);
+          } else {
+            // Note: Since history is per-session, if we are currently viewing this session, we update local history state
+            if (currentSessionHashRef.current === hash) {
+              setHistory((prev) => [...prev, newResponseMsg]);
+            }
+            // Trigger fetchSessions to update sidebar preview
+            fetchSessions();
+          }
+
+          streamingSessionsRef.current.delete(hash);
+          changed = true;
+        }
+      });
+      
+      if (changed) {
         setStreamTick(t => t + 1);
       }
     }, 30);
     streamIntervalRef.current = id;
     return () => clearInterval(id);
-  }, []);
+  }, [fetchSessions]);
 
   // Fetch all chat sessions from backend
   const fetchSessions = useCallback(async () => {
@@ -527,25 +558,13 @@ export default function App() {
         }
       }
 
-      // Stream complete — flush remaining and append to history
+      // Stream complete — mark network done so the typewriter interval can finish and commit it
       const stream = streamingSessionsRef.current.get(capturedHash);
       if (stream) {
+        // Ensure rawContent contains the full text we received in case the stream ended abruptly
         const finalContent = stream.rawContent || accumulatedText;
-        const newResponseMsg: Message = {
-          role: 'ai',
-          content: finalContent,
-          thought: stream.thought || undefined
-        };
-
-        if (isTemp) {
-          setTempHistory((prev) => [...prev, newResponseMsg]);
-        } else if (currentSessionHashRef.current === capturedHash) {
-          setHistory((prev) => [...prev, newResponseMsg]);
-        }
-        if (!isTemp) fetchSessions();
-
-        streamingSessionsRef.current.delete(capturedHash);
-        setStreamTick(t => t + 1);
+        stream.rawContent = finalContent;
+        stream.isNetworkDone = true;
       }
       
     } catch (err) {

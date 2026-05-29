@@ -379,6 +379,30 @@ class MemoryManager:
             )
             return [dict(row) for row in cursor.fetchall()]
 
+    def get_session_summaries(self, session_hash: str) -> list:
+        """Retrieves all conversation summaries for a specific session ordered chronologically."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT summary, period_start, period_end FROM conversation_summaries WHERE session_hash = ? ORDER BY created_at ASC",
+                (session_hash,)
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_chat_message_count(self, session_hash: str) -> int:
+        """Returns the total number of chat messages in a specific session."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT COUNT(*) FROM chat_messages WHERE session_hash = ?", (session_hash,))
+            return cursor.fetchone()[0]
+
+    def get_session_by_hash(self, session_hash: str) -> dict:
+        """Retrieves a chat session record by session_hash."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
     def delete_old_messages(self, session_hash: str, keep_recent: int = 10):
         """
         Deletes older messages from a session, keeping only the most recent N.

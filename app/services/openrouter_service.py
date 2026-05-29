@@ -28,7 +28,7 @@ class OpenRouterService(LLMService):
                 messages=messages,
                 temperature=getattr(settings, "TEMPERATURE", 0.9),
                 top_p=getattr(settings, "TOP_P", 0.95),
-                max_tokens=getattr(settings, "MAX_TOKENS", 1200)
+                max_tokens=None
             )
             return response.choices[0].message.content
         except Exception as e:
@@ -51,7 +51,7 @@ class OpenRouterService(LLMService):
                 messages=messages,
                 temperature=getattr(settings, "TEMPERATURE", 0.9),
                 top_p=getattr(settings, "TOP_P", 0.95),
-                max_tokens=getattr(settings, "MAX_TOKENS", 1200),
+                max_tokens=None,
                 stream=True
             )
             async for chunk in response:

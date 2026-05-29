@@ -33,7 +33,7 @@ class GeminiService(LLMService):
                     messages=messages,
                     temperature=settings.TEMPERATURE,
                     top_p=settings.TOP_P,
-                    max_tokens=settings.MAX_TOKENS
+                    max_tokens=None
                 )
                 logger.info(f"Success using model: {model}")
                 return response.choices[0].message.content
@@ -63,7 +63,7 @@ class GeminiService(LLMService):
                     messages=messages,
                     temperature=settings.TEMPERATURE,
                     top_p=settings.TOP_P,
-                    max_tokens=settings.MAX_TOKENS,
+                    max_tokens=None,
                     stream=True
                 )
                 

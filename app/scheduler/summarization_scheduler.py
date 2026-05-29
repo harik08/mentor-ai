@@ -84,6 +84,32 @@ async def process_stale_session(session: dict, memory_manager: MemoryManager):
         logger.error(f"Error processing stale session {session_hash}: {e}")
 
 
+async def check_and_summarize_active_session(user_id: int, session_hash: str, memory_manager: MemoryManager):
+    """
+    Checks if the active session meets/exceeds the message count threshold.
+    If so, runs the memory extraction, summarization, and database pruning asynchronously.
+    """
+    try:
+        from app.config.settings import settings
+        threshold = getattr(settings, "ACTIVE_SESSION_SUMMARIZATION_THRESHOLD", 20)
+        
+        count = memory_manager.get_chat_message_count(session_hash)
+        if count >= threshold:
+            logger.info(f"Active session {session_hash} has reached {count} messages (threshold: {threshold}). Summarizing...")
+            
+            session = memory_manager.get_session_by_hash(session_hash)
+            if not session:
+                session = {
+                    "session_hash": session_hash,
+                    "user_id": user_id,
+                    "manually_named": 0,
+                    "auto_named": 0
+                }
+            await process_stale_session(session, memory_manager)
+    except Exception as e:
+        logger.error(f"Error checking active session {session_hash} for summarization: {e}")
+
+
 async def summarization_loop(memory_manager: MemoryManager):
     """
     Background loop that periodically checks for stale sessions
