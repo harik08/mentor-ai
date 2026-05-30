@@ -200,7 +200,7 @@ async def run_summarization_integration_test():
                 conn.execute(
                     "INSERT INTO chat_messages (session_hash, role, content, created_at) "
                     "VALUES (?, ?, ?, datetime('now', ? || ' seconds'))",
-                    (session_hash, role, content, f"-{(26 - i) * 10}")
+                    (session_hash, role, content, f"-{(50 - i) * 10}")
                 )
                 
         # Print message count before summarization
@@ -236,12 +236,41 @@ async def run_summarization_integration_test():
         assert sum_count == 1, f"Expected 1 summary entry, got {sum_count}"
         assert has_summary_section, "Injected summary section was missing from dynamic prompt!"
         
-        print("  -> SUCCESS! Summarization and pruning behave exactly as expected.")
+        # 3. Second cycle: Add 15 more messages to trigger summarization again
+        print("  -> Adding 15 more simulated messages (cycle 2)...")
+        for i in range(26, 41):
+            role = "user" if i % 2 != 0 else "ai"
+            content = f"Turn {i}: Discussing API performance optimization and latency profiling."
+            with sqlite3.connect(TEST_DB) as conn:
+                conn.execute(
+                    "INSERT INTO chat_messages (session_hash, role, content, created_at) "
+                    "VALUES (?, ?, ?, datetime('now', ? || ' seconds'))",
+                    (session_hash, role, content, f"-{(41 - i) * 10}")
+                )
+                
+        # Total messages in DB should now be 10 (from first prune) + 15 = 25
+        msg_count_2 = memory_manager.get_chat_message_count(session_hash)
+        print(f"  -> Message count in DB (before cycle 2 check): {msg_count_2}")
+        assert msg_count_2 == 25
+        
+        # Trigger summarizer again
+        print("  -> Running check_and_summarize_active_session for cycle 2...")
+        await check_and_summarize_active_session(user_id, session_hash, memory_manager)
+        
+        pruned_count_2 = memory_manager.get_chat_message_count(session_hash)
+        sum_count_2 = len(memory_manager.get_session_summaries(session_hash))
+        print(f"  -> Message count in DB (after cycle 2 check): {pruned_count_2}")
+        print(f"  -> Total summaries in DB: {sum_count_2}")
+        
+        assert pruned_count_2 == 10, f"Expected 10 messages after cycle 2, got {pruned_count_2}"
+        assert sum_count_2 == 1, f"Expected exactly 1 summary entry in DB after cycle 2, got {sum_count_2}"
+        
+        print("  -> SUCCESS! Summarization cycle 2 verified: exactly one summary row updated and maintained.")
         report_data["summarization_test"] = {
             "status": "SUCCESS",
             "messages_before": msg_count,
-            "messages_after": pruned_count,
-            "summaries_count": sum_count,
+            "messages_after": pruned_count_2,
+            "summaries_count": sum_count_2,
             "prompt_injection_verified": has_summary_section
         }
     except Exception as e:

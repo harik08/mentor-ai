@@ -38,8 +38,12 @@ async def process_stale_session(session: dict, memory_manager: MemoryManager):
         
         logger.info(f"Processing stale session {session_hash} for user {user_id} ({len(unsummarized)} messages)")
         
-        # Generate a concise summary and intelligent title in 1 call
-        result = await generate_summary_and_title(unsummarized)
+        # Get existing summary for this session if it exists
+        existing_summaries = memory_manager.get_session_summaries(session_hash)
+        existing_summary = existing_summaries[0]["summary"] if existing_summaries else None
+        
+        # Generate a concise summary (merging existing one if present) and intelligent title in 1 call
+        result = await generate_summary_and_title(unsummarized, existing_summary=existing_summary)
         summary = result.get("summary")
         title = result.get("title")
         

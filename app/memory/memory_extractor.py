@@ -125,6 +125,29 @@ Output your response strictly in the following JSON format:
 }}
 """
 
+CONSOLIDATED_SUMMARY_PROMPT = """You are analyzing a conversation between a user and an AI assistant.
+Your task is to merge, refine, and consolidate an existing summary of the earlier part of the conversation with a block of new messages that followed it. You must generate a single, unified, up-to-date summary.
+
+CRITICAL INSTRUCTION:
+- Preserve all relevant context, decisions, user preferences, facts, and other details from BOTH the previous summary and the new messages that may be useful in future conversations.
+- Do NOT lose important context or memories. Ensure they survive across repeated summarization cycles.
+- Discard unnecessary greetings, trivial small talk, or redundant explanations.
+- Generate a short, descriptive title (3-5 words) that represents the overall topic.
+
+PREVIOUS CONVERSATION SUMMARY:
+{existing_summary}
+
+NEW MESSAGES TO INCORPORATE:
+{conversation_block}
+
+Output your response strictly in the following JSON format:
+{{
+    "title": "short intelligent chat title",
+    "summary": "unified, consolidated summary of the entire conversation including both previous context and new messages"
+}}
+"""
+
+
 async def generate_conversation_summary(conversation_messages: list) -> str:
     """
     Generates a concise summary of a conversation segment.
@@ -148,9 +171,10 @@ async def generate_conversation_summary(conversation_messages: list) -> str:
         return ""
 
 
-async def generate_summary_and_title(conversation_messages: list) -> dict:
+async def generate_summary_and_title(conversation_messages: list, existing_summary: str = None) -> dict:
     """
-    Generates both a concise summary and an intelligent title for a conversation segment.
+    Generates both a concise summary and an intelligent title for a conversation segment,
+    merging with any existing summary if provided.
     Returns a dict with 'summary' and 'title' keys.
     """
     try:
@@ -159,7 +183,13 @@ async def generate_summary_and_title(conversation_messages: list) -> dict:
             role = "AI" if msg["role"] == "ai" else "User"
             conversation_block += f"{role}: {msg['content']}\n"
         
-        prompt = SUMMARY_AND_TITLE_PROMPT.format(conversation_block=conversation_block)
+        if existing_summary:
+            prompt = CONSOLIDATED_SUMMARY_PROMPT.format(
+                existing_summary=existing_summary,
+                conversation_block=conversation_block
+            )
+        else:
+            prompt = SUMMARY_AND_TITLE_PROMPT.format(conversation_block=conversation_block)
         
         response = await llm_router.get_response(
             user_message="Provide the JSON summary and title.",
@@ -186,4 +216,5 @@ async def generate_summary_and_title(conversation_messages: list) -> dict:
             "title": "AI Mentoring Session",
             "summary": "Failed to generate summary."
         }
+
 

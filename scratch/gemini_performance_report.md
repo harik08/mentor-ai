@@ -1,5 +1,5 @@
 # Gemini Performance & Architecture Evaluation Report
-Generated: 2026-05-30 03:13:54
+Generated: 2026-05-30 12:15:28
 
 This report evaluates response speed, latency, fallback routing, context scaling, and dynamic summarization memory management.
 
@@ -9,7 +9,7 @@ This report evaluates response speed, latency, fallback routing, context scaling
 
 | Model Name | Status | TTFT (Time to First Token) | Total Response Time | Est. Throughput Speed | Response Length (Chars) |
 |---|---|---|---|---|---|
-| `gemini/gemini-3.5-flash` | **SUCCESS** | 5.0083s | 5.9895s | 363.27 tokens/sec | 1693 |
+| `gemini/gemini-3.5-flash` | **SUCCESS** | 3.8760s | 5.2340s | 241.91 tokens/sec | 1566 |
 
 ---
 
@@ -18,12 +18,12 @@ This report evaluates response speed, latency, fallback routing, context scaling
 * **Test Description:** Sent a massive user message (~2,500 words describing complex startup/career dilemma and 150 nested learning goals).
 * **Test Status:** **SUCCESS**
 
-* **Total Latency:** 18.4357s
+* **Total Latency:** 17.8885s
 * **Prompt Tokens (Input):** 12207
-* **Completion Tokens (Output):** 2709
-* **Reasoning Tokens Generated:** 1841
+* **Completion Tokens (Output):** 2362
+* **Reasoning Tokens Generated:** 1627
 * **Finish Reason:** `stop`
-* **Response Length:** 4442 characters
+* **Response Length:** 3847 characters
 * **Analysis:** The model scaling handled the large prompt successfully. Reasoning tokens were generated natively without truncating the output context.
 
 ---
@@ -33,9 +33,9 @@ This report evaluates response speed, latency, fallback routing, context scaling
 * **Test Description:** Triggered a streaming request starting with a broken model name `gemini/completely-broken-model-name-xyz`, forcing a failover to `gemini/gemini-3.5-flash`.
 * **Test Status:** **SUCCESS**
 
-* **Time to First Token (TTFT including failover attempt):** 1.5348s
-* **Total Completion Time:** 1.5379s
-* **Streamed Output:** `"Fallback successful."`
+* **Time to First Token (TTFT including failover attempt):** 1.2388s
+* **Total Completion Time:** 1.2438s
+* **Streamed Output:** `"Fallback successful"`
 * **Analysis:** The fallback routing successfully caught the invalid model request and redirected the streaming call to the working Gemini 3.5 Flash model. The failover added very little overhead, ensuring high application uptime.
 
 ---

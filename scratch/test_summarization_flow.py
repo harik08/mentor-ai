@@ -28,18 +28,18 @@ mock_responses = {
             "pattern": [{"content": "Always verifies changes with unit tests.", "confidence": 0.90}]
         }
     }),
-    # Mock summaries for different ranges
+    # Mock summaries for different cycles
     "sum_1_20": json.dumps({
         "title": "Thread Introduction",
         "summary": "Hari started the session, introduced his project setup, and discussed plans to implement proactive database cleanup."
     }),
     "sum_21_30": json.dumps({
         "title": "Database Optimization",
-        "summary": "Hari added test cases, debugged transaction isolation levels, and successfully ran the first 20-message simulation."
+        "summary": "[CONSOLIDATED]: Hari's initial setup plans evolved to database optimizations, adding test cases, and debugging transaction isolation levels."
     }),
     "sum_31_40": json.dumps({
         "title": "Verification Phase",
-        "summary": "Hari completed unit testing, validated the rolling summaries prompt injection, and reviewed the final outputs."
+        "summary": "[CONSOLIDATED V3]: Hari's database setup and optimization evolved to full validation of rolling summaries, completing unit tests, and verifying results."
     })
 }
 
@@ -47,19 +47,22 @@ async def mock_llm_response(user_message, system_prompt, chat_history=None, over
     # Determine what prompt we are responding to
     if "Return the updated state in JSON format" in user_message or "EXTRACTOR_PROMPT" in system_prompt:
         return mock_responses["extract"]
-    elif "Provide the JSON summary and title" in user_message or "SUMMARY_AND_TITLE_PROMPT" in system_prompt:
-        # Inspect system prompt to guess which batch we are summarizing
+    elif "Provide the JSON summary and title" in user_message or "SUMMARY_AND_TITLE_PROMPT" in system_prompt or "CONSOLIDATED_SUMMARY_PROMPT" in system_prompt:
+        # Inspect system prompt to check if there is a previous summary
+        if "PREVIOUS CONVERSATION SUMMARY" in system_prompt:
+            if "Thread Introduction" in system_prompt or "Hari started the session" in system_prompt:
+                return mock_responses["sum_21_30"]
+            elif "Database Optimization" in system_prompt or "database optimizations" in system_prompt:
+                return mock_responses["sum_31_40"]
+        
+        # Standard first summary if no previous summary is found
         if "Message 1" in system_prompt and "Message 20" in system_prompt:
             return mock_responses["sum_1_20"]
-        elif "Message 21" in system_prompt and "Message 30" in system_prompt:
-            return mock_responses["sum_21_30"]
-        elif "Message 31" in system_prompt and "Message 40" in system_prompt:
-            return mock_responses["sum_31_40"]
-        else:
-            return json.dumps({
-                "title": "Ongoing Topic",
-                "summary": "Ongoing discussion about system optimizations."
-            })
+            
+        return json.dumps({
+            "title": "Ongoing Topic",
+            "summary": "Ongoing discussion about system optimizations."
+        })
     return "Generic mock reply"
 
 def add_chat_message_with_time(db_path, session_hash, role, content, minutes_offset):
@@ -93,8 +96,8 @@ async def run_simulation():
     # Create the session
     memory_manager.set_current_session(user_id, session_hash, "Initial Thread Name")
     
-    # Helper to print database status
-    def print_db_status(step_name):
+    # Helper to print database status and assert expectations
+    def print_db_status(step_name, expected_summaries_count=None):
         print(f"\n--- Database Status: {step_name} ---")
         with sqlite3.connect(TEST_DB_PATH) as conn:
             # Check message count
@@ -109,21 +112,17 @@ async def run_simulation():
             sum_count = conn.execute("SELECT COUNT(*) FROM conversation_summaries WHERE session_hash = ?", (session_hash,)).fetchone()[0]
             print(f"Total summaries in conversation_summaries table: {sum_count}")
             if sum_count > 0:
-                rows = conn.execute("SELECT id, summary, period_start, period_end FROM conversation_summaries WHERE session_hash = ? ORDER BY id ASC", (session_hash,)).fetchall()
+                rows = conn.execute("SELECT id, summary, period_start, period_end, message_count FROM conversation_summaries WHERE session_hash = ? ORDER BY id ASC", (session_hash,)).fetchall()
                 for r in rows:
-                    print(f"  * [Summary ID={r[0]}]: '{r[1]}' (messages from {r[2]} to {r[3]})")
+                    print(f"  * [Summary ID={r[0]}]: '{r[1]}' (messages covered: {r[4]}, period: {r[2]} to {r[3]})")
             
             # Check session title
             title = conn.execute("SELECT title FROM chat_sessions WHERE session_hash = ?", (session_hash,)).fetchone()[0]
             print(f"Active Session Title: '{title}'")
             
-            # Check long-term memories
-            mem_count = conn.execute("SELECT COUNT(*) FROM user_memories WHERE user_id = ?", (user_id,)).fetchone()[0]
-            print(f"Total long-term memories extracted: {mem_count}")
-            if mem_count > 0:
-                rows = conn.execute("SELECT memory_type, content FROM user_memories WHERE user_id = ?", (user_id,)).fetchall()
-                for r in rows:
-                    print(f"  - [{r[0].upper()}]: '{r[1]}'")
+            # Assertions
+            if expected_summaries_count is not None:
+                assert sum_count == expected_summaries_count, f"Expected {expected_summaries_count} summaries, got {sum_count}"
                     
     # Simulate adding first 20 messages (10 turns) with offsets -40 to -21 minutes
     print("\n[Step 1] Adding first 20 messages...")
@@ -132,12 +131,12 @@ async def run_simulation():
         content = f"This is Message {i}. " + ("Hari talking about setup." if role == "user" else "AI responding to setup.")
         add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -40 + (i - 1))
         
-    print_db_status("Added 20 messages (Before active trigger)")
+    print_db_status("Added 20 messages (Before active trigger)", expected_summaries_count=0)
     
     # Run active check (threshold 20 reached)
     print("\n[Step 2] Triggering active session check/summarizer...")
     await check_and_summarize_active_session(user_id, session_hash, memory_manager)
-    print_db_status("After 1st Summarization (Pruned down to 10 messages)")
+    print_db_status("After 1st Summarization (Pruned down to 10 messages)", expected_summaries_count=1)
     
     # Let's inspect the generated dynamic prompt at this stage
     prompt = generate_dynamic_prompt(
@@ -149,7 +148,6 @@ async def run_simulation():
     )
     print("\n--- INJECTED SYSTEM PROMPT CONTEXT (After 1st summarize) ---")
     lines = prompt.split("\n")
-    # Print only the summary/history injection lines at the bottom
     for line in lines[-20:]:
         if line.strip():
             print("  ", line)
@@ -161,12 +159,16 @@ async def run_simulation():
         content = f"This is Message {i}. " + ("Hari debugging database." if role == "user" else "AI assisting with database.")
         add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -20 + (i - 21))
         
-    print_db_status("Added 10 more (DB reaches 20 messages)")
+    print_db_status("Added 10 more (DB reaches 20 messages)", expected_summaries_count=1)
     
     # Trigger summarizer again
     print("\n[Step 4] Triggering active session check/summarizer again...")
     await check_and_summarize_active_session(user_id, session_hash, memory_manager)
-    print_db_status("After 2nd Summarization (Pruned down to 10 messages)")
+    print_db_status("After 2nd Summarization (Pruned down to 10 messages)", expected_summaries_count=1)
+    
+    # Verify the summary content updated
+    summaries = memory_manager.get_session_summaries(session_hash)
+    assert "[CONSOLIDATED]" in summaries[0]["summary"], f"Expected consolidated summary V2, got: {summaries[0]['summary']}"
     
     # Add 5 final messages (offsets -10 to -6 minutes, total 15 in DB)
     print("\n[Step 5] Adding 5 final messages (current total in DB: 15)...")
@@ -175,7 +177,7 @@ async def run_simulation():
         content = f"This is Message {i}. " + ("Hari verifying dynamic summaries." if role == "user" else "AI explaining context.")
         add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -10 + (i - 31))
         
-    print_db_status("Final state (15 messages in DB, no trigger since < 20)")
+    print_db_status("Final state (15 messages in DB, no trigger since < 20)", expected_summaries_count=1)
     
     # Final Dynamic Prompt verification
     final_prompt = generate_dynamic_prompt(
@@ -187,10 +189,15 @@ async def run_simulation():
     )
     print("\n--- FINAL INJECTED SYSTEM PROMPT CONTEXT ---")
     lines = final_prompt.split("\n")
-    for line in lines[-25:]:
-        if line.strip():
-            print("  ", line)
-            
+    # Verify that there's only one summary injected in the final prompt
+    summary_count_in_prompt = 0
+    for line in lines:
+        if line.startswith("- [CONSOLIDATED]") or line.startswith("- Hari started the session"):
+            summary_count_in_prompt += 1
+        print("  ", line)
+        
+    print(f"\nSummary count in system prompt: {summary_count_in_prompt}")
+    
     print("\n==================================================")
     print("SIMULATION COMPLETED SUCCESSFULLY!")
     print("==================================================")

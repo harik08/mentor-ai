@@ -357,17 +357,36 @@ class MemoryManager:
 
     def save_conversation_summary(self, user_id: int, session_hash: str, summary: str, 
                                    message_count: int, period_start: str, period_end: str):
-        """Saves a conversation summary for a specific period."""
+        """Saves or updates a conversation summary for a specific session, keeping exactly one row."""
         with sqlite3.connect(self.db_path) as conn:
-            conn.execute('''
-                INSERT INTO conversation_summaries (user_id, session_hash, summary, message_count, period_start, period_end)
-                VALUES (?, ?, ?, ?, ?, ?)
-            ''', (user_id, session_hash, summary, message_count, period_start, period_end))
+            # Check if summary already exists for this session
+            cursor = conn.execute(
+                "SELECT id, message_count, period_start FROM conversation_summaries WHERE session_hash = ?",
+                (session_hash,)
+            )
+            existing = cursor.fetchone()
+            
+            if existing:
+                existing_id = existing[0]
+                new_msg_count = existing[1] + message_count
+                # Keep original period_start, update summary, message_count, and period_end
+                conn.execute('''
+                    UPDATE conversation_summaries 
+                    SET summary = ?, message_count = ?, period_end = ?, created_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ''', (summary, new_msg_count, period_end, existing_id))
+            else:
+                conn.execute('''
+                    INSERT INTO conversation_summaries (user_id, session_hash, summary, message_count, period_start, period_end)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ''', (user_id, session_hash, summary, message_count, period_start, period_end))
+                
             conn.execute(
                 "UPDATE chat_sessions SET summarized = 1 WHERE session_hash = ?",
                 (session_hash,)
             )
             conn.commit()
+
 
     def get_conversation_summaries(self, user_id: int, limit: int = 10) -> list:
         """Retrieves the most recent conversation summaries for a user."""
