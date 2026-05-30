@@ -237,6 +237,24 @@ export default function App() {
     currentSessionHashRef.current = currentSessionHash;
   }, [currentSessionHash]);
 
+  // Fetch all chat sessions from backend
+  const fetchSessions = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/sessions?user_id=${userId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setSessions(data.sessions || []);
+        
+        // Default to the first session if none is selected
+        if (data.sessions && data.sessions.length > 0 && !currentSessionHashRef.current) {
+          setCurrentSessionHash(data.sessions[0].session_hash);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching sessions:', err);
+    }
+  }, [userId]);
+
   // Typewriter interval — drips characters smoothly for ChatGPT-like streaming
   useEffect(() => {
     const id = setInterval(() => {
@@ -285,24 +303,6 @@ export default function App() {
     streamIntervalRef.current = id;
     return () => clearInterval(id);
   }, [fetchSessions]);
-
-  // Fetch all chat sessions from backend
-  const fetchSessions = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/sessions?user_id=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setSessions(data.sessions || []);
-        
-        // Default to the first session if none is selected
-        if (data.sessions && data.sessions.length > 0 && !currentSessionHashRef.current) {
-          setCurrentSessionHash(data.sessions[0].session_hash);
-        }
-      }
-    } catch (err) {
-      console.error('Error fetching sessions:', err);
-    }
-  }, [userId]);
 
   // Fetch chat history for a session
   const fetchHistory = useCallback(async (hash: string) => {
