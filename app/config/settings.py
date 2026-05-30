@@ -12,7 +12,8 @@ class Settings(BaseSettings):
     TEMPERATURE: float = 0.9
     TOP_P: float = 0.95
     MAX_TOKENS: Optional[int] = None
-    ACTIVE_SESSION_SUMMARIZATION_THRESHOLD: int = 20
+    ACTIVE_SESSION_SUMMARIZATION_THRESHOLD: int = 30
+    MIN_COOLDOWN_MESSAGES: int = 5
     GROQ_API_KEY: str = ""
     GROQ_AUDIO_MODEL: str = "whisper-large-v3-turbo"
     class Config:

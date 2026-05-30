@@ -15,7 +15,7 @@ CHECK_INTERVAL_SECONDS = 120
 KEEP_RECENT_MESSAGES = 10
 
 
-async def process_stale_session(session: dict, memory_manager: MemoryManager):
+async def process_stale_session(session: dict, memory_manager: MemoryManager, is_cooldown: bool = False):
     """
     Processes a single stale session:
     1. Retrieves unsummarized messages
@@ -32,8 +32,11 @@ async def process_stale_session(session: dict, memory_manager: MemoryManager):
         # Get messages that haven't been summarized yet
         unsummarized = memory_manager.get_unsummarized_messages(session_hash)
         
-        if not unsummarized or len(unsummarized) < 2:
-            logger.debug(f"Session {session_hash} has too few unsummarized messages, skipping.")
+        from app.config.settings import settings
+        min_msgs = getattr(settings, "MIN_COOLDOWN_MESSAGES", 5) if is_cooldown else 2
+        
+        if not unsummarized or len(unsummarized) < min_msgs:
+            logger.info(f"Session {session_hash} has {len(unsummarized) if unsummarized else 0} unsummarized messages (required: {min_msgs}), skipping summarization.")
             return
         
         logger.info(f"Processing stale session {session_hash} for user {user_id} ({len(unsummarized)} messages)")
@@ -109,7 +112,7 @@ async def check_and_summarize_active_session(user_id: int, session_hash: str, me
                     "manually_named": 0,
                     "auto_named": 0
                 }
-            await process_stale_session(session, memory_manager)
+            await process_stale_session(session, memory_manager, is_cooldown=False)
     except Exception as e:
         logger.error(f"Error checking active session {session_hash} for summarization: {e}")
 
@@ -129,7 +132,7 @@ async def summarization_loop(memory_manager: MemoryManager):
                 logger.info(f"Found {len(stale_sessions)} stale session(s) to summarize")
                 
                 for session in stale_sessions:
-                    await process_stale_session(session, memory_manager)
+                    await process_stale_session(session, memory_manager, is_cooldown=True)
             
         except Exception as e:
             logger.error(f"Error in summarization loop: {e}")

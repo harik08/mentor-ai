@@ -15,7 +15,7 @@ if os.path.exists(TEST_DB_PATH):
 
 from app.memory.memory_manager import MemoryManager
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
-from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+from app.scheduler.summarization_scheduler import check_and_summarize_active_session, process_stale_session
 from app.config.settings import settings
 
 # Define mock LLM responses
@@ -61,7 +61,7 @@ async def mock_llm_response(user_message, system_prompt, chat_history=None, over
             
         return json.dumps({
             "title": "Ongoing Topic",
-            "summary": "Ongoing discussion about system optimizations."
+            "summary": "[CONSOLIDATED V3]: Ongoing discussion about system optimizations and cooldown testing."
         })
     return "Generic mock reply"
 
@@ -92,6 +92,7 @@ async def run_simulation():
     
     # Override settings for simulation
     settings.ACTIVE_SESSION_SUMMARIZATION_THRESHOLD = 20
+    settings.MIN_COOLDOWN_MESSAGES = 5
     
     # Create the session
     memory_manager.set_current_session(user_id, session_hash, "Initial Thread Name")
@@ -129,7 +130,7 @@ async def run_simulation():
     for i in range(1, 21):
         role = "user" if i % 2 != 0 else "ai"
         content = f"This is Message {i}. " + ("Hari talking about setup." if role == "user" else "AI responding to setup.")
-        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -40 + (i - 1))
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -60 + (i - 1))
         
     print_db_status("Added 20 messages (Before active trigger)", expected_summaries_count=0)
     
@@ -157,7 +158,7 @@ async def run_simulation():
     for i in range(21, 31):
         role = "user" if i % 2 != 0 else "ai"
         content = f"This is Message {i}. " + ("Hari debugging database." if role == "user" else "AI assisting with database.")
-        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -20 + (i - 21))
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -40 + (i - 21))
         
     print_db_status("Added 10 more (DB reaches 20 messages)", expected_summaries_count=1)
     
@@ -170,14 +171,48 @@ async def run_simulation():
     summaries = memory_manager.get_session_summaries(session_hash)
     assert "[CONSOLIDATED]" in summaries[0]["summary"], f"Expected consolidated summary V2, got: {summaries[0]['summary']}"
     
-    # Add 5 final messages (offsets -10 to -6 minutes, total 15 in DB)
-    print("\n[Step 5] Adding 5 final messages (current total in DB: 15)...")
-    for i in range(31, 36):
+    # Add 3 messages (offsets -30 to -28 minutes, total 13 in DB)
+    print("\n[Step 5] Adding 3 messages (current total in DB: 13)...")
+    for i in range(31, 34):
         role = "user" if i % 2 != 0 else "ai"
         content = f"This is Message {i}. " + ("Hari verifying dynamic summaries." if role == "user" else "AI explaining context.")
-        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -10 + (i - 31))
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -30 + (i - 31))
         
-    print_db_status("Final state (15 messages in DB, no trigger since < 20)", expected_summaries_count=1)
+    print_db_status("Final state (13 messages in DB, no trigger since < 20)", expected_summaries_count=1)
+    
+    # [Step 6] Test Cooldown Check: Add 1 message (unsummarized count is 3 + 1 = 4, which is < 5 threshold)
+    print("\n[Step 6] Adding 1 message for cooldown test (< 5 threshold)...")
+    for i in range(34, 35):
+        role = "user" if i % 2 != 0 else "ai"
+        content = f"This is Message {i}. " + ("Hari testing cooldown limits." if role == "user" else "AI explaining cooldown limits.")
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -20 + (i - 34))
+    
+    # Trigger cooldown summarizer (should skip because unsummarized count = 4 < 5 settings.MIN_COOLDOWN_MESSAGES)
+    print("  -> Running process_stale_session with is_cooldown=True...")
+    session = memory_manager.get_session_by_hash(session_hash)
+    await process_stale_session(session, memory_manager, is_cooldown=True)
+    print_db_status("After stale session check with 4 unsummarized messages", expected_summaries_count=1)
+    
+    # Assert that message count remains 10 (from Step 4's prune) + 4 = 14
+    msg_count_3 = memory_manager.get_chat_message_count(session_hash)
+    assert msg_count_3 == 14, f"Expected 14 messages, got {msg_count_3}"
+    
+    # [Step 7] Test Cooldown Check: Add 2 more messages (total unsummarized count since last summary is 4 + 2 = 6, which is >= 5 threshold)
+    print("\n[Step 7] Adding 2 more messages for cooldown test (bringing total unsummarized messages to 6, which is >= 5)...")
+    for i in range(35, 37):
+        role = "user" if i % 2 != 0 else "ai"
+        content = f"This is Message {i}. " + ("Hari completing cooldown test." if role == "user" else "AI wrapping up cooldown test.")
+        add_chat_message_with_time(TEST_DB_PATH, session_hash, role, content, -10 + (i - 35))
+        
+    # Trigger cooldown summarizer (should run successfully because unsummarized count is 6 >= 5)
+    print("  -> Running process_stale_session with is_cooldown=True...")
+    session = memory_manager.get_session_by_hash(session_hash)
+    await process_stale_session(session, memory_manager, is_cooldown=True)
+    print_db_status("After stale session check with 6 unsummarized messages", expected_summaries_count=1)
+    
+    # Assert that DB is pruned back to 10 messages
+    msg_count_4 = memory_manager.get_chat_message_count(session_hash)
+    assert msg_count_4 == 10, f"Expected 10 messages after cooldown prune, got {msg_count_4}"
     
     # Final Dynamic Prompt verification
     final_prompt = generate_dynamic_prompt(

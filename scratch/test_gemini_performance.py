@@ -190,9 +190,9 @@ async def run_summarization_integration_test():
         # Create session
         memory_manager.set_current_session(user_id, session_hash, "Stress Test Chat")
         
-        # 1. Insert 25 messages with distinct chronological timestamps
-        print("  -> Inserting 25 simulated message turns...")
-        for i in range(1, 26):
+        # 1. Insert 35 messages with distinct chronological timestamps
+        print("  -> Inserting 35 simulated message turns...")
+        for i in range(1, 36):
             role = "user" if i % 2 != 0 else "ai"
             content = f"Turn {i}: Discussing database indexing and search optimizations."
             # Set sequential timestamps spaced by 10 seconds
@@ -207,8 +207,9 @@ async def run_summarization_integration_test():
         msg_count = memory_manager.get_chat_message_count(session_hash)
         print(f"  -> Message count in DB (before check): {msg_count}")
         
-        # Override threshold to 20
-        settings.ACTIVE_SESSION_SUMMARIZATION_THRESHOLD = 20
+        # Override threshold to 30
+        settings.ACTIVE_SESSION_SUMMARIZATION_THRESHOLD = 30
+        settings.MIN_COOLDOWN_MESSAGES = 5
         
         # 2. Trigger summarizer
         print("  -> Running check_and_summarize_active_session...")
@@ -236,22 +237,22 @@ async def run_summarization_integration_test():
         assert sum_count == 1, f"Expected 1 summary entry, got {sum_count}"
         assert has_summary_section, "Injected summary section was missing from dynamic prompt!"
         
-        # 3. Second cycle: Add 15 more messages to trigger summarization again
-        print("  -> Adding 15 more simulated messages (cycle 2)...")
-        for i in range(26, 41):
+        # 3. Second cycle: Add 25 more messages to trigger summarization again
+        print("  -> Adding 25 more simulated messages (cycle 2)...")
+        for i in range(36, 61):
             role = "user" if i % 2 != 0 else "ai"
             content = f"Turn {i}: Discussing API performance optimization and latency profiling."
             with sqlite3.connect(TEST_DB) as conn:
                 conn.execute(
                     "INSERT INTO chat_messages (session_hash, role, content, created_at) "
                     "VALUES (?, ?, ?, datetime('now', ? || ' seconds'))",
-                    (session_hash, role, content, f"-{(41 - i) * 10}")
+                    (session_hash, role, content, f"-{(61 - i) * 5}")
                 )
                 
-        # Total messages in DB should now be 10 (from first prune) + 15 = 25
+        # Total messages in DB should now be 10 (from first prune) + 25 = 35
         msg_count_2 = memory_manager.get_chat_message_count(session_hash)
         print(f"  -> Message count in DB (before cycle 2 check): {msg_count_2}")
-        assert msg_count_2 == 25
+        assert msg_count_2 == 35
         
         # Trigger summarizer again
         print("  -> Running check_and_summarize_active_session for cycle 2...")
