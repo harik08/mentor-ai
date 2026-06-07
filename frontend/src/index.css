@@ -854,7 +854,7 @@ body {
     max-height: 100px;
   }
   
-  .mic-btn, .send-btn {
+  .mic-btn, .web-search-btn, .send-btn {
     padding: 6px;
   }
   
@@ -1005,6 +1005,47 @@ body {
 }
 
 .mic-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Web Search Button */
+.web-search-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+}
+
+.web-search-btn:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.web-search-btn.active {
+  color: #38bdf8; /* sky-400 color - clean and techy for web search */
+  background-color: rgba(56, 189, 248, 0.08);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
+}
+
+.web-search-btn.active:hover {
+  color: #7dd3fc; /* sky-300 */
+  background-color: rgba(56, 189, 248, 0.12);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+.web-search-btn:active {
+  transform: scale(0.95);
+}
+
+.web-search-btn:disabled {
   color: var(--text-muted);
   opacity: 0.4;
   cursor: not-allowed;

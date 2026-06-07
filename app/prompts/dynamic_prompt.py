@@ -170,7 +170,7 @@ The user is expressing strong emotions right now. Whatever mode you're in, prior
 """
 
 
-def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None) -> str:
+def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None, web_search_context: str = "") -> str:
     """
     Constructs the system prompt dynamically based on
     self-learned communication preferences and memory context,
@@ -220,6 +220,18 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     
     if semantic_history:
         prompt += f"\n{semantic_history}\n"
+        
+    if web_search_context:
+        prompt += f"\nADDITIONAL CONTEXT (WEB SEARCH RESULTS):\n{web_search_context}\n"
+        prompt += (
+            "\nCRITICAL INSTRUCTIONS FOR WEB SEARCH GROUNDING:\n"
+            "- The above context represents live web search results for the user's latest message.\n"
+            "- You MUST ground your response in this search context. Rely on it for any factual details.\n"
+            "- Integrate facts smoothly and naturally in a conversational way, without sounding robotic.\n"
+            "- Synthesize the information rather than listing it raw. Cite your sources using bracketed numbers corresponding to the search results: [1], [2], etc.\n"
+            "- Every key claim/fact retrieved from the search results MUST be accompanied by its respective citation (e.g. '...the current winner is Max Verstappen [1]...'). Do not put links directly, just use the number in brackets [N].\n"
+            "- If the search results do not contain the answer or are not relevant, answer using your general knowledge but clearly state that the search results did not contain the information, and do not use citations in that case.\n"
+        )
         
     if session_hash:
         session_summaries = memory_manager.get_session_summaries(session_hash)

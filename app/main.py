@@ -82,6 +82,7 @@ class ChatStreamRequest(BaseModel):
     session_hash: str
     message: str
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
+    web_search: Optional[bool] = False
 
 class FeedbackRequest(BaseModel):
     user_id: int = 12345
@@ -221,9 +222,18 @@ async def chat_stream(req: ChatStreamRequest):
         cognitive_state = await CognitiveAnalyzer.analyze_state(req.message, chat_history)
         logger.info(f"Cognitive monologue completed: {cognitive_state.get('internal_thought', '')}")
         
+        # 5.5 Optional Web Search Grounding
+        web_search_context = ""
+        if req.web_search:
+            try:
+                from app.services.search_service import perform_web_search
+                web_search_context = await perform_web_search(req.message)
+            except Exception as search_err:
+                logger.error(f"Failed to perform web search: {search_err}")
+        
         # 6. Generate system prompt
         full_prompt = generate_dynamic_prompt(
-            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash
+            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash, web_search_context=web_search_context
         )
         
         async def event_generator():

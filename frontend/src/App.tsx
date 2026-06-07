@@ -220,6 +220,7 @@ export default function App() {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [recordingTime, setRecordingTime] = useState<number>(0);
+  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(false);
   const userName = 'Hari';
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -515,6 +516,7 @@ export default function App() {
           session_hash: capturedHash,
           message: text,
           chat_history: isTemp ? historyContext : undefined,
+          web_search: webSearchEnabled,
         }),
       });
 
@@ -580,7 +582,7 @@ export default function App() {
       streamingSessionsRef.current.delete(capturedHash);
       setStreamTick(t => t + 1);
     }
-  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom, webSearchEnabled]);
 
   // Adjust text area size dynamically
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1354,6 +1356,18 @@ export default function App() {
                     <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                     <line x1="12" y1="19" x2="12" y2="22"/>
                     <line x1="8" y1="22" x2="16" y2="22"/>
+                  </svg>
+                </button>
+                <button
+                  className={`web-search-btn ${webSearchEnabled ? 'active' : ''}`}
+                  onClick={() => setWebSearchEnabled(!webSearchEnabled)}
+                  disabled={isCurrentSessionStreaming || !currentSessionHash}
+                  title={webSearchEnabled ? "Web Search: ON" : "Web Search: OFF"}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                   </svg>
                 </button>
                 <button
