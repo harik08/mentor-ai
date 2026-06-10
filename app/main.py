@@ -406,3 +406,77 @@ async def transcribe_audio(file: UploadFile = File(...)):
     except Exception as e:
         logger.error(f"Error in audio transcription: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+# --- Text to Speech (TTS) ---
+
+@app.get("/api/audio/voices")
+async def get_voices():
+    """Lists all available English female voices using edge-tts."""
+    try:
+        import edge_tts
+        voices = await edge_tts.list_voices()
+        
+        # Filter for English voices (locale starts with "en-") and Female gender
+        english_female_voices = []
+        for voice in voices:
+            if voice.get("Gender") == "Female" and voice.get("Locale", "").startswith("en-"):
+                english_female_voices.append({
+                    "ShortName": voice.get("ShortName"),
+                    "FriendlyName": voice.get("FriendlyName", "").replace("Neural", "") or voice.get("ShortName", "").split("-")[-1].replace("Neural", ""),
+                    "Locale": voice.get("Locale"),
+                    "Gender": voice.get("Gender")
+                })
+        
+        # Sort US voices first, then UK, then others alphabetically by friendly name
+        def sort_key(v):
+            locale = v["Locale"]
+            if locale == "en-US":
+                priority = 0
+            elif locale == "en-GB":
+                priority = 1
+            else:
+                priority = 2
+            return (priority, locale, v["FriendlyName"])
+            
+        english_female_voices.sort(key=sort_key)
+        
+        return {"voices": english_female_voices}
+    except Exception as e:
+        logger.error(f"Error listing voices: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@app.get("/api/audio/tts")
+async def text_to_speech(text: str, voice: Optional[str] = "en-US-AvaNeural"):
+    """Converts text to speech using edge-tts and streams the audio."""
+    if not text.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Text cannot be empty."
+        )
+        
+    try:
+        import edge_tts
+        communicate = edge_tts.Communicate(text, voice)
+        
+        async def audio_generator():
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    yield chunk["data"]
+                    
+        return StreamingResponse(
+            audio_generator(),
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "Content-Disposition": "inline; filename=tts.mp3"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error in TTS synthesis: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+

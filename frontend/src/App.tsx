@@ -97,6 +97,105 @@ const parseMarkdown = (text: string) => {
   });
 };
 
+class AudioQueuePlayer {
+  private queue: string[] = [];
+  private activeAudio: HTMLAudioElement | null = null;
+  private isPlaying = false;
+  private onEndedCallback: (() => void) | null = null;
+
+  constructor(onEnded?: () => void) {
+    this.onEndedCallback = onEnded || null;
+  }
+
+  public queueAudioBlob(blob: Blob) {
+    const url = URL.createObjectURL(blob);
+    this.queue.push(url);
+    if (!this.isPlaying) {
+      this.playNext();
+    }
+  }
+
+  private playNext() {
+    if (this.queue.length === 0) {
+      this.isPlaying = false;
+      if (this.onEndedCallback) {
+        this.onEndedCallback();
+      }
+      return;
+    }
+    this.isPlaying = true;
+    const url = this.queue.shift()!;
+    this.activeAudio = new Audio(url);
+    
+    this.activeAudio.onended = () => {
+      URL.revokeObjectURL(url);
+      this.playNext();
+    };
+    
+    this.activeAudio.onerror = () => {
+      URL.revokeObjectURL(url);
+      this.playNext();
+    };
+    
+    this.activeAudio.play().catch((err) => {
+      console.error("Audio playback error:", err);
+      URL.revokeObjectURL(url);
+      this.playNext();
+    });
+  }
+
+  public stop() {
+    if (this.activeAudio) {
+      this.activeAudio.pause();
+      this.activeAudio = null;
+    }
+    this.queue.forEach((url) => URL.revokeObjectURL(url));
+    this.queue = [];
+    this.isPlaying = false;
+    if (this.onEndedCallback) {
+      this.onEndedCallback();
+    }
+  }
+}
+
+const filterTextForTTS = (text: string): string => {
+  if (!text) return '';
+  // 1. Remove code blocks completely
+  let filtered = text.replace(/```[\s\S]*?```/g, ' [Code Block] ');
+  // 2. Remove inline code formatting
+  filtered = filtered.replace(/`([^`]+)`/g, '$1');
+  // 3. Remove markdown headers, bold, italics, bullets, list formatting
+  filtered = filtered.replace(/[#*_\-|>~]/g, ' ');
+  // 4. Clean extra spacing
+  filtered = filtered.replace(/\s+/g, ' ').trim();
+  return filtered;
+};
+
+const detectSentences = (text: string, isDone: boolean) => {
+  const sentences: string[] = [];
+  let remaining = text;
+  
+  const sentenceRegex = /^.*?[.!?](?=\s|$)/;
+  
+  while (remaining) {
+    const match = remaining.match(sentenceRegex);
+    if (match) {
+      const sentence = match[0];
+      sentences.push(sentence.trim());
+      remaining = remaining.substring(sentence.length);
+    } else {
+      break;
+    }
+  }
+  
+  if (isDone && remaining.trim()) {
+    sentences.push(remaining.trim());
+    remaining = "";
+  }
+  
+  return { sentences, remaining };
+};
+
 // Memoized Message Item Component
 interface MessageItemProps {
   msg: Message;
@@ -106,6 +205,8 @@ interface MessageItemProps {
   isThoughtOpen: boolean;
   onToggleThought: (index: number) => void;
   onFeedback: (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => void;
+  isSpeaking: boolean;
+  onSpeakToggle: (index: number, content: string) => void;
 }
 
 const MessageItem = React.memo(function MessageItem({
@@ -115,7 +216,9 @@ const MessageItem = React.memo(function MessageItem({
   rating,
   isThoughtOpen,
   onToggleThought,
-  onFeedback
+  onFeedback,
+  isSpeaking,
+  onSpeakToggle
 }: MessageItemProps) {
   return (
     <div className={`message-row ${msg.role}`}>
@@ -145,29 +248,50 @@ const MessageItem = React.memo(function MessageItem({
           </div>
         )}
         {parseMarkdown(msg.content)}
-        {/* Thumbs Up / Thumbs Down Feedback */}
-        {msg.role === 'ai' && currentSessionHash !== 'temporary' && (
+        {/* Speaker & Thumbs Up / Thumbs Down Feedback */}
+        {msg.role === 'ai' && (
           <div className="feedback-row">
             <button
-              className={`feedback-btn up ${rating === 'thumbs_up' ? 'active' : ''}`}
-              onClick={() => onFeedback(index, 'thumbs_up')}
-              title="Good response"
+              className={`feedback-btn speak ${isSpeaking ? 'active-speech' : ''}`}
+              onClick={() => onSpeakToggle(index, msg.content)}
+              title={isSpeaking ? "Stop speaking" : "Speak response"}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M7 10v12"/>
-                <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/>
-              </svg>
+              {isSpeaking ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="speaking-wave-icon">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                </svg>
+              )}
             </button>
-            <button
-              className={`feedback-btn down ${rating === 'thumbs_down' ? 'active' : ''}`}
-              onClick={() => onFeedback(index, 'thumbs_down')}
-              title="Bad response"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M17 14V2"/>
-                <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/>
-              </svg>
-            </button>
+            {currentSessionHash !== 'temporary' && (
+              <>
+                <button
+                  className={`feedback-btn up ${rating === 'thumbs_up' ? 'active' : ''}`}
+                  onClick={() => onFeedback(index, 'thumbs_up')}
+                  title="Good response"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M7 10v12"/>
+                    <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/>
+                  </svg>
+                </button>
+                <button
+                  className={`feedback-btn down ${rating === 'thumbs_down' ? 'active' : ''}`}
+                  onClick={() => onFeedback(index, 'thumbs_down')}
+                  title="Bad response"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M17 14V2"/>
+                    <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/>
+                  </svg>
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -232,6 +356,47 @@ export default function App() {
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const userId = 12345; // Default matching backend configuration
+
+  // TTS State & Refs
+  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState<boolean>(() => {
+    return localStorage.getItem('mentor_auto_speak') === 'true';
+  });
+  const [selectedVoice, setSelectedVoice] = useState<string>(() => {
+    return localStorage.getItem('mentor_voice') || 'en-US-AvaNeural';
+  });
+  const [voicesList, setVoicesList] = useState<{ ShortName: string; FriendlyName: string; Locale: string }[]>([]);
+  const [currentlySpeakingIndex, setCurrentlySpeakingIndex] = useState<number | null>(null);
+  const [isPlayingSample, setIsPlayingSample] = useState<boolean>(false);
+
+  const audioPlayerRef = useRef<AudioQueuePlayer | null>(null);
+  const processedLengthRef = useRef<number>(0);
+
+  // Initialize Audio Queue Player & Fetch Voices List
+  useEffect(() => {
+    audioPlayerRef.current = new AudioQueuePlayer(() => {
+      setCurrentlySpeakingIndex(null);
+      setIsPlayingSample(false);
+    });
+
+    const fetchVoices = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/audio/voices`);
+        if (response.ok) {
+          const data = await response.json();
+          setVoicesList(data.voices || []);
+        }
+      } catch (err) {
+        console.error('Error fetching voices:', err);
+      }
+    };
+    fetchVoices();
+
+    return () => {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.stop();
+      }
+    };
+  }, []);
 
   // Keep hash ref in sync
   useEffect(() => {
@@ -465,12 +630,110 @@ export default function App() {
     }
   }, []);
 
+  const fetchAndQueueSpeech = useCallback(async (text: string) => {
+    if (!audioPlayerRef.current) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(text)}&voice=${selectedVoice}`);
+      if (response.ok) {
+        const blob = await response.blob();
+        audioPlayerRef.current.queueAudioBlob(blob);
+      }
+    } catch (err) {
+      console.error('Error fetching speech chunk:', err);
+    }
+  }, [selectedVoice]);
+
+  const processStreamingText = useCallback((rawContent: string, isDone: boolean) => {
+    if (!autoSpeakEnabled || !audioPlayerRef.current) return;
+    
+    const textToProcess = rawContent.substring(processedLengthRef.current);
+    const { sentences, remaining } = detectSentences(textToProcess, isDone);
+    
+    if (sentences.length > 0) {
+      processedLengthRef.current = rawContent.length - remaining.length;
+      
+      sentences.forEach((sentence) => {
+        const cleaned = filterTextForTTS(sentence);
+        if (cleaned.length > 0) {
+          fetchAndQueueSpeech(cleaned);
+        }
+      });
+    }
+  }, [autoSpeakEnabled, fetchAndQueueSpeech]);
+
+  const handleToggleSpeakMessage = useCallback(async (index: number, content: string) => {
+    if (currentlySpeakingIndex === index) {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.stop();
+      }
+      setCurrentlySpeakingIndex(null);
+      return;
+    }
+
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.stop();
+    }
+    
+    setCurrentlySpeakingIndex(index);
+    
+    const cleanedText = filterTextForTTS(content);
+    if (!cleanedText) {
+      setCurrentlySpeakingIndex(null);
+      return;
+    }
+    
+    const { sentences } = detectSentences(cleanedText, true);
+    sentences.forEach((sentence) => {
+      if (sentence.trim()) {
+        fetchAndQueueSpeech(sentence);
+      }
+    });
+  }, [currentlySpeakingIndex, fetchAndQueueSpeech]);
+
+  const handlePlayVoiceSample = useCallback(async (voiceName: string) => {
+    if (isPlayingSample) {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.stop();
+      }
+      setIsPlayingSample(false);
+      return;
+    }
+    
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.stop();
+    }
+    
+    setIsPlayingSample(true);
+    try {
+      const sampleText = "Hello! This is a sample of my voice. How do I sound?";
+      const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(sampleText)}&voice=${voiceName}`);
+      if (response.ok) {
+        const blob = await response.blob();
+        audioPlayerRef.current.queueAudioBlob(blob);
+      } else {
+        setIsPlayingSample(false);
+      }
+    } catch (err) {
+      console.error('Error playing voice sample:', err);
+      setIsPlayingSample(false);
+    }
+  }, [isPlayingSample]);
+
   const handleSendMessage = useCallback(async () => {
     const text = inputValue.trim();
     if (!text || streamingSessionsRef.current.has(currentSessionHash) || !currentSessionHash) return;
 
     const capturedHash = currentSessionHash;
     const isTemp = capturedHash === 'temporary';
+
+    // Stop current speech playback and reset speech stream cursor
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.stop();
+    }
+    processedLengthRef.current = 0;
+    if (autoSpeakEnabled) {
+      setCurrentlySpeakingIndex(999999);
+    }
 
     // Add user message to UI immediately
     if (isTemp) {
@@ -553,6 +816,9 @@ export default function App() {
             stream.phase = 'streaming';
           }
 
+          // Trigger speech stream chunking
+          processStreamingText(stream.rawContent, false);
+
           // Trigger re-render if viewing this session
           if (currentSessionHashRef.current === capturedHash) {
             setStreamTick(t => t + 1);
@@ -567,6 +833,9 @@ export default function App() {
         const finalContent = stream.rawContent || accumulatedText;
         stream.rawContent = finalContent;
         stream.isNetworkDone = true;
+
+        // Flush remaining text to speech stream
+        processStreamingText(finalContent, true);
       }
       
     } catch (err) {
@@ -582,7 +851,7 @@ export default function App() {
       streamingSessionsRef.current.delete(capturedHash);
       setStreamTick(t => t + 1);
     }
-  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom, webSearchEnabled]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText]);
 
   // Adjust text area size dynamically
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1140,6 +1409,49 @@ export default function App() {
               <button className="memory-save-btn" onClick={handleSaveMetaPrompt}>Save Notes</button>
             </div>
 
+            {/* Voice Configuration */}
+            <div className="memory-meta-section voice-settings-section">
+              <label className="memory-meta-label">Voice Settings</label>
+              <p className="memory-meta-desc">Select your preferred English female voice and play a preview sample.</p>
+              <div className="voice-selector-wrapper">
+                <select
+                  className="voice-select-dropdown"
+                  value={selectedVoice}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedVoice(val);
+                    localStorage.setItem('mentor_voice', val);
+                  }}
+                >
+                  {voicesList.length === 0 ? (
+                    <option value="en-US-AvaNeural">en-US-AvaNeural (Default)</option>
+                  ) : (
+                    voicesList.map((voice) => (
+                      <option key={voice.ShortName} value={voice.ShortName}>
+                        {voice.FriendlyName} ({voice.Locale})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  className={`voice-sample-btn ${isPlayingSample ? 'playing' : ''}`}
+                  onClick={() => handlePlayVoiceSample(selectedVoice)}
+                  title={isPlayingSample ? "Stop Sample" : "Play Voice Sample"}
+                >
+                  {isPlayingSample ? (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <rect x="4" y="4" width="16" height="16" rx="2" />
+                    </svg>
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                  )}
+                  {isPlayingSample ? "Stop" : "Sample"}
+                </button>
+              </div>
+            </div>
+
             {/* Memory Sections */}
             <div className="memory-sections-container">
               {renderMemorySection('Core Context', 'stable', memories.stable, '🧠')}
@@ -1242,6 +1554,8 @@ export default function App() {
                   isThoughtOpen={!!openThoughtIds[index]}
                   onToggleThought={toggleThought}
                   onFeedback={handleFeedback}
+                  isSpeaking={currentlySpeakingIndex === index}
+                  onSpeakToggle={handleToggleSpeakMessage}
                 />
               ))}
 
@@ -1285,6 +1599,36 @@ export default function App() {
                     {/* Streamed content with typewriter effect */}
                     {currentStream.displayedContent && parseMarkdown(currentStream.displayedContent)}
                     {currentStream.phase === 'streaming' && <span className="typing-cursor" />}
+
+                    {/* Speak feedback row on streaming message */}
+                    {currentStream.displayedContent && (
+                      <div className="feedback-row">
+                        <button
+                          className={`feedback-btn speak ${currentlySpeakingIndex === 999999 ? 'active-speech' : ''}`}
+                          onClick={() => {
+                            if (currentlySpeakingIndex === 999999) {
+                              if (audioPlayerRef.current) audioPlayerRef.current.stop();
+                              setCurrentlySpeakingIndex(null);
+                            } else {
+                              handleToggleSpeakMessage(999999, currentStream.rawContent);
+                            }
+                          }}
+                          title={currentlySpeakingIndex === 999999 ? "Stop speaking" : "Speak response"}
+                        >
+                          {currentlySpeakingIndex === 999999 ? (
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="speaking-wave-icon">
+                              <rect x="6" y="6" width="12" height="12" rx="2" />
+                            </svg>
+                          ) : (
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                            </svg>
+                          )}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1369,6 +1713,33 @@ export default function App() {
                     <line x1="2" y1="12" x2="22" y2="12" />
                     <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                   </svg>
+                </button>
+                <button
+                  className={`auto-speak-btn ${autoSpeakEnabled ? 'active' : ''}`}
+                  onClick={() => {
+                    const nextVal = !autoSpeakEnabled;
+                    setAutoSpeakEnabled(nextVal);
+                    localStorage.setItem('mentor_auto_speak', String(nextVal));
+                    if (!nextVal && audioPlayerRef.current) {
+                      audioPlayerRef.current.stop();
+                    }
+                  }}
+                  disabled={!currentSessionHash}
+                  title={autoSpeakEnabled ? "Auto-Speak: ON" : "Auto-Speak: OFF"}
+                >
+                  {autoSpeakEnabled ? (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+                    </svg>
+                  ) : (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+                      <line x1="23" y1="9" x2="17" y2="15"/>
+                      <line x1="17" y1="9" x2="23" y2="15"/>
+                    </svg>
+                  )}
                 </button>
                 <button
                   className="send-btn"

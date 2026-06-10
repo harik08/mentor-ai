@@ -1684,3 +1684,137 @@ body {
 .memory-edit-input:focus {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
 }
+
+/* ═══════════════════════════════════════
+   Text to Speech & Voice Configurations
+   ═══════════════════════════════════════ */
+
+.feedback-btn.speak:hover {
+  color: #a855f7; /* violet-500 */
+  background: rgba(168, 85, 247, 0.08);
+  border-color: rgba(168, 85, 247, 0.2);
+}
+
+.feedback-btn.speak.active-speech {
+  opacity: 1;
+  color: #a855f7;
+  background: rgba(168, 85, 247, 0.15);
+  border-color: rgba(168, 85, 247, 0.3);
+}
+
+/* Speaking Animation Icon */
+.speaking-wave-icon {
+  animation: speech-pulse 1.2s infinite ease-in-out;
+}
+
+@keyframes speech-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+/* Auto Speak Toggle Button in input bar */
+.auto-speak-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+}
+
+.auto-speak-btn:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.auto-speak-btn.active {
+  color: #a855f7;
+  background-color: rgba(168, 85, 247, 0.08);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.15);
+}
+
+.auto-speak-btn.active:hover {
+  color: #c084fc;
+  background-color: rgba(168, 85, 247, 0.12);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+}
+
+.auto-speak-btn:active {
+  transform: scale(0.95);
+}
+
+.auto-speak-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Voice configuration styling in Settings Modal */
+.voice-settings-section {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.voice-selector-wrapper {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.voice-select-dropdown {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.voice-select-dropdown:focus {
+  border-color: var(--border-focus);
+}
+
+.voice-sample-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.voice-sample-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-focus);
+}
+
+.voice-sample-btn.playing {
+  color: #a855f7;
+  background: rgba(168, 85, 247, 0.08);
+  border-color: rgba(168, 85, 247, 0.3);
+  animation: speech-pulse 1.2s infinite ease-in-out;
+}
+
