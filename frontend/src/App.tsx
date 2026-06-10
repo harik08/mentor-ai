@@ -636,7 +636,7 @@ export default function App() {
       const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(text)}&voice=${selectedVoice}`);
       if (response.ok) {
         const blob = await response.blob();
-        audioPlayerRef.current.queueAudioBlob(blob);
+        audioPlayerRef.current?.queueAudioBlob(blob);
       }
     } catch (err) {
       console.error('Error fetching speech chunk:', err);
@@ -709,7 +709,7 @@ export default function App() {
       const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(sampleText)}&voice=${voiceName}`);
       if (response.ok) {
         const blob = await response.blob();
-        audioPlayerRef.current.queueAudioBlob(blob);
+        audioPlayerRef.current?.queueAudioBlob(blob);
       } else {
         setIsPlayingSample(false);
       }
