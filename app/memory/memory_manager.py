@@ -89,6 +89,42 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_cognitive_profile (
+                    user_id INTEGER PRIMARY KEY,
+                    mindset TEXT DEFAULT '',
+                    capabilities TEXT DEFAULT '{"strengths": [], "emerging_skills": [], "friction_points": []}',
+                    cognitive_style TEXT DEFAULT '{"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}',
+                    coaching_strategy TEXT DEFAULT '',
+                    probing_questions TEXT DEFAULT '[]',
+                    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS mentor_reflections (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    session_hash TEXT NOT NULL,
+                    key_insights TEXT NOT NULL,
+                    mindset_analysis TEXT NOT NULL,
+                    coaching_playbook TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_goals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    category TEXT DEFAULT 'Personal',
+                    status TEXT DEFAULT 'active',
+                    due_date TEXT,
+                    progress REAL DEFAULT 0.0,
+                    checklist TEXT DEFAULT '[]',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Migrations for existing databases
             try:
@@ -501,4 +537,112 @@ class MemoryManager:
                     "UPDATE user_memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (content, memory_id)
                 )
+            conn.commit()
+
+    # --- Cognitive Profiling, Reflections & Goals Methods ---
+
+    def get_cognitive_profile(self, user_id: int) -> dict:
+        """Retrieves or initializes the user's cognitive profile."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM user_cognitive_profile WHERE user_id = ?", (user_id,))
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+            else:
+                # Initialize active profile
+                conn.execute('''
+                    INSERT OR IGNORE INTO user_cognitive_profile (user_id, mindset, capabilities, cognitive_style, coaching_strategy, probing_questions)
+                    VALUES (?, '', '{"strengths": [], "emerging_skills": [], "friction_points": []}', '{"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}', '', '[]')
+                ''', (user_id,))
+                conn.commit()
+                
+                cursor = conn.execute("SELECT * FROM user_cognitive_profile WHERE user_id = ?", (user_id,))
+                row = cursor.fetchone()
+                return dict(row) if row else {}
+
+    def update_cognitive_profile(self, user_id: int, mindset: str, capabilities: str, cognitive_style: str, strategy: str, probing_questions: str):
+        """Updates the cognitive profile fields for a user."""
+        with sqlite3.connect(self.db_path) as conn:
+            # Ensure it exists first
+            self.get_cognitive_profile(user_id)
+            conn.execute('''
+                UPDATE user_cognitive_profile
+                SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, last_updated = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+            ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, user_id))
+            conn.commit()
+
+    def add_mentor_reflection(self, user_id: int, session_hash: str, key_insights: str, mindset_analysis: str, coaching_playbook: str):
+        """Saves a new background session reflection log."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                INSERT INTO mentor_reflections (user_id, session_hash, key_insights, mindset_analysis, coaching_playbook)
+                VALUES (?, ?, ?, ?, ?)
+            ''', (user_id, session_hash, key_insights, mindset_analysis, coaching_playbook))
+            conn.commit()
+
+    def get_mentor_reflections(self, user_id: int, limit: int = 20) -> list:
+        """Retrieves past background session reflection logs in reverse chronological order."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT * FROM mentor_reflections WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                (user_id, limit)
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_user_goals(self, user_id: int) -> list:
+        """Retrieves all goals for the user, ordered by creation time."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT * FROM user_goals WHERE user_id = ? ORDER BY created_at DESC",
+                (user_id,)
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]") -> int:
+        """Adds a new goal and returns its auto-incremented ID."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute('''
+                INSERT INTO user_goals (user_id, title, category, status, due_date, progress, checklist)
+                VALUES (?, ?, ?, 'active', ?, ?, ?)
+            ''', (user_id, title, category, due_date, progress, checklist_json))
+            conn.commit()
+            return cursor.lastrowid
+
+    def update_user_goal(self, goal_id: int, title: str = None, status: str = None, progress: float = None, checklist_json: str = None):
+        """Updates fields of a specific goal."""
+        with sqlite3.connect(self.db_path) as conn:
+            # Build dynamic update statement based on parameters passed
+            updates = []
+            params = []
+            if title is not None:
+                updates.append("title = ?")
+                params.append(title)
+            if status is not None:
+                updates.append("status = ?")
+                params.append(status)
+            if progress is not None:
+                updates.append("progress = ?")
+                params.append(progress)
+            if checklist_json is not None:
+                updates.append("checklist = ?")
+                params.append(checklist_json)
+            
+            if not updates:
+                return
+                
+            updates.append("updated_at = CURRENT_TIMESTAMP")
+            params.append(goal_id)
+            
+            query = f"UPDATE user_goals SET {', '.join(updates)} WHERE id = ?"
+            conn.execute(query, tuple(params))
+            conn.commit()
+
+    def delete_user_goal(self, goal_id: int):
+        """Deletes a goal from the user's list."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM user_goals WHERE id = ?", (goal_id,))
             conn.commit()

@@ -371,6 +371,184 @@ export default function App() {
   const audioPlayerRef = useRef<AudioQueuePlayer | null>(null);
   const processedLengthRef = useRef<number>(0);
 
+  // Cognitive Mirror and Goals Dashboard States
+  const [activeTab, setActiveTab] = useState<'chat' | 'mirror'>('chat');
+  const [cognitiveProfile, setCognitiveProfile] = useState<{
+    mindset: string;
+    capabilities: { strengths: string[]; emerging_skills: string[]; friction_points: string[] };
+    cognitive_style: { abstraction_level: number; problem_solving_style: string; motivation_profile: string };
+    coaching_strategy: string;
+    probing_questions: string[];
+    last_updated: string;
+  } | null>(null);
+  const [reflections, setReflections] = useState<{
+    id: number;
+    key_insights: string;
+    mindset_analysis: string;
+    coaching_playbook: string;
+    created_at: string;
+  }[]>([]);
+  const [goals, setGoals] = useState<{
+    id: number;
+    title: string;
+    category: string;
+    status: 'active' | 'completed';
+    due_date: string;
+    progress: number;
+    checklist: { text: string; done: boolean }[];
+    created_at: string;
+  }[]>([]);
+  const [isAddingGoal, setIsAddingGoal] = useState<boolean>(false);
+  const [newGoalTitle, setNewGoalTitle] = useState<string>('');
+  const [newGoalCategory, setNewGoalCategory] = useState<string>('Personal');
+  const [newGoalDueDate, setNewGoalDueDate] = useState<string>('');
+  const [newGoalChecklistInput, setNewGoalChecklistInput] = useState<string>('');
+
+  const fetchCognitiveProfile = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/profile/cognitive?user_id=${userId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setCognitiveProfile(data);
+      }
+    } catch (err) {
+      console.error('Error fetching cognitive profile:', err);
+    }
+  }, [userId]);
+
+  const fetchReflections = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/profile/reflections?user_id=${userId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setReflections(data.reflections || []);
+      }
+    } catch (err) {
+      console.error('Error fetching reflections:', err);
+    }
+  }, [userId]);
+
+  const fetchGoals = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/goals?user_id=${userId}`);
+      if (response.ok) {
+        const data = await response.json();
+        setGoals(data.goals || []);
+      }
+    } catch (err) {
+      console.error('Error fetching goals:', err);
+    }
+  }, [userId]);
+
+  const handleAddGoalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGoalTitle.trim()) return;
+
+    const checklistItems = newGoalChecklistInput
+      .split('\n')
+      .map(item => item.trim())
+      .filter(item => item.length > 0)
+      .map(text => ({ text, done: false }));
+
+    try {
+      const response = await fetch(`${API_BASE}/api/goals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          title: newGoalTitle.trim(),
+          category: newGoalCategory,
+          due_date: newGoalDueDate,
+          checklist: checklistItems
+        })
+      });
+      if (response.ok) {
+        setNewGoalTitle('');
+        setNewGoalCategory('Personal');
+        setNewGoalDueDate('');
+        setNewGoalChecklistInput('');
+        setIsAddingGoal(false);
+        fetchGoals();
+      }
+    } catch (err) {
+      console.error('Error adding goal:', err);
+    }
+  };
+
+  const handleToggleSubtask = async (goalId: number, subtaskIdx: number) => {
+    const goal = goals.find(g => g.id === goalId);
+    if (!goal) return;
+
+    const updatedChecklist = goal.checklist.map((item, idx) => 
+      idx === subtaskIdx ? { ...item, done: !item.done } : item
+    );
+
+    const completedCount = updatedChecklist.filter(item => item.done).length;
+    const progress = updatedChecklist.length > 0 ? (completedCount / updatedChecklist.length) : (goal.status === 'completed' ? 1.0 : 0.0);
+    const status = progress === 1.0 && updatedChecklist.length > 0 ? 'completed' : 'active';
+
+    try {
+      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          progress,
+          status,
+          checklist: updatedChecklist
+        })
+      });
+      if (response.ok) {
+        fetchGoals();
+      }
+    } catch (err) {
+      console.error('Error toggling goal subtask:', err);
+    }
+  };
+
+  const handleToggleGoalStatus = async (goalId: number) => {
+    const goal = goals.find(g => g.id === goalId);
+    if (!goal) return;
+
+    const newStatus = goal.status === 'completed' ? 'active' : 'completed';
+    const newProgress = newStatus === 'completed' ? 1.0 : 0.0;
+    
+    const updatedChecklist = goal.checklist.map(item => ({
+      ...item,
+      done: newStatus === 'completed'
+    }));
+
+    try {
+      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: newStatus,
+          progress: newProgress,
+          checklist: updatedChecklist
+        })
+      });
+      if (response.ok) {
+        fetchGoals();
+      }
+    } catch (err) {
+      console.error('Error toggling goal status:', err);
+    }
+  };
+
+  const handleDeleteGoal = async (goalId: number) => {
+    if (!window.confirm('Delete this goal?')) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, {
+        method: 'DELETE'
+      });
+      if (response.ok) {
+        fetchGoals();
+      }
+    } catch (err) {
+      console.error('Error deleting goal:', err);
+    }
+  };
+
   // Initialize Audio Queue Player & Fetch Voices List
   useEffect(() => {
     audioPlayerRef.current = new AudioQueuePlayer(() => {
@@ -1276,6 +1454,337 @@ export default function App() {
     });
   };
 
+  const renderCognitiveMirror = () => {
+    const profile = cognitiveProfile || {
+      mindset: 'Not yet analyzed. Chat with your mentor to build your profile.',
+      capabilities: { strengths: [], emerging_skills: [], friction_points: [] },
+      cognitive_style: { abstraction_level: 0.5, problem_solving_style: 'unclassified', motivation_profile: 'unclassified' },
+      coaching_strategy: '',
+      probing_questions: [],
+      last_updated: ''
+    };
+
+    return (
+      <div className="mirror-dashboard">
+        <div className="mirror-header">
+          <div className="mirror-title-section">
+            <h2 className="mirror-dashboard-title">My Cognitive Mirror & Growth Journey</h2>
+            <p className="mirror-subtitle">Inferred by your AI Mentor through Socratic analysis and reflection</p>
+          </div>
+          <button 
+            className="add-goal-btn-header"
+            onClick={() => setIsAddingGoal(true)}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{marginRight: '6px'}}>
+              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            Add New Goal
+          </button>
+        </div>
+
+        {/* Top metrics summary cards */}
+        <div className="mirror-metrics-row">
+          <div className="metric-card">
+            <div className="metric-num">{goals.filter(g => g.status === 'completed').length}</div>
+            <div className="metric-label">Completed Goals</div>
+          </div>
+          <div className="metric-card">
+            <div className="metric-num">{goals.filter(g => g.status === 'active').length}</div>
+            <div className="metric-label">Active Focuses</div>
+          </div>
+          <div className="metric-card">
+            <div className="metric-num">{reflections.length}</div>
+            <div className="metric-label">Mentoring Milestones</div>
+          </div>
+          <div className="metric-card">
+            <div className="metric-num">
+              {cognitiveProfile?.cognitive_style?.problem_solving_style !== 'unclassified' ? 'Active' : 'Analyzing'}
+            </div>
+            <div className="metric-label">Profile Status</div>
+          </div>
+        </div>
+
+        <div className="mirror-grid">
+          {/* Left Column: Psychological Matrix & Styles */}
+          <div className="mirror-col-left">
+            
+            {/* Mindset & Strategy Card */}
+            <div className="dashboard-card mindset-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">🧠</span>
+                <h3>Current Psychological Mindset</h3>
+              </div>
+              <div className="card-body">
+                <p className="mindset-text">{profile.mindset || 'AI is observing your chat style to evaluate motivators and focus barriers.'}</p>
+                {profile.coaching_strategy && (
+                  <div className="coaching-strategy-box">
+                    <span className="strategy-tag">AI Coaching Playbook</span>
+                    <p className="strategy-text">{profile.coaching_strategy}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Capability Matrix Card */}
+            <div className="dashboard-card capabilities-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">🎯</span>
+                <h3>Aptitude & Capability Matrix</h3>
+              </div>
+              <div className="card-body">
+                <div className="matrix-section">
+                  <span className="matrix-label strengths">Inferred Strengths (Where you are better)</span>
+                  {profile.capabilities.strengths.length === 0 ? (
+                    <div className="empty-badge-text">Share your work patterns to map strengths</div>
+                  ) : (
+                    <div className="badge-grid">
+                      {profile.capabilities.strengths.map((str, idx) => (
+                        <span key={idx} className="strength-badge">✓ {str}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="matrix-section">
+                  <span className="matrix-label emerging">Emerging Capabilities (What you can do)</span>
+                  {profile.capabilities.emerging_skills.length === 0 ? (
+                    <div className="empty-badge-text">Developing skills will appear here</div>
+                  ) : (
+                    <div className="badge-grid">
+                      {profile.capabilities.emerging_skills.map((skill, idx) => (
+                        <span key={idx} className="skill-badge">● {skill}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="matrix-section">
+                  <span className="matrix-label friction">Friction points (Growth barriers)</span>
+                  {profile.capabilities.friction_points.length === 0 ? (
+                    <div className="empty-badge-text">Friction points & blockers analyzed by AI</div>
+                  ) : (
+                    <div className="badge-grid">
+                      {profile.capabilities.friction_points.map((fric, idx) => (
+                        <span key={idx} className="friction-badge">⚠️ {fric}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Cognitive Styles Card */}
+            <div className="dashboard-card cognitive-styles-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">📊</span>
+                <h3>Mental Processing & Cognitive Styles</h3>
+              </div>
+              <div className="card-body">
+                <div className="style-gauge-group">
+                  <div className="gauge-label-row">
+                    <span>Abstraction Level</span>
+                    <span className="gauge-val-text">
+                      {profile.cognitive_style.abstraction_level > 0.7 ? 'Conceptual / Systems' : profile.cognitive_style.abstraction_level < 0.3 ? 'Detail / Syntax' : 'Balanced'}
+                    </span>
+                  </div>
+                  <div className="slider-track">
+                    <div 
+                      className="slider-pointer abstraction" 
+                      style={{ left: `${(profile.cognitive_style.abstraction_level ?? 0.5) * 100}%` }}
+                    />
+                    <div className="slider-labels">
+                      <span>Concrete Syntax</span>
+                      <span>System Architecture</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="style-meta-row">
+                  <div className="meta-item">
+                    <span className="meta-label">Problem-Solving Style</span>
+                    <span className="meta-val capitalize">{profile.cognitive_style.problem_solving_style || 'Analyzing'}</span>
+                  </div>
+                  <div className="meta-item">
+                    <span className="meta-label">Motivation Profile</span>
+                    <span className="meta-val capitalize">{profile.cognitive_style.motivation_profile || 'Analyzing'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Goal Tracker & Reflections Timeline */}
+          <div className="mirror-col-right">
+            
+            {/* Goals Checklist Card */}
+            <div className="dashboard-card goals-list-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">⚡</span>
+                <h3>Action Plan & Focus Goals</h3>
+              </div>
+              <div className="card-body scrollable-goals">
+                {goals.length === 0 ? (
+                  <div className="empty-state">
+                    <p>No active goals yet. Add one manually or chat with the AI Mentor to auto-extract action goals.</p>
+                  </div>
+                ) : (
+                  goals.map((goal) => (
+                    <div key={goal.id} className={`goal-card-item ${goal.status}`}>
+                      <div className="goal-card-top">
+                        <div className="goal-title-wrapper">
+                          <input 
+                            type="checkbox" 
+                            checked={goal.status === 'completed'}
+                            onChange={() => handleToggleGoalStatus(goal.id)}
+                            className="goal-main-checkbox"
+                          />
+                          <div>
+                            <h4 className="goal-item-title">{goal.title}</h4>
+                            <span className={`goal-cat-tag ${goal.category.toLowerCase()}`}>{goal.category}</span>
+                            {goal.due_date && <span className="goal-due-date">📅 Due: {goal.due_date}</span>}
+                          </div>
+                        </div>
+                        <button className="delete-goal-btn" onClick={() => handleDeleteGoal(goal.id)} title="Delete Goal">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                          </svg>
+                        </button>
+                      </div>
+
+                      {/* Goal progress indicator bar */}
+                      <div className="goal-progress-section">
+                        <div className="goal-progress-bar-container">
+                          <div 
+                            className="goal-progress-bar-fill" 
+                            style={{ width: `${goal.progress * 100}%` }}
+                          />
+                        </div>
+                        <span className="goal-progress-percent">{Math.round(goal.progress * 100)}%</span>
+                      </div>
+
+                      {/* Checklist Subtasks */}
+                      {goal.checklist && goal.checklist.length > 0 && (
+                        <div className="goal-checklist-items">
+                          {goal.checklist.map((sub, sIdx) => (
+                            <label key={sIdx} className="subtask-checkbox-label">
+                              <input 
+                                type="checkbox"
+                                checked={sub.done}
+                                onChange={() => handleToggleSubtask(goal.id, sIdx)}
+                              />
+                              <span className={sub.done ? 'completed-text' : ''}>{sub.text}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Reflections Timeline Card */}
+            <div className="dashboard-card reflections-timeline-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">📅</span>
+                <h3>Mentor Reflection Logs & Timeline</h3>
+              </div>
+              <div className="card-body scrollable-reflections">
+                {reflections.length === 0 ? (
+                  <div className="empty-state">
+                    <p>Milestones and breakthroughs analyzed during your idle periods will be logged here.</p>
+                  </div>
+                ) : (
+                  <div className="timeline-container">
+                    {reflections.map((ref, idx) => (
+                      <div key={ref.id} className="timeline-node">
+                        <div className="timeline-dot" />
+                        <div className="timeline-content-box">
+                          <span className="timeline-date">
+                            {new Date(ref.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}
+                          </span>
+                          <h4 className="timeline-insights-title">Session Key Takeaways & Milestones</h4>
+                          <div className="timeline-body-text">
+                            {ref.key_insights.split('\n').map((line, lIdx) => (
+                              <p key={lIdx} style={{margin: '4px 0'}}>{line}</p>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        {/* Add Goal Modal Backdrop & Form */}
+        {isAddingGoal && (
+          <div className="modal-backdrop" onClick={() => setIsAddingGoal(false)}>
+            <div className="goal-modal-container" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>Add New Focus Goal</h3>
+                <button className="modal-close" onClick={() => setIsAddingGoal(false)}>✕</button>
+              </div>
+              <form onSubmit={handleAddGoalSubmit} className="goal-modal-form">
+                <div className="form-group">
+                  <label>Goal Title</label>
+                  <input 
+                    type="text" 
+                    placeholder="e.g. Design modular database services"
+                    value={newGoalTitle}
+                    onChange={(e) => setNewGoalTitle(e.target.value)}
+                    required
+                  />
+                </div>
+                
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Category</label>
+                    <select 
+                      value={newGoalCategory}
+                      onChange={(e) => setNewGoalCategory(e.target.value)}
+                    >
+                      <option value="Learning">Learning</option>
+                      <option value="Career">Career</option>
+                      <option value="Health">Health</option>
+                      <option value="Personal">Personal</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Due Date</label>
+                    <input 
+                      type="date"
+                      value={newGoalDueDate}
+                      onChange={(e) => setNewGoalDueDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label>Checklist Tasks (one task per line)</label>
+                  <textarea 
+                    rows={4}
+                    placeholder="e.g.&#10;Write schema migrations&#10;Test relationships&#10;Export test seed data"
+                    value={newGoalChecklistInput}
+                    onChange={(e) => setNewGoalChecklistInput(e.target.value)}
+                  />
+                </div>
+
+                <div className="modal-footer">
+                  <button type="button" className="cancel-btn" onClick={() => setIsAddingGoal(false)}>Cancel</button>
+                  <button type="submit" className="save-btn" disabled={!newGoalTitle.trim()}>Create Goal</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const activeSession = sessions.find((s) => s.session_hash === currentSessionHash);
   const currentMessages = currentSessionHash === 'temporary' ? tempHistory : history;
   const currentStream = streamingSessionsRef.current.get(currentSessionHash);
@@ -1520,10 +2029,30 @@ export default function App() {
               </div>
             )}
           </div>
+          
+          <div className="header-tab-bar">
+            <button 
+              className={`header-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
+              onClick={() => setActiveTab('chat')}
+            >
+              Chat
+            </button>
+            <button 
+              className={`header-tab-btn ${activeTab === 'mirror' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('mirror');
+                fetchCognitiveProfile();
+                fetchReflections();
+                fetchGoals();
+              }}
+            >
+              Cognitive Mirror
+            </button>
+          </div>
         </header>
 
-        {/* Message Log viewport */}
-        <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
+        {activeTab === 'chat' ? (
+          <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
             <div className="welcome-screen">
               <div className="welcome-logo">
@@ -1755,6 +2284,7 @@ export default function App() {
             )}
           </div>
         </div>
+        ) : renderCognitiveMirror()}
       </main>
     </div>
   );

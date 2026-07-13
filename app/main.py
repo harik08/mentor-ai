@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 import uuid
 from datetime import datetime
 
@@ -97,6 +97,19 @@ class MemoryUpdateRequest(BaseModel):
 
 class MetaUpdateRequest(BaseModel):
     meta_prompt: str
+
+class GoalCreateRequest(BaseModel):
+    user_id: int = 12345
+    title: str
+    category: str
+    due_date: Optional[str] = ""
+    checklist: Optional[List[Dict[str, Any]]] = None
+
+class GoalUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    status: Optional[str] = None
+    progress: Optional[float] = None
+    checklist: Optional[List[Dict[str, Any]]] = None
 
 # --- REST Endpoints ---
 
@@ -364,6 +377,109 @@ async def update_meta_prompt(req: MetaUpdateRequest, user_id: int = 12345):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error updating meta prompt: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# --- Cognitive Profile & Reflections Endpoints ---
+
+@app.get("/api/profile/cognitive")
+async def get_cognitive_profile(user_id: int = 12345):
+    """Retrieves the inferred cognitive profile, capability matrix, and playbook strategy for a user."""
+    try:
+        import json
+        profile = memory_manager.get_cognitive_profile(user_id)
+        
+        # Parse JSON fields safely
+        capabilities = json.loads(profile.get("capabilities", '{"strengths": [], "emerging_skills": [], "friction_points": []}'))
+        cognitive_style = json.loads(profile.get("cognitive_style", '{"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}'))
+        probing_questions = json.loads(profile.get("probing_questions", '[]'))
+        
+        return {
+            "user_id": user_id,
+            "mindset": profile.get("mindset", ""),
+            "capabilities": capabilities,
+            "cognitive_style": cognitive_style,
+            "coaching_strategy": profile.get("coaching_strategy", ""),
+            "probing_questions": probing_questions,
+            "last_updated": profile.get("last_updated", "")
+        }
+    except Exception as e:
+        logger.error(f"Error fetching cognitive profile: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.get("/api/profile/reflections")
+async def get_reflections(user_id: int = 12345, limit: int = 20):
+    """Retrieves the history of background session reflection logs."""
+    try:
+        reflections = memory_manager.get_mentor_reflections(user_id, limit)
+        return {"reflections": reflections}
+    except Exception as e:
+        logger.error(f"Error fetching reflections: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# --- Goals & Milestone Endpoints ---
+
+@app.get("/api/goals")
+async def get_goals(user_id: int = 12345):
+    """Retrieves all active and completed goals for a user."""
+    try:
+        import json
+        goals = memory_manager.get_user_goals(user_id)
+        # Parse checklist JSON safely for each goal
+        for goal in goals:
+            try:
+                goal["checklist"] = json.loads(goal.get("checklist", "[]"))
+            except Exception:
+                goal["checklist"] = []
+        return {"goals": goals}
+    except Exception as e:
+        logger.error(f"Error fetching goals: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/goals")
+async def add_goal(req: GoalCreateRequest):
+    """Manually adds a new mentoring goal."""
+    try:
+        import json
+        checklist_json = json.dumps(req.checklist) if req.checklist is not None else "[]"
+        goal_id = memory_manager.add_user_goal(
+            user_id=req.user_id,
+            title=req.title,
+            category=req.category,
+            due_date=req.due_date,
+            progress=0.0,
+            checklist_json=checklist_json
+        )
+        return {"status": "ok", "goal_id": goal_id}
+    except Exception as e:
+        logger.error(f"Error adding goal: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.put("/api/goals/{goal_id}")
+async def update_goal(goal_id: int, req: GoalUpdateRequest):
+    """Updates a goal progress, status, checklist items, or title."""
+    try:
+        import json
+        checklist_json = json.dumps(req.checklist) if req.checklist is not None else None
+        memory_manager.update_user_goal(
+            goal_id=goal_id,
+            title=req.title,
+            status=req.status,
+            progress=req.progress,
+            checklist_json=checklist_json
+        )
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Error updating goal {goal_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.delete("/api/goals/{goal_id}")
+async def delete_goal(goal_id: int):
+    """Deletes a specific goal."""
+    try:
+        memory_manager.delete_user_goal(goal_id)
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Error deleting goal {goal_id}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 # --- Audio Transcription ---

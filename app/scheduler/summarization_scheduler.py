@@ -68,6 +68,13 @@ async def process_stale_session(session: dict, memory_manager: MemoryManager, is
         # Extract and update long-term memories from the conversation
         await extract_and_update_memories(user_id, unsummarized, memory_manager)
         
+        # Analyze progress, capabilities, mindset, and goals from the session
+        try:
+            from app.services.reflection_agent import analyze_mentee_progress
+            await analyze_mentee_progress(user_id, session_hash, unsummarized, memory_manager)
+        except Exception as ref_err:
+            logger.error(f"Failed to run background cognitive reflection: {ref_err}")
+        
         # Save the summary
         period_start = unsummarized[0].get("created_at", "")
         period_end = unsummarized[-1].get("created_at", "")

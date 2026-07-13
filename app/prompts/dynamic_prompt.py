@@ -213,6 +213,52 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
             prompt += HIGH_INTENSITY_OVERRIDE + "\n"
     # ---------------------------------------------
     
+    # ---------------------------------------------
+    # DEEP COGNITIVE MIRROR & COACHING PLAYBOOK INJECTION
+    # ---------------------------------------------
+    try:
+        cog_profile = memory_manager.get_cognitive_profile(user_id)
+        if cog_profile:
+            mindset = cog_profile.get("mindset", "").strip()
+            capabilities = cog_profile.get("capabilities", "").strip()
+            style = cog_profile.get("cognitive_style", "").strip()
+            strategy = cog_profile.get("coaching_strategy", "").strip()
+            probing_raw = cog_profile.get("probing_questions", "[]")
+            
+            import json
+            probing_list = json.loads(probing_raw) if probing_raw else []
+            
+            # Build playbook section
+            prompt += f"\n[DEEP COGNITIVE MIRROR & MENTORING PLAYBOOK]\n"
+            if mindset:
+                prompt += f"- Mentee Current Mindset: {mindset}\n"
+            if strategy:
+                prompt += f"- Active Coaching Strategy: {strategy}\n"
+            if capabilities and capabilities != '{}':
+                try:
+                    caps_dict = json.loads(capabilities)
+                    strengths = caps_dict.get("strengths", [])
+                    frictions = caps_dict.get("friction_points", [])
+                    if strengths:
+                        prompt += f"- Mentee Observed Strengths: {', '.join(strengths)}\n"
+                    if frictions:
+                        prompt += f"- Mentee Friction Areas: {', '.join(frictions)}\n"
+                except:
+                    pass
+            if style and style != '{}':
+                try:
+                    style_dict = json.loads(style)
+                    prompt += f"- Mentee Cognitive Style: Abstraction level {style_dict.get('abstraction_level', 0.5)} (0.0=syntax/details, 1.0=system-architecture), Problem-solving style: {style_dict.get('problem_solving_style', 'unclassified')}, Motivation: {style_dict.get('motivation_profile', 'unclassified')}\n"
+                except:
+                    pass
+                    
+            # Inject probing questions gracefully
+            if probing_list:
+                # Weave in 1 probing question if there is an opening
+                prompt += f"\n- ACTIVE SOCRATIC QUESTIONS QUEUED: To help explore the user's capability depth or barriers, look for a natural transition to weave in this question: \"{probing_list[0]}\". Do not ask this out of context or list it abruptly.\n"
+    except Exception as e:
+        pass
+
     if meta_prompt:
         prompt += f"\nADAPTIVE STYLE NOTES (Learned from past interactions — adjust your tone and approach accordingly):\n{meta_prompt}\n"
         
