@@ -11,3 +11,6 @@ sentence-transformers
 langchain-chroma
 python-multipart
 edge-tts
+httpx
+pywebpush
+ddgs
