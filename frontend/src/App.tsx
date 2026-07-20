@@ -2228,7 +2228,8 @@ export default function App() {
         </header>
 
         {activeTab === 'chat' ? (
-          <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
+          <>
+            <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
             <div className="welcome-screen">
               <div className="welcome-logo">
@@ -2504,6 +2505,7 @@ export default function App() {
             )}
           </div>
         </div>
+          </>
         ) : renderCognitiveMirror()}
       </main>
     </div>
