@@ -420,7 +420,8 @@ export default function App() {
   const processedLengthRef = useRef<number>(0);
 
   // Cognitive Mirror and Goals Dashboard States
-  const [activeTab, setActiveTab] = useState<'chat' | 'mirror'>('chat');
+  const [settingsTab, setSettingsTab] = useState<'memory' | 'mirror'>('memory');
+  const [isSeedingProfile, setIsSeedingProfile] = useState<boolean>(false);
   const [cognitiveProfile, setCognitiveProfile] = useState<{
     mindset: string;
     capabilities: { strengths: string[]; emerging_skills: string[]; friction_points: string[] };
@@ -1397,9 +1398,31 @@ export default function App() {
     }
   };
 
-  const openMemoryPanel = () => {
+  const openMemoryPanel = (tab: 'memory' | 'mirror' = 'memory') => {
     fetchMemories();
+    setSettingsTab(tab);
+    if (tab === 'mirror') {
+      fetchCognitiveProfile();
+      fetchReflections();
+      fetchGoals();
+    }
     setIsMemoryPanelOpen(true);
+  };
+
+  const handleSeedProfile = async () => {
+    setIsSeedingProfile(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' });
+      if (response.ok) {
+        await fetchCognitiveProfile();
+        await fetchReflections();
+        await fetchGoals();
+      }
+    } catch (err) {
+      console.error('Error seeding cognitive profile:', err);
+    } finally {
+      setIsSeedingProfile(false);
+    }
   };
 
   const handleDeleteMemory = async (memoryId: number) => {
@@ -1581,31 +1604,53 @@ export default function App() {
   };
 
   const renderCognitiveMirror = () => {
-    const profile = cognitiveProfile || {
-      mindset: 'Not yet analyzed. Chat with your mentor to build your profile.',
-      capabilities: { strengths: [], emerging_skills: [], friction_points: [] },
-      cognitive_style: { abstraction_level: 0.5, problem_solving_style: 'unclassified', motivation_profile: 'unclassified' },
-      coaching_strategy: '',
-      probing_questions: [],
-      last_updated: ''
+    const profile = {
+      mindset: cognitiveProfile?.mindset || 'Not yet analyzed. Chat with your mentor to build your profile.',
+      capabilities: {
+        strengths: cognitiveProfile?.capabilities?.strengths || [],
+        emerging_skills: cognitiveProfile?.capabilities?.emerging_skills || [],
+        friction_points: cognitiveProfile?.capabilities?.friction_points || [],
+      },
+      cognitive_style: {
+        abstraction_level: cognitiveProfile?.cognitive_style?.abstraction_level ?? 0.5,
+        problem_solving_style: cognitiveProfile?.cognitive_style?.problem_solving_style || 'unclassified',
+        motivation_profile: cognitiveProfile?.cognitive_style?.motivation_profile || 'unclassified',
+      },
+      coaching_strategy: cognitiveProfile?.coaching_strategy || '',
+      probing_questions: cognitiveProfile?.probing_questions || [],
+      last_updated: cognitiveProfile?.last_updated || ''
     };
 
     return (
       <div className="mirror-dashboard">
         <div className="mirror-header">
           <div className="mirror-title-section">
-            <h2 className="mirror-dashboard-title">My Cognitive Mirror & Growth Journey</h2>
-            <p className="mirror-subtitle">Inferred by your AI Mentor through Socratic analysis and reflection</p>
+            <h2 className="mirror-dashboard-title">Cognitive Mirror & Growth</h2>
+            <p className="mirror-subtitle">Inferred by your AI Mentor through analysis and reflection</p>
           </div>
-          <button 
-            className="add-goal-btn-header"
-            onClick={() => setIsAddingGoal(true)}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{marginRight: '6px'}}>
-              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-            Add New Goal
-          </button>
+          <div className="mirror-header-actions">
+            <button 
+              className="seed-profile-btn"
+              onClick={handleSeedProfile}
+              disabled={isSeedingProfile}
+              title="Analyze all past chats to build your cognitive profile"
+            >
+              {isSeedingProfile ? (
+                <><span className="seed-spinner" /> Analyzing...</>
+              ) : (
+                <>🔄 Analyze Past Chats</>
+              )}
+            </button>
+            <button 
+              className="add-goal-btn-header"
+              onClick={() => setIsAddingGoal(true)}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{marginRight: '6px'}}>
+                <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              Add Goal
+            </button>
+          </div>
         </div>
 
         {/* Top metrics summary cards */}
@@ -1624,7 +1669,7 @@ export default function App() {
           </div>
           <div className="metric-card">
             <div className="metric-num">
-              {cognitiveProfile?.cognitive_style?.problem_solving_style !== 'unclassified' ? 'Active' : 'Analyzing'}
+              {profile.cognitive_style.problem_solving_style !== 'unclassified' ? 'Active' : 'Analyzing'}
             </div>
             <div className="metric-label">Profile Status</div>
           </div>
@@ -1961,6 +2006,17 @@ export default function App() {
     setIsEditingTitle(true);
   };
 
+  const handleRenameSubmit = () => {
+    const newTitle = editTitleValue.trim();
+    const currentTitle = activeSession?.title || '';
+    // If title unchanged or empty, just close without saving (preserves auto-naming)
+    if (!newTitle || newTitle === currentTitle) {
+      setIsEditingTitle(false);
+      return;
+    }
+    handleRenameSession();
+  };
+
   return (
     <div className="app-container">
       {/* Mobile Sidebar Overlay */}
@@ -2058,13 +2114,11 @@ export default function App() {
             <div className="memory-panel-header">
               <h2 className="memory-panel-title">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Z"/>
-                  <path d="M12 16v-4"/>
-                  <path d="M12 8h.01"/>
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
                 </svg>
-                Memory Bank
+                Settings
               </h2>
-              <span className="memory-interaction-count">{interactionCount} interactions</span>
               <button className="memory-close-btn" onClick={() => setIsMemoryPanelOpen(false)}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <line x1="18" y1="6" x2="6" y2="18"/>
@@ -2073,69 +2127,104 @@ export default function App() {
               </button>
             </div>
 
-            {/* Adaptive Style Notes */}
-            <div className="memory-meta-section">
-              <label className="memory-meta-label">Adaptive Style Notes</label>
-              <p className="memory-meta-desc">How the AI adjusts its communication style based on your interactions.</p>
-              <textarea
-                className="memory-meta-textarea"
-                value={metaPrompt}
-                onChange={(e) => setMetaPrompt(e.target.value)}
-                rows={4}
-                placeholder="No style notes learned yet..."
-              />
-              <button className="memory-save-btn" onClick={handleSaveMetaPrompt}>Save Notes</button>
+            {/* Settings Tab Navigation */}
+            <div className="settings-tab-bar">
+              <button 
+                className={`settings-tab-btn ${settingsTab === 'memory' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('memory')}
+              >
+                🧠 Memory & Voice
+              </button>
+              <button 
+                className={`settings-tab-btn ${settingsTab === 'mirror' ? 'active' : ''}`}
+                onClick={() => {
+                  setSettingsTab('mirror');
+                  fetchCognitiveProfile();
+                  fetchReflections();
+                  fetchGoals();
+                }}
+              >
+                🪞 Cognitive Mirror
+              </button>
             </div>
 
-            {/* Voice Configuration */}
-            <div className="memory-meta-section voice-settings-section">
-              <label className="memory-meta-label">Voice Settings</label>
-              <p className="memory-meta-desc">Select your preferred English female voice and play a preview sample.</p>
-              <div className="voice-selector-wrapper">
-                <select
-                  className="voice-select-dropdown"
-                  value={selectedVoice}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedVoice(val);
-                    localStorage.setItem('mentor_voice', val);
-                  }}
-                >
-                  {voicesList.length === 0 ? (
-                    <option value="en-US-AvaNeural">en-US-AvaNeural (Default)</option>
-                  ) : (
-                    voicesList.map((voice) => (
-                      <option key={voice.ShortName} value={voice.ShortName}>
-                        {voice.FriendlyName} ({voice.Locale})
-                      </option>
-                    ))
-                  )}
-                </select>
-                <button
-                  className={`voice-sample-btn ${isPlayingSample ? 'playing' : ''}`}
-                  onClick={() => handlePlayVoiceSample(selectedVoice)}
-                  title={isPlayingSample ? "Stop Sample" : "Play Voice Sample"}
-                >
-                  {isPlayingSample ? (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <rect x="4" y="4" width="16" height="16" rx="2" />
-                    </svg>
-                  ) : (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <polygon points="5 3 19 12 5 21 5 3" />
-                    </svg>
-                  )}
-                  {isPlayingSample ? "Stop" : "Sample"}
-                </button>
+            {settingsTab === 'memory' ? (
+              <>
+                {/* Adaptive Style Notes */}
+                <div className="memory-meta-section">
+                  <label className="memory-meta-label">Adaptive Style Notes</label>
+                  <p className="memory-meta-desc">How the AI adjusts its communication style based on your interactions.</p>
+                  <textarea
+                    className="memory-meta-textarea"
+                    value={metaPrompt}
+                    onChange={(e) => setMetaPrompt(e.target.value)}
+                    rows={4}
+                    placeholder="No style notes learned yet..."
+                  />
+                  <button className="memory-save-btn" onClick={handleSaveMetaPrompt}>Save Notes</button>
+                </div>
+
+                {/* Voice Configuration */}
+                <div className="memory-meta-section voice-settings-section">
+                  <label className="memory-meta-label">Voice Settings</label>
+                  <p className="memory-meta-desc">Select your preferred English female voice and play a preview sample.</p>
+                  <div className="voice-selector-wrapper">
+                    <select
+                      className="voice-select-dropdown"
+                      value={selectedVoice}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedVoice(val);
+                        localStorage.setItem('mentor_voice', val);
+                      }}
+                    >
+                      {voicesList.length === 0 ? (
+                        <option value="en-US-AvaNeural">en-US-AvaNeural (Default)</option>
+                      ) : (
+                        voicesList.map((voice) => (
+                          <option key={voice.ShortName} value={voice.ShortName}>
+                            {voice.FriendlyName} ({voice.Locale})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button
+                      className={`voice-sample-btn ${isPlayingSample ? 'playing' : ''}`}
+                      onClick={() => handlePlayVoiceSample(selectedVoice)}
+                      title={isPlayingSample ? "Stop Sample" : "Play Voice Sample"}
+                    >
+                      {isPlayingSample ? (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <rect x="4" y="4" width="16" height="16" rx="2" />
+                        </svg>
+                      ) : (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                      )}
+                      {isPlayingSample ? "Stop" : "Sample"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Interaction Count */}
+                <div className="memory-meta-section">
+                  <span className="memory-interaction-count">{interactionCount} total interactions</span>
+                </div>
+
+                {/* Memory Sections */}
+                <div className="memory-sections-container">
+                  {renderMemorySection('Core Context', 'stable', memories.stable, '🧠')}
+                  {renderMemorySection('Current Situation', 'dynamic', memories.dynamic, '🎯')}
+                  {renderMemorySection('Communication Patterns', 'pattern', memories.pattern, '💬')}
+                </div>
+              </>
+            ) : (
+              /* Cognitive Mirror & Goals Tab */
+              <div className="settings-mirror-container">
+                {renderCognitiveMirror()}
               </div>
-            </div>
-
-            {/* Memory Sections */}
-            <div className="memory-sections-container">
-              {renderMemorySection('Core Context', 'stable', memories.stable, '🧠')}
-              {renderMemorySection('Current Situation', 'dynamic', memories.dynamic, '🎯')}
-              {renderMemorySection('Communication Patterns', 'pattern', memories.pattern, '💬')}
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -2184,12 +2273,12 @@ export default function App() {
                   value={editTitleValue}
                   onChange={(e) => setEditTitleValue(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleRenameSession();
+                    if (e.key === 'Enter') handleRenameSubmit();
                     if (e.key === 'Escape') setIsEditingTitle(false);
                   }}
                   autoFocus
                 />
-                <button className="rename-confirm-btn" onClick={handleRenameSession}>
+                <button className="rename-confirm-btn" onClick={handleRenameSubmit}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <polyline points="20 6 9 17 4 12"/>
                   </svg>
@@ -2223,28 +2312,10 @@ export default function App() {
             )}
           </div>
           
-          <div className="header-tab-bar">
-            <button 
-              className={`header-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
-              onClick={() => setActiveTab('chat')}
-            >
-              Chat
-            </button>
-            <button 
-              className={`header-tab-btn ${activeTab === 'mirror' ? 'active' : ''}`}
-              onClick={() => {
-                setActiveTab('mirror');
-                fetchCognitiveProfile();
-                fetchReflections();
-                fetchGoals();
-              }}
-            >
-              Cognitive Mirror
-            </button>
-          </div>
+
         </header>
 
-        {activeTab === 'chat' ? (
+
           <>
             <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
@@ -2523,7 +2594,6 @@ export default function App() {
           </div>
         </div>
           </>
-        ) : renderCognitiveMirror()}
       </main>
     </div>
   );

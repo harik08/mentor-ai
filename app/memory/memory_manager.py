@@ -329,6 +329,12 @@ class MemoryManager:
             cursor = conn.execute("SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC", (user_id,))
             return [dict(row) for row in cursor.fetchall()]
 
+    def get_all_user_session_hashes(self, user_id: int) -> list:
+        """Returns all session hashes for a user, used for batch cognitive profile seeding."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT session_hash FROM chat_sessions WHERE user_id = ? ORDER BY created_at ASC", (user_id,))
+            return [row[0] for row in cursor.fetchall()]
+
     def get_session_by_id(self, user_id: int, local_id: int) -> dict:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row

@@ -173,3 +173,39 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
         
     except Exception as e:
         logger.error(f"Failed background cognitive reflection for user {user_id}: {e}")
+
+
+async def run_batch_reflections_for_user(user_id: int, memory_manager: MemoryManager):
+    """
+    Batch-processes all existing chat sessions for a user to build/rebuild their
+    cognitive profile from historical data. Used when deploying to a server with
+    existing chat history.
+    """
+    try:
+        session_hashes = memory_manager.get_all_user_session_hashes(user_id)
+        if not session_hashes:
+            logger.info(f"No existing sessions found for user {user_id} to seed cognitive profile.")
+            return {"status": "no_sessions", "processed": 0}
+
+        processed = 0
+        for session_hash in session_hashes:
+            try:
+                # Get all messages for this session (up to 50 for context)
+                messages = memory_manager.get_session_history(session_hash, limit=50)
+                if len(messages) < 3:
+                    # Skip very short sessions
+                    continue
+
+                await analyze_mentee_progress(user_id, session_hash, messages, memory_manager)
+                processed += 1
+                logger.info(f"Batch reflection: processed session {session_hash} ({processed}/{len(session_hashes)})")
+            except Exception as sess_err:
+                logger.error(f"Batch reflection: failed on session {session_hash}: {sess_err}")
+                continue
+
+        logger.info(f"Batch cognitive reflection complete for user {user_id}. Processed {processed}/{len(session_hashes)} sessions.")
+        return {"status": "ok", "processed": processed, "total": len(session_hashes)}
+
+    except Exception as e:
+        logger.error(f"Batch cognitive reflection failed for user {user_id}: {e}")
+        return {"status": "error", "error": str(e)}

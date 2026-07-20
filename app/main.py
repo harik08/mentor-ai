@@ -192,10 +192,19 @@ async def get_history(session_hash: str):
 
 @app.post("/api/sessions/{session_hash}/rename")
 async def rename_session(session_hash: str, req: SessionRenameRequest):
-    """Renames a session and marks manually_named = 1 to disable auto-renaming."""
+    """Renames a session. Only sets manually_named = 1 if the title actually changes."""
     try:
-        memory_manager.rename_session(session_hash, req.title)
-        return {"status": "ok", "title": req.title}
+        # Check current title to prevent accidental manual-lock on unchanged rename
+        current_session = memory_manager.get_session_by_hash(session_hash)
+        current_title = current_session.get("title", "") if current_session else ""
+        new_title = req.title.strip()
+        
+        if not new_title or new_title == current_title:
+            # No change — don't lock manual naming
+            return {"status": "ok", "title": current_title}
+        
+        memory_manager.rename_session(session_hash, new_title)
+        return {"status": "ok", "title": new_title}
     except Exception as e:
         logger.error(f"Error renaming session {session_hash}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
@@ -419,10 +428,27 @@ async def get_cognitive_profile(user_id: int = 12345):
         import json
         profile = memory_manager.get_cognitive_profile(user_id)
         
-        # Parse JSON fields safely
-        capabilities = json.loads(profile.get("capabilities", '{"strengths": [], "emerging_skills": [], "friction_points": []}'))
-        cognitive_style = json.loads(profile.get("cognitive_style", '{"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}'))
-        probing_questions = json.loads(profile.get("probing_questions", '[]'))
+        # Parse JSON fields safely with defensive defaults for cold users
+        default_caps = {"strengths": [], "emerging_skills": [], "friction_points": []}
+        default_style = {"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}
+        
+        try:
+            capabilities = json.loads(profile.get("capabilities", '{}'))
+        except (json.JSONDecodeError, TypeError):
+            capabilities = {}
+        # Merge with defaults so all keys exist
+        capabilities = {**default_caps, **capabilities}
+        
+        try:
+            cognitive_style = json.loads(profile.get("cognitive_style", '{}'))
+        except (json.JSONDecodeError, TypeError):
+            cognitive_style = {}
+        cognitive_style = {**default_style, **cognitive_style}
+        
+        try:
+            probing_questions = json.loads(profile.get("probing_questions", '[]'))
+        except (json.JSONDecodeError, TypeError):
+            probing_questions = []
         
         return {
             "user_id": user_id,
@@ -435,6 +461,18 @@ async def get_cognitive_profile(user_id: int = 12345):
         }
     except Exception as e:
         logger.error(f"Error fetching cognitive profile: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/profile/cognitive/seed")
+async def seed_cognitive_profile(user_id: int = 12345):
+    """Batch-processes all existing chat history to build/rebuild the user's cognitive profile."""
+    import asyncio
+    from app.services.reflection_agent import run_batch_reflections_for_user
+    try:
+        result = await run_batch_reflections_for_user(user_id, memory_manager)
+        return result
+    except Exception as e:
+        logger.error(f"Error seeding cognitive profile: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @app.get("/api/profile/reflections")

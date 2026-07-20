@@ -1939,6 +1939,117 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
+/* --- Settings Modal Tab Bar --- */
+.settings-tab-bar {
+  display: flex;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 3px;
+  margin: 0 20px 16px;
+  gap: 2px;
+}
+
+.settings-tab-btn {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 9px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+.settings-tab-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.settings-tab-btn.active {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* --- Settings Mirror Container (wraps mirror dashboard inside settings modal) --- */
+.settings-mirror-container {
+  padding: 0 4px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.settings-mirror-container .mirror-dashboard {
+  padding: 12px 16px;
+  max-width: 100%;
+}
+
+.settings-mirror-container .mirror-dashboard-title {
+  font-size: 1.25rem;
+}
+
+.settings-mirror-container .mirror-metrics-row {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.settings-mirror-container .mirror-grid {
+  grid-template-columns: 1fr;
+}
+
+/* --- Seed Profile Button --- */
+.seed-profile-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.seed-profile-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border-color: var(--border-focus);
+}
+
+.seed-profile-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.seed-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  border-top-color: rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* --- Mirror Header Actions Row --- */
+.mirror-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* --- Mirror Dashboard Outer Layout --- */
 .mirror-dashboard {
   flex: 1;
