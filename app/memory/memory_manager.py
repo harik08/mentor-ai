@@ -125,6 +125,27 @@ class MemoryManager:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    schedule_time TIMESTAMP NOT NULL,
+                    cron_expression TEXT DEFAULT '',
+                    is_completed INTEGER DEFAULT 0,
+                    context TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    subscription_info TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Migrations for existing databases
             try:
@@ -340,6 +361,25 @@ class MemoryManager:
             rows = cursor.fetchall()
             # Reverse to get chronological order
             return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+    def delete_last_interaction(self, session_hash: str):
+        """Deletes the most recent user message and any subsequent messages in the session."""
+        with sqlite3.connect(self.db_path) as conn:
+            # Find the ID of the last user message
+            cursor = conn.execute(
+                "SELECT id FROM chat_messages WHERE session_hash = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
+                (session_hash,)
+            )
+            row = cursor.fetchone()
+            if row:
+                last_user_msg_id = row[0]
+                # Delete the user message and any messages that came after it (e.g., partial AI messages)
+                conn.execute(
+                    "DELETE FROM chat_messages WHERE session_hash = ? AND id >= ?",
+                    (session_hash, last_user_msg_id)
+                )
+                conn.commit()
+
 
     def get_unsummarized_messages(self, session_hash: str) -> list:
         """Returns all messages that haven't been summarized yet for a session."""

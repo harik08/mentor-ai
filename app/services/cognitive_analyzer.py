@@ -110,6 +110,12 @@ CRITICAL RULES FOR MODE SELECTION:
 
 ---
 
+TASK EXTRACTION — Proactive Mentor Features:
+- If the user explicitly mentions a commitment, deadline, or intention to do something at a specific time (e.g., "I'm going to the gym at 6pm", "Remind me to study tomorrow"), you MUST extract this into the `extracted_task` object.
+- The `schedule_time` MUST be formatted as a SQLite compatible timestamp (YYYY-MM-DD HH:MM:SS) based on the context. If no timezone is known, assume local time relative to now.
+
+---
+
 Output your analysis strictly in the following JSON format:
 {
     "is_thought_complete": boolean,
@@ -121,7 +127,12 @@ Output your analysis strictly in the following JSON format:
     "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "adaptive_clarification", or "casual_chat",
     "mode_confidence": float between 0.0 and 1.0,
     "follow_up_focus": "a specific suggestion for what the response should explore, reflect on, or address — give the AI a thread to pull on",
-    "internal_thought": "your reasoning for the above analysis, including what cues you picked up on"
+    "internal_thought": "your reasoning for the above analysis, including what cues you picked up on",
+    "extracted_task": null OR {
+        "title": "Short title of the task",
+        "description": "Any details or context",
+        "schedule_time": "YYYY-MM-DD HH:MM:SS"
+    }
 }
 """
 
@@ -160,7 +171,8 @@ class CognitiveAnalyzer:
                 "recommended_mode": "casual_chat",
                 "mode_confidence": 0.95,
                 "follow_up_focus": "",
-                "internal_thought": "Simple message detected — skipping deep analysis to respond quickly."
+                "internal_thought": "Simple message detected — skipping deep analysis to respond quickly.",
+                "extracted_task": None
             }
         
         try:
@@ -211,5 +223,6 @@ class CognitiveAnalyzer:
                 "recommended_mode": "casual_chat",
                 "mode_confidence": 0.5,
                 "follow_up_focus": "",
-                "internal_thought": "Fallback triggered due to parsing error."
+                "internal_thought": "Fallback triggered due to parsing error.",
+                "extracted_task": None
             }

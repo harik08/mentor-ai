@@ -9,4 +9,5 @@ env.bak/
 venv.bak/
 app/db/
 *.db
-scratch/*.db
+scratch/
+

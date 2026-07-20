@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     MIN_COOLDOWN_MESSAGES: int = 5
     GROQ_API_KEY: str = ""
     GROQ_AUDIO_MODEL: str = "whisper-large-v3-turbo"
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:example@example.com"
     class Config:
         env_file = ".env"
 

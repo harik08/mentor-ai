@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { subscribeUserToPush } from './utils/push';
+import { CalendarView } from './components/Calendar';
 
 // Interfaces for our state
 interface ChatSession {
@@ -14,6 +16,12 @@ interface Message {
   role: 'user' | 'ai';
   content: string;
   thought?: string; // Optional thought process parsed from stream
+  task_proposal?: {
+    title: string;
+    schedule_time: string;
+    description: string;
+  };
+  task_status?: 'pending' | 'scheduled' | 'declined';
 }
 
 interface MemoryItem {
@@ -207,6 +215,8 @@ interface MessageItemProps {
   onFeedback: (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => void;
   isSpeaking: boolean;
   onSpeakToggle: (index: number, content: string) => void;
+  onApproveTask: (index: number) => void;
+  onDeclineTask: (index: number) => void;
 }
 
 const MessageItem = React.memo(function MessageItem({
@@ -217,8 +227,9 @@ const MessageItem = React.memo(function MessageItem({
   isThoughtOpen,
   onToggleThought,
   onFeedback,
-  isSpeaking,
-  onSpeakToggle
+  onSpeakToggle,
+  onApproveTask,
+  onDeclineTask
 }: MessageItemProps) {
   return (
     <div className={`message-row ${msg.role}`}>
@@ -245,8 +256,43 @@ const MessageItem = React.memo(function MessageItem({
                 {msg.thought}
               </div>
             )}
+            )}
           </div>
         )}
+        
+        {msg.role === 'ai' && msg.task_proposal && msg.task_status === 'pending' && (
+          <div className="task-proposal-card">
+            <div className="task-proposal-header">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span>Schedule Reminder?</span>
+            </div>
+            <div className="task-proposal-body">
+              <strong>{msg.task_proposal.title}</strong>
+              <div className="task-proposal-time">
+                {new Date(msg.task_proposal.schedule_time).toLocaleString()}
+              </div>
+            </div>
+            <div className="task-proposal-actions">
+              <button className="btn-approve" onClick={() => onApproveTask(index)}>Approve</button>
+              <button className="btn-decline" onClick={() => onDeclineTask(index)}>Decline</button>
+            </div>
+          </div>
+        )}
+        
+        {msg.role === 'ai' && msg.task_status === 'scheduled' && (
+          <div className="task-proposal-card scheduled-status">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span>Reminder Scheduled for {new Date(msg.task_proposal!.schedule_time).toLocaleString()}</span>
+          </div>
+        )}
+
         {parseMarkdown(msg.content)}
         {/* Speaker & Thumbs Up / Thumbs Down Feedback */}
         {msg.role === 'ai' && (
@@ -309,6 +355,10 @@ export default function App() {
   // Temporary chat message history (kept in client memory only)
   const [tempHistory, setTempHistory] = useState<Message[]>([]);
   
+  const [playbackVolume, setPlaybackVolume] = useState<number>(0.8);
+  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
+  const [showCalendar, setShowCalendar] = useState<boolean>(false);
+
   const [inputValue, setInputValue] = useState<string>('');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   // Per-session streaming state (ref-based to isolate each chat)
@@ -319,6 +369,7 @@ export default function App() {
     displayedContent: string;
     charIndex: number;
     isNetworkDone?: boolean;
+    task_proposal?: { title: string; schedule_time: string; description: string };
   }>>(new Map());
   const streamIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [streamTick, setStreamTick] = useState<number>(0);
@@ -355,6 +406,7 @@ export default function App() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const userId = 12345; // Default matching backend configuration
 
   // TTS State & Refs
@@ -617,19 +669,22 @@ export default function App() {
           // The typewriter has finished typing, and the network is also done!
           // We can now commit this message to the history and delete the stream.
           const finalContent = stream.rawContent;
-          const newResponseMsg: Message = {
+          const finalMessage: Message = {
             role: 'ai',
             content: finalContent,
             thought: stream.thought || undefined
           };
+          if (stream.task_proposal) {
+            finalMessage.task_proposal = stream.task_proposal;
+            finalMessage.task_status = 'pending';
+          }
 
           const isTemp = hash === 'temporary';
           if (isTemp) {
-            setTempHistory((prev) => [...prev, newResponseMsg]);
+            setTempHistory((prev) => [...prev, finalMessage]);
           } else {
-            // Note: Since history is per-session, if we are currently viewing this session, we update local history state
             if (currentSessionHashRef.current === hash) {
-              setHistory((prev) => [...prev, newResponseMsg]);
+              setHistory((prev) => [...prev, finalMessage]);
             }
             // Trigger fetchSessions to update sidebar preview
             fetchSessions();
@@ -939,10 +994,12 @@ export default function App() {
       rawContent: '',
       displayedContent: '',
       charIndex: 0,
+      task_proposal: undefined,
     });
     setStreamTick(t => t + 1);
 
     try {
+      abortControllerRef.current = new AbortController();
 
       // If temporary, we construct and send the client history list to backend
       const historyContext = isTemp 
@@ -959,6 +1016,7 @@ export default function App() {
           chat_history: isTemp ? historyContext : undefined,
           web_search: webSearchEnabled,
         }),
+        signal: abortControllerRef.current.signal,
       });
 
       if (!response.body) {
@@ -980,16 +1038,37 @@ export default function App() {
           const stream = streamingSessionsRef.current.get(capturedHash);
           if (!stream) break;
 
-          // Parse [THOUGHT] and [CONTENT] tags
-          if (accumulatedText.includes('[THOUGHT]') && accumulatedText.includes('[CONTENT]')) {
-            const thoughtIdx = accumulatedText.indexOf('[THOUGHT]');
-            const contentIdx = accumulatedText.indexOf('[CONTENT]');
-            stream.thought = accumulatedText.substring(thoughtIdx + 9, contentIdx).trim();
-            stream.rawContent = accumulatedText.substring(contentIdx + 9);
+          // Parse tags: [THOUGHT], [TASK_PROPOSAL], [CONTENT]
+          if (accumulatedText.includes('[THOUGHT]')) {
+            let thoughtEnd = accumulatedText.length;
+            if (accumulatedText.includes('[TASK_PROPOSAL]')) {
+              thoughtEnd = accumulatedText.indexOf('[TASK_PROPOSAL]');
+            } else if (accumulatedText.includes('[CONTENT]')) {
+              thoughtEnd = accumulatedText.indexOf('[CONTENT]');
+            }
+            stream.thought = accumulatedText.substring(accumulatedText.indexOf('[THOUGHT]') + 9, thoughtEnd).trim();
+          }
+
+          if (accumulatedText.includes('[TASK_PROPOSAL]')) {
+            const proposalStart = accumulatedText.indexOf('[TASK_PROPOSAL]') + 15;
+            let proposalEnd = accumulatedText.length;
+            if (accumulatedText.includes('[CONTENT]')) {
+              proposalEnd = accumulatedText.indexOf('[CONTENT]');
+            }
+            const proposalStr = accumulatedText.substring(proposalStart, proposalEnd).trim();
+            if (proposalStr.endsWith('}')) {
+              try {
+                stream.task_proposal = JSON.parse(proposalStr);
+              } catch (e) {
+                // Not fully streamed yet or parse error
+              }
+            }
+          }
+
+          if (accumulatedText.includes('[CONTENT]')) {
+            stream.rawContent = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9);
             stream.phase = 'streaming';
-          } else if (accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[CONTENT]')) {
-            stream.thought = accumulatedText.substring(accumulatedText.indexOf('[THOUGHT]') + 9).trim();
-          } else {
+          } else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]')) {
             stream.rawContent = accumulatedText;
             stream.phase = 'streaming';
           }
@@ -1016,7 +1095,12 @@ export default function App() {
         processStreamingText(finalContent, true);
       }
       
-    } catch (err) {
+    } catch (err: any) {
+      if (err.name === 'AbortError') {
+        streamingSessionsRef.current.delete(capturedHash);
+        setStreamTick(t => t + 1);
+        return;
+      }
       console.error('Error in chat stream:', err);
       const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
       
@@ -1030,6 +1114,52 @@ export default function App() {
       setStreamTick(t => t + 1);
     }
   }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText]);
+
+  const handleStopMessage = useCallback(async () => {
+    if (!currentSessionHash) return;
+    
+    // Abort the ongoing fetch request
+    abortControllerRef.current?.abort();
+    
+    const isTemp = currentSessionHash === 'temporary';
+    
+    // Revert logic
+    if (isTemp) {
+      // For temporary chat, pop the last user message
+      setTempHistory(prev => {
+        if (prev.length > 0 && prev[prev.length - 1].role === 'user') {
+          const lastUserMsg = prev[prev.length - 1].content;
+          setInputValue(lastUserMsg);
+          return prev.slice(0, -1);
+        }
+        return prev;
+      });
+    } else {
+      // Fetch history locally to get the last user message, and revert on backend
+      setHistory(prev => {
+        if (prev.length > 0 && prev[prev.length - 1].role === 'user') {
+          const lastUserMsg = prev[prev.length - 1].content;
+          setInputValue(lastUserMsg);
+          return prev.slice(0, -1);
+        }
+        return prev;
+      });
+      
+      try {
+        await fetch(`${API_BASE}/api/sessions/${currentSessionHash}/revert`, { method: 'POST' });
+      } catch (err) {
+        console.error('Error reverting chat on backend:', err);
+      }
+    }
+    
+    // Auto-expand textarea for the reverted message
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+      }
+    }, 0);
+  }, [currentSessionHash]);
 
   // Adjust text area size dynamically
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1790,6 +1920,45 @@ export default function App() {
   const currentStream = streamingSessionsRef.current.get(currentSessionHash);
   const isCurrentSessionStreaming = !!currentStream;
 
+  const handleApproveTask = async (index: number) => {
+    const msg = currentMessages[index];
+    if (!msg || !msg.task_proposal) return;
+
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          title: msg.task_proposal.title,
+          description: msg.task_proposal.description,
+          schedule_time: msg.task_proposal.schedule_time,
+          context: `Session: ${currentSessionHash}, Context: Auto-extracted from chat.`
+        })
+      });
+
+      if (response.ok) {
+        const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+        updateFn(prev => {
+          const newArr = [...prev];
+          newArr[index] = { ...newArr[index], task_status: 'scheduled' };
+          return newArr;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to schedule task:', err);
+    }
+  };
+
+  const handleDeclineTask = (index: number) => {
+    const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+    updateFn(prev => {
+      const newArr = [...prev];
+      newArr[index] = { ...newArr[index], task_status: 'declined' };
+      return newArr;
+    });
+  };
+
   const startRenameMode = () => {
     if (currentSessionHash === 'temporary') return;
     setEditTitleValue(activeSession?.title || '');
@@ -1807,13 +1976,17 @@ export default function App() {
       {/* Sidebar Drawer */}
       <aside className={`sidebar ${isSidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-header">
-          <div className="sidebar-title">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
-            </svg>
-            Mentor AI ✨
-          </div>
+            <h2>Mentor AI</h2>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button className="icon-btn" onClick={() => setShowCalendar(!showCalendar)} title="Calendar">
+                📅
+              </button>
+              <button className="icon-btn" onClick={handleNewSession} title="New Chat">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M12 5v14M5 12h14"/>
+                </svg>
+              </button>
+            </div>
         </div>
 
         <button className="new-chat-btn" onClick={handleNewSession}>
@@ -1972,13 +2145,6 @@ export default function App() {
       )}
 
       {/* Main Chat Workspace */}
-      <main className="chat-space">
-        <header className="chat-header">
-          <button className="menu-toggle-btn" onClick={() => setIsSidebarOpen(!isSidebarOpen)}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="3" y1="12" x2="21" y2="12"/>
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="3" y1="18" x2="21" y2="18"/>
             </svg>
           </button>
           
@@ -2085,6 +2251,8 @@ export default function App() {
                   onFeedback={handleFeedback}
                   isSpeaking={currentlySpeakingIndex === index}
                   onSpeakToggle={handleToggleSpeakMessage}
+                  onApproveTask={handleApproveTask}
+                  onDeclineTask={handleDeclineTask}
                 />
               ))}
 
@@ -2123,6 +2291,23 @@ export default function App() {
                             {currentStream.thought}
                           </div>
                         )}
+                      </div>
+                    )}
+                    
+                    {currentStream.task_proposal && (
+                      <div className="task-proposal-card">
+                        <div className="task-proposal-header">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                          </svg>
+                          <span>Schedule Reminder?</span>
+                        </div>
+                        <div className="task-proposal-body">
+                          <strong>{currentStream.task_proposal.title}</strong>
+                        </div>
                       </div>
                     )}
                     {/* Streamed content with typewriter effect */}
@@ -2271,15 +2456,40 @@ export default function App() {
                   )}
                 </button>
                 <button
-                  className="send-btn"
-                  onClick={handleSendMessage}
-                  disabled={!inputValue.trim() || isCurrentSessionStreaming || !currentSessionHash}
+                  className="push-btn"
+                  onClick={async () => {
+                    await subscribeUserToPush();
+                    alert("Push Notifications Enabled!");
+                  }}
+                  title="Enable Mentor Notifications"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <line x1="22" y1="2" x2="11" y2="13"/>
-                    <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                   </svg>
                 </button>
+                {isCurrentSessionStreaming ? (
+                  <button
+                    className="stop-btn"
+                    onClick={handleStopMessage}
+                    title="Stop generating"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                    </svg>
+                  </button>
+                ) : (
+                  <button
+                    className="send-btn"
+                    onClick={handleSendMessage}
+                    disabled={!inputValue.trim() || !currentSessionHash}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <line x1="22" y1="2" x2="11" y2="13"/>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                    </svg>
+                  </button>
+                )}
               </>
             )}
           </div>

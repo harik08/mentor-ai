@@ -13,11 +13,13 @@ from app.memory.memory_retriever import format_memories_for_prompt
 from app.memory.vector_store import VectorMemoryManager
 from app.scheduler.summarization_scheduler import start_summarization_scheduler
 from app.scheduler.memory_consolidator import start_consolidation_scheduler
+from app.scheduler.task_scheduler import start_task_scheduler
 from app.services.router import llm_router
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.services.cognitive_analyzer import CognitiveAnalyzer
 from app.services.groq_service import groq_service
 from app.config.settings import settings
+from app.routers.task_router import task_router
 
 logger = get_logger(__name__)
 
@@ -38,6 +40,10 @@ async def lifespan(app: FastAPI):
     consolidation_task = start_consolidation_scheduler(memory_manager)
     logger.info("Background memory consolidation scheduler started.")
     
+    # Start proactive task scheduler
+    task_scheduler_task = start_task_scheduler()
+    logger.info("Background task scheduler started.")
+    
     yield  # The app is running
     
     # Shutdown actions
@@ -46,6 +52,7 @@ async def lifespan(app: FastAPI):
     # Cancel background schedulers
     summarization_task.cancel()
     consolidation_task.cancel()
+    task_scheduler_task.cancel()
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
@@ -63,6 +70,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(task_router)
 
 # --- Request/Response Schemas ---
 
@@ -206,6 +215,17 @@ async def delete_session(session_hash: str):
         logger.error(f"Error deleting session {session_hash}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+@app.post("/api/sessions/{session_hash}/revert")
+async def revert_last_interaction(session_hash: str):
+    """Reverts the last user message and any subsequent AI message."""
+    try:
+        memory_manager.delete_last_interaction(session_hash)
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Error reverting last interaction for session {session_hash}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatStreamRequest):
     """Handles an incoming chat message, processes memories/monologue, and streams the reply."""
@@ -243,6 +263,12 @@ async def chat_stream(req: ChatStreamRequest):
                 web_search_context = await perform_web_search(req.message)
             except Exception as search_err:
                 logger.error(f"Failed to perform web search: {search_err}")
+                
+        # 5.6 Proactive Task Extraction (Frontend Verification)
+        extracted_task = cognitive_state.get("extracted_task")
+        if extracted_task and not is_temporary:
+            logger.info(f"Proposed task extracted: {extracted_task.get('title')}")
+            # We don't save it directly here anymore. We send it as a proposal to the frontend.
         
         # 6. Generate system prompt
         full_prompt = generate_dynamic_prompt(
@@ -255,8 +281,13 @@ async def chat_stream(req: ChatStreamRequest):
             # Send the cognitive thought first so frontend can display the AI's "thought process"
             if "internal_thought" in cognitive_state:
                 thought = cognitive_state["internal_thought"]
-                # Prefix with metadata tag to help client separate thought from actual reply
-                yield f"[THOUGHT] {thought}\n[CONTENT] "
+                yield f"[THOUGHT] {thought}\n"
+                
+            # Send the task proposal if exists
+            if extracted_task and not is_temporary:
+                yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
+                
+            yield "[CONTENT] "
                 
             try:
                 response_models = [m.strip() for m in settings.RESPONSE_FALLBACK_MODELS.split(",") if m.strip()]

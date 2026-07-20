@@ -1,0 +1,93 @@
+import sqlite3
+import json
+from typing import Dict, List, Any, Optional
+from datetime import datetime
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+class TaskService:
+    def __init__(self, db_path="app/db/memories.db"):
+        self.db_path = db_path
+
+    def get_tasks(self, user_id: int) -> List[Dict[str, Any]]:
+        tasks = []
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT * FROM scheduled_tasks WHERE user_id = ? ORDER BY schedule_time ASC", 
+                    (user_id,)
+                )
+                for row in cursor:
+                    tasks.append(dict(row))
+        except Exception as e:
+            logger.error(f"Error retrieving tasks for user {user_id}: {e}")
+        return tasks
+
+    def create_task(self, user_id: int, title: str, schedule_time: str, description: str = "", cron_expression: str = "", context: str = "") -> int:
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute('''
+                    INSERT INTO scheduled_tasks (user_id, title, description, schedule_time, cron_expression, context, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ''', (user_id, title, description, schedule_time, cron_expression, context))
+                conn.commit()
+                return cursor.lastrowid
+        except Exception as e:
+            logger.error(f"Error creating task for user {user_id}: {e}")
+            return -1
+
+    def update_task_status(self, task_id: int, is_completed: int):
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE scheduled_tasks SET is_completed = ? WHERE id = ?",
+                    (is_completed, task_id)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error updating task {task_id}: {e}")
+
+    def get_due_tasks(self) -> List[Dict[str, Any]]:
+        # Used by background scheduler to find tasks that need to be processed
+        tasks = []
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                # Select tasks whose schedule_time is <= now and are not completed
+                cursor = conn.execute(
+                    "SELECT * FROM scheduled_tasks WHERE schedule_time <= datetime('now', 'localtime') AND is_completed = 0"
+                )
+                for row in cursor:
+                    tasks.append(dict(row))
+        except Exception as e:
+            logger.error(f"Error getting due tasks: {e}")
+        return tasks
+
+    def add_push_subscription(self, user_id: int, subscription_info: dict):
+        try:
+            sub_json = json.dumps(subscription_info)
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute('''
+                    INSERT INTO push_subscriptions (user_id, subscription_info, created_at)
+                    VALUES (?, ?, CURRENT_TIMESTAMP)
+                ''', (user_id, sub_json))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error saving push subscription for user {user_id}: {e}")
+
+    def get_push_subscriptions(self, user_id: int) -> List[dict]:
+        subs = []
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT subscription_info FROM push_subscriptions WHERE user_id = ?",
+                    (user_id,)
+                )
+                for row in cursor:
+                    subs.append(json.loads(row["subscription_info"]))
+        except Exception as e:
+            logger.error(f"Error retrieving push subscriptions for user {user_id}: {e}")
+        return subs
