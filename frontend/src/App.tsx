@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { subscribeUserToPush } from './utils/push';
 import { CalendarView } from './components/Calendar';
+import { API_BASE } from './config';
 
 // Interfaces for our state
 interface ChatSession {
@@ -37,10 +38,7 @@ interface MemoryState {
   pattern: MemoryItem[];
 }
 
-// Calculate the backend API base dynamically based on the current hostname
-const API_BASE = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-  ? 'http://localhost:8000'
-  : '';
+
 
 // Simple, robust inline-code / block-code Markdown parsing
 const renderInline = (text: string) => {
@@ -227,6 +225,7 @@ const MessageItem = React.memo(function MessageItem({
   isThoughtOpen,
   onToggleThought,
   onFeedback,
+  isSpeaking,
   onSpeakToggle,
   onApproveTask,
   onDeclineTask
@@ -354,8 +353,6 @@ export default function App() {
   // Temporary chat message history (kept in client memory only)
   const [tempHistory, setTempHistory] = useState<Message[]>([]);
   
-  const [playbackVolume, setPlaybackVolume] = useState<number>(0.8);
-  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
 
   const [inputValue, setInputValue] = useState<string>('');
@@ -1825,7 +1822,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="timeline-container">
-                    {reflections.map((ref, idx) => (
+                    {reflections.map((ref) => (
                       <div key={ref.id} className="timeline-node">
                         <div className="timeline-dot" />
                         <div className="timeline-content-box">
@@ -2139,6 +2136,26 @@ export default function App() {
               {renderMemorySection('Current Situation', 'dynamic', memories.dynamic, '🎯')}
               {renderMemorySection('Communication Patterns', 'pattern', memories.pattern, '💬')}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar Overlay */}
+      {showCalendar && (
+        <div className="memory-panel-overlay" onClick={() => setShowCalendar(false)}>
+          <div className="memory-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="memory-panel-header">
+              <h2 className="memory-panel-title">
+                📅 Scheduled Check-ins
+              </h2>
+              <button className="memory-close-btn" onClick={() => setShowCalendar(false)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
+            <CalendarView />
           </div>
         </div>
       )}

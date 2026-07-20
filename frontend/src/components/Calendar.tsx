@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { API_BASE } from '../config';
 import './Calendar.css';
 
 interface Task {
@@ -14,7 +15,7 @@ export const CalendarView: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('http://localhost:8000/api/tasks/')
+    fetch(`${API_BASE}/api/tasks/`)
       .then(res => res.json())
       .then(data => {
         setTasks(data.tasks || []);

@@ -1,3 +1,5 @@
+import { API_BASE } from '../config';
+
 function urlB64ToUint8Array(base64String: string) {
     const padding = '='.repeat((4 - base64String.length % 4) % 4);
     const base64 = (base64String + padding)
@@ -23,7 +25,7 @@ export async function subscribeUserToPush() {
         const registration = await navigator.serviceWorker.ready;
 
         // Get VAPID public key from backend
-        const response = await fetch('http://localhost:8000/api/tasks/vapid-public-key');
+        const response = await fetch(`${API_BASE}/api/tasks/vapid-public-key`);
         if (!response.ok) {
             throw new Error('Failed to fetch VAPID public key');
         }
@@ -37,7 +39,7 @@ export async function subscribeUserToPush() {
         });
 
         // Send subscription to backend
-        await fetch('http://localhost:8000/api/tasks/push-subscription', {
+        await fetch(`${API_BASE}/api/tasks/push-subscription`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
