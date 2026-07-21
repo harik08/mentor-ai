@@ -15,6 +15,7 @@ from app.scheduler.summarization_scheduler import start_summarization_scheduler
 from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.scheduler.task_scheduler import start_task_scheduler
 from app.scheduler.routine_scheduler import start_routine_scheduler
+from app.scheduler.proactive_intervention_scheduler import start_proactive_intervention_scheduler
 from app.services.router import llm_router
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.services.cognitive_analyzer import CognitiveAnalyzer
