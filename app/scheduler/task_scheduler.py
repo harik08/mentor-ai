@@ -61,11 +61,11 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
         except Exception as e:
             logger.error(f"Error processing task {task_id}: {e}")
 
-async def run_task_scheduler():
+async def run_task_scheduler(memory_manager: MemoryManager = None):
     logger.info("Task Scheduler started.")
     task_service = TaskService()
-    # Note: MemoryManager is instantiated locally or imported from main.py, but better to instantiate
-    memory_manager = MemoryManager()
+    if memory_manager is None:
+        memory_manager = MemoryManager()
     
     while True:
         try:
@@ -78,6 +78,6 @@ async def run_task_scheduler():
             
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
 
-def start_task_scheduler() -> asyncio.Task:
+def start_task_scheduler(memory_manager: MemoryManager = None) -> asyncio.Task:
     loop = asyncio.get_running_loop()
-    return loop.create_task(run_task_scheduler())
+    return loop.create_task(run_task_scheduler(memory_manager))
