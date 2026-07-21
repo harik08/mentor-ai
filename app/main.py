@@ -14,12 +14,14 @@ from app.memory.vector_store import VectorMemoryManager
 from app.scheduler.summarization_scheduler import start_summarization_scheduler
 from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.scheduler.task_scheduler import start_task_scheduler
+from app.scheduler.routine_scheduler import start_routine_scheduler
 from app.services.router import llm_router
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.services.cognitive_analyzer import CognitiveAnalyzer
 from app.services.groq_service import groq_service
 from app.config.settings import settings
 from app.routers.task_router import task_router
+from app.routers.routine_router import routine_router
 
 logger = get_logger(__name__)
 
@@ -44,6 +46,10 @@ async def lifespan(app: FastAPI):
     task_scheduler_task = start_task_scheduler()
     logger.info("Background task scheduler started.")
     
+    # Start routine scheduler
+    routine_scheduler_task = start_routine_scheduler()
+    logger.info("Background routine scheduler started.")
+    
     yield  # The app is running
     
     # Shutdown actions
@@ -53,6 +59,7 @@ async def lifespan(app: FastAPI):
     summarization_task.cancel()
     consolidation_task.cancel()
     task_scheduler_task.cancel()
+    routine_scheduler_task.cancel()
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
@@ -72,6 +79,7 @@ app.add_middleware(
 )
 
 app.include_router(task_router)
+app.include_router(routine_router)
 
 # --- Request/Response Schemas ---
 
@@ -135,6 +143,7 @@ async def health_check():
 async def get_sessions(user_id: int = 12345):
     """Retrieves all chat sessions for the user."""
     try:
+        memory_manager.clean_empty_sessions(user_id)
         sessions = memory_manager.get_user_sessions(user_id)
         # Ensure at least one session is active/created if list is empty
         if not sessions:
@@ -280,8 +289,16 @@ async def chat_stream(req: ChatStreamRequest):
             # We don't save it directly here anymore. We send it as a proposal to the frontend.
         
         # 6. Generate system prompt
+        routine_instruction = ""
+        if not is_temporary:
+            routine_id = memory_manager.get_session_routine_id(req.session_hash)
+            if routine_id:
+                routine = memory_manager.get_user_routine(routine_id)
+                if routine and routine.get("is_enabled", 1) == 1:
+                    routine_instruction = routine.get("system_instruction", "")
+
         full_prompt = generate_dynamic_prompt(
-            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash, web_search_context=web_search_context
+            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash, web_search_context=web_search_context, routine_instruction=routine_instruction
         )
         
         async def event_generator():

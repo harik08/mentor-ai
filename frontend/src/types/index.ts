@@ -1,0 +1,79 @@
+// Shared TypeScript interfaces for the Mentor AI frontend
+
+export interface ChatSession {
+  id: number;
+  session_hash: string;
+  user_id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  role: 'user' | 'ai';
+  content: string;
+  thought?: string;
+  task_proposal?: {
+    title: string;
+    schedule_time: string;
+    description: string;
+  };
+  task_status?: 'pending' | 'scheduled' | 'declined';
+}
+
+export interface MemoryItem {
+  id: number;
+  content: string;
+  confidence: number;
+  memory_type: string;
+}
+
+export interface MemoryState {
+  stable: MemoryItem[];
+  dynamic: MemoryItem[];
+  pattern: MemoryItem[];
+}
+
+export interface StreamState {
+  phase: 'thinking' | 'streaming';
+  thought: string;
+  rawContent: string;
+  displayedContent: string;
+  charIndex: number;
+  isNetworkDone?: boolean;
+  task_proposal?: { title: string; schedule_time: string; description: string };
+}
+
+export interface CognitiveProfileData {
+  mindset: string;
+  capabilities: { strengths: string[]; emerging_skills: string[]; friction_points: string[] };
+  cognitive_style: { abstraction_level: number; problem_solving_style: string; motivation_profile: string };
+  coaching_strategy: string;
+  probing_questions: string[];
+  last_updated: string;
+}
+
+export interface ReflectionData {
+  id: number;
+  key_insights: string;
+  mindset_analysis: string;
+  coaching_playbook: string;
+  created_at: string;
+}
+
+export interface GoalData {
+  id: number;
+  title: string;
+  category: string;
+  status: 'active' | 'completed';
+  due_date: string;
+  progress: number;
+  checklist: { text: string; done: boolean }[];
+  created_at: string;
+}
+
+export interface VoiceInfo {
+  ShortName: string;
+  FriendlyName: string;
+  Locale: string;
+}

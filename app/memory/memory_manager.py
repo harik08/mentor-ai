@@ -1,5 +1,5 @@
 import sqlite3
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from datetime import datetime
 from app.utils.logger import get_logger
 
@@ -146,6 +146,21 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_routines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT,
+                    system_instruction TEXT NOT NULL,
+                    trigger_type TEXT DEFAULT 'manual',
+                    schedule_time TEXT,
+                    session_behavior TEXT DEFAULT 'new_session',
+                    is_enabled INTEGER DEFAULT 1,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Migrations for existing databases
             try:
@@ -162,6 +177,10 @@ class MemoryManager:
                 pass
             try:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN auto_named INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN routine_id INTEGER DEFAULT NULL")
             except sqlite3.OperationalError:
                 pass
             
@@ -321,6 +340,30 @@ class MemoryManager:
             conn.execute("DELETE FROM chat_messages WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM conversation_summaries WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+            conn.commit()
+
+    def clean_empty_sessions(self, user_id: int, exclude_session_hash: Optional[str] = None):
+        """Deletes sessions belonging to user_id that have 0 messages in chat_messages."""
+        with sqlite3.connect(self.db_path) as conn:
+            if exclude_session_hash:
+                conn.execute(
+                    """
+                    DELETE FROM chat_sessions 
+                    WHERE user_id = ? 
+                      AND session_hash != ? 
+                      AND session_hash NOT IN (SELECT DISTINCT session_hash FROM chat_messages)
+                    """,
+                    (user_id, exclude_session_hash)
+                )
+            else:
+                conn.execute(
+                    """
+                    DELETE FROM chat_sessions 
+                    WHERE user_id = ? 
+                      AND session_hash NOT IN (SELECT DISTINCT session_hash FROM chat_messages)
+                    """,
+                    (user_id,)
+                )
             conn.commit()
 
     def get_user_sessions(self, user_id: int) -> list:
@@ -692,3 +735,130 @@ class MemoryManager:
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("DELETE FROM user_goals WHERE id = ?", (goal_id,))
             conn.commit()
+
+    # --- Custom User Routines / Features CRUD ---
+    def get_user_routines(self, user_id: int) -> List[Dict[str, Any]]:
+        """Retrieves all custom routines defined by the user."""
+        routines = []
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT * FROM user_routines WHERE user_id = ? ORDER BY name ASC",
+                    (user_id,)
+                )
+                for row in cursor:
+                    routines.append(dict(row))
+        except Exception as e:
+            logger.error(f"Error retrieving routines for user {user_id}: {e}")
+        return routines
+
+    def get_user_routine(self, routine_id: int) -> Optional[Dict[str, Any]]:
+        """Retrieves a single custom routine by ID."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute("SELECT * FROM user_routines WHERE id = ?", (routine_id,))
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"Error retrieving routine {routine_id}: {e}")
+            return None
+
+    def add_user_routine(self, user_id: int, name: str, description: str, system_instruction: str, trigger_type: str = 'manual', schedule_time: str = None, session_behavior: str = 'new_session') -> int:
+        """Creates a new custom user routine."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute('''
+                    INSERT INTO user_routines (user_id, name, description, system_instruction, trigger_type, schedule_time, session_behavior, is_enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                ''', (user_id, name, description, system_instruction, trigger_type, schedule_time, session_behavior))
+                conn.commit()
+                return cursor.lastrowid
+        except Exception as e:
+            logger.error(f"Error adding routine for user {user_id}: {e}")
+            return -1
+
+    def update_user_routine(self, routine_id: int, name: str = None, description: str = None, system_instruction: str = None, trigger_type: str = None, schedule_time: str = None, session_behavior: str = None, is_enabled: int = None):
+        """Updates fields of a custom routine."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                updates = []
+                params = []
+                if name is not None:
+                    updates.append("name = ?")
+                    params.append(name)
+                if description is not None:
+                    updates.append("description = ?")
+                    params.append(description)
+                if system_instruction is not None:
+                    updates.append("system_instruction = ?")
+                    params.append(system_instruction)
+                if trigger_type is not None:
+                    updates.append("trigger_type = ?")
+                    params.append(trigger_type)
+                if schedule_time is not None:
+                    updates.append("schedule_time = ?")
+                    params.append(schedule_time)
+                if session_behavior is not None:
+                    updates.append("session_behavior = ?")
+                    params.append(session_behavior)
+                if is_enabled is not None:
+                    updates.append("is_enabled = ?")
+                    params.append(is_enabled)
+                
+                if not updates:
+                    return
+                    
+                updates.append("updated_at = CURRENT_TIMESTAMP")
+                params.append(routine_id)
+                
+                query = f"UPDATE user_routines SET {', '.join(updates)} WHERE id = ?"
+                conn.execute(query, tuple(params))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error updating routine {routine_id}: {e}")
+
+    def delete_user_routine(self, routine_id: int):
+        """Deletes a custom routine."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("DELETE FROM user_routines WHERE id = ?", (routine_id,))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error deleting routine {routine_id}: {e}")
+
+    def get_session_routine_id(self, session_hash: str) -> Optional[int]:
+        """Gets the routine_id associated with a chat session."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute("SELECT routine_id FROM chat_sessions WHERE session_hash = ?", (session_hash,))
+                row = cursor.fetchone()
+                return row[0] if row else None
+        except Exception as e:
+            logger.error(f"Error fetching routine_id for session {session_hash}: {e}")
+            return None
+
+    def set_session_routine_id(self, session_hash: str, routine_id: Optional[int]):
+        """Binds a session to a custom routine."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("UPDATE chat_sessions SET routine_id = ? WHERE session_hash = ?", (routine_id, session_hash))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error setting routine_id for session {session_hash}: {e}")
+
+    def get_routine_session(self, user_id: int, routine_id: int) -> Optional[dict]:
+        """Finds the most recent chat session linked to a routine."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT * FROM chat_sessions WHERE user_id = ? AND routine_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (user_id, routine_id)
+                )
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"Error fetching session for routine {routine_id}: {e}")
+            return None

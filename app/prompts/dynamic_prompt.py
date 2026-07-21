@@ -170,7 +170,7 @@ The user is expressing strong emotions right now. Whatever mode you're in, prior
 """
 
 
-def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None, web_search_context: str = "") -> str:
+def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None, web_search_context: str = "", routine_instruction: str = "") -> str:
     """
     Constructs the system prompt dynamically based on
     self-learned communication preferences and memory context,
@@ -180,6 +180,15 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     meta_prompt = profile.get("meta_prompt", "")
     
     prompt = BASE_PROMPT
+    
+    # ---------------------------------------------
+    # ACTIVE USER-DEFINED ROUTINE INSTRUCTIONS
+    # ---------------------------------------------
+    if routine_instruction:
+        prompt += f"\n[ACTIVE USER-DEFINED ROUTINE INSTRUCTIONS]\n"
+        prompt += f"You are currently assisting the user with their custom routine/feature. You must focus on this task and apply these custom guidelines:\n"
+        prompt += f"{routine_instruction}\n"
+        prompt += f"--------------------------------------------------\n\n"
     
     # ---------------------------------------------
     # COGNITIVE STATE INJECTION (The "Inner Monologue")
