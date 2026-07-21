@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React from 'react';
 
 interface ChatInputProps {
   inputValue: string;
