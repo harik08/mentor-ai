@@ -61,6 +61,11 @@ SUPPORT TYPE SIGNALS — Use these cues to determine what the user wants:
 - Not clearly asking for anything, just working through thoughts
 - Long messages that explore multiple angles without conclusion
 
+"seeking_clarity_of_desire":
+- User expresses feeling lost, stuck, or uninspired ("I don't know what I want", "something feels off", "I'm lost")
+- User knows they want change but cannot articulate what direction to take
+- User exhibits ambivalence or underlying desire that is implicit and unexpressed
+
 "unclear":
 - When none of the above signals are strong
 - When the message could reasonably be interpreted multiple ways
@@ -92,17 +97,22 @@ RESPONSE MODES — Choose the one that best fits:
    USE WHEN: The user is clearly expressing a worry, dilemma, frustration, or explicitly requesting guidance. They want practical help or a perspective to act on.
    BEHAVIOR: Lead with brief emotional acknowledgment, then transition to practical, personalized advice. Be specific to their situation. Don't try to solve everything in one message — coach across turns.
 
-4. "adaptive_clarification"
+4. "maieutic_exploration"
+   USE WHEN: The user expresses ambivalence, feeling lost, stuck, or states "I don't know what I want". They need Socratic unearthing to discover their underlying desire.
+   BEHAVIOR: Act as a warm Socratic mirror. Ask gentle, highly focused reflective questions that isolate core values and implicit desires. Do NOT offer quick solutions, generic advice, or interrogate.
+
+5. "adaptive_clarification"
    USE WHEN: You genuinely cannot tell whether the user wants emotional support, perspective, or practical advice. The signals are mixed or absent. Your confidence in any other mode is below 0.6.
    BEHAVIOR: Briefly acknowledge what they shared, then warmly ask what kind of support they're looking for. Offer natural options without being clinical about it.
 
-5. "casual_chat"
+6. "casual_chat"
    USE WHEN: The user is making small talk, joking around, sharing something light, or the emotional stakes are low.
    BEHAVIOR: Keep it casual, brief (1-3 sentences), and match their energy. Don't force depth.
 
 ---
 
 CRITICAL RULES FOR MODE SELECTION:
+- Use "maieutic_exploration" when user is stuck or doesn't know what they want.
 - Default to "reflective_exploration" over "contextual_coaching" when in doubt between the two. Users feel more respected when you understand first and advise second.
 - Only choose "contextual_coaching" when there are CLEAR signals the user wants advice.
 - Use "adaptive_clarification" when mode_confidence would be below 0.6 — don't guess.
@@ -110,9 +120,18 @@ CRITICAL RULES FOR MODE SELECTION:
 
 ---
 
-TASK EXTRACTION — Proactive Mentor Features:
-- If the user explicitly mentions a commitment, deadline, or intention to do something at a specific time (e.g., "I'm going to the gym at 6pm", "Remind me to study tomorrow"), you MUST extract this into the `extracted_task` object.
-- The `schedule_time` MUST be formatted as a SQLite compatible timestamp (YYYY-MM-DD HH:MM:SS) based on the context. If no timezone is known, assume local time relative to now.
+MENTOR AUTONOMOUS PROTOCOL SELECTION:
+Determine which Mentor Protocol the AI must execute based on user compliance and demeanor:
+- "enforcement": High discipline mode. Use when user expresses procrastination, excuses, laziness, broken commitments, or avoidance. Zero tolerance for excuses.
+- "standard": Normal operational mode. Balanced guidance, directive coaching, and clear expectations.
+- "recovery": Use ONLY when user expresses deep emotional distress, extreme fatigue, or severe crisis/burnout.
+
+---
+
+TASK, DIRECTIVE AND ACTION BRIDGE EXTRACTION — Proactive Mentor Features:
+- If the user explicitly mentions a commitment, deadline, or intention to do something at a specific time (e.g., "I'm going to the gym at 6pm", "Remind me to study tomorrow"), extract this into `extracted_task`.
+- If the AI or user agrees on an explicit directive or non-negotiable command for today, extract it into `extracted_directive`.
+- If the user achieves an emotional breakthrough or resolution (trajectory `wrapping_up`), extract a `suggested_action_bridge` containing their synthesized core desire and a simple, non-pressuring action item or goal title.
 
 ---
 
@@ -122,9 +141,10 @@ Output your analysis strictly in the following JSON format:
     "user_intent": "string describing what the user is doing and why",
     "emotional_tone": "nuanced descriptor — e.g. 'frustrated but reflective', 'quietly overwhelmed', 'anxious but hopeful', 'deflecting with humor'",
     "emotional_intensity": "low", "medium", or "high",
-    "support_type_signal": "wants_to_be_heard", "seeking_perspective", "requesting_advice", "processing_aloud", or "unclear",
+    "support_type_signal": "wants_to_be_heard", "seeking_perspective", "requesting_advice", "processing_aloud", "seeking_clarity_of_desire", or "unclear",
     "conversational_trajectory": "opening", "deepening", "shifting_topic", "wrapping_up", or "escalating",
-    "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "adaptive_clarification", or "casual_chat",
+    "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "maieutic_exploration", "adaptive_clarification", or "casual_chat",
+    "recommended_protocol": "enforcement", "standard", or "recovery",
     "mode_confidence": float between 0.0 and 1.0,
     "follow_up_focus": "a specific suggestion for what the response should explore, reflect on, or address — give the AI a thread to pull on",
     "internal_thought": "your reasoning for the above analysis, including what cues you picked up on",
@@ -132,6 +152,13 @@ Output your analysis strictly in the following JSON format:
         "title": "Short title of the task",
         "description": "Any details or context",
         "schedule_time": "YYYY-MM-DD HH:MM:SS"
+    },
+    "extracted_directive": null OR {
+        "directive": "Short text of the directive assigned by or agreed with the mentor"
+    },
+    "suggested_action_bridge": null OR {
+        "core_desire": "Synthesized underlying desire expressed by user",
+        "suggested_goal_title": "Actionable, simple focus goal derived from this breakthrough"
     }
 }
 """
@@ -169,10 +196,13 @@ class CognitiveAnalyzer:
                 "support_type_signal": "unclear",
                 "conversational_trajectory": "opening",
                 "recommended_mode": "casual_chat",
+                "recommended_protocol": "standard",
                 "mode_confidence": 0.95,
                 "follow_up_focus": "",
                 "internal_thought": "Simple message detected — skipping deep analysis to respond quickly.",
-                "extracted_task": None
+                "extracted_task": None,
+                "extracted_directive": None,
+                "suggested_action_bridge": None
             }
         
         try:
@@ -221,8 +251,10 @@ class CognitiveAnalyzer:
                 "support_type_signal": "unclear",
                 "conversational_trajectory": "opening",
                 "recommended_mode": "casual_chat",
+                "recommended_protocol": "standard",
                 "mode_confidence": 0.5,
                 "follow_up_focus": "",
                 "internal_thought": "Fallback triggered due to parsing error.",
-                "extracted_task": None
+                "extracted_task": None,
+                "extracted_directive": None
             }

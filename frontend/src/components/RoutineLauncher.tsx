@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '../config';
+import type { ChatSession } from '../types';
 
 interface Routine {
   id: number;
@@ -12,7 +13,7 @@ interface Routine {
 
 interface RoutineLauncherProps {
   userId: number;
-  onTriggerRoutine: (sessionHash: string, session: any) => void;
+  onTriggerRoutine: (sessionHash: string, session: ChatSession) => void;
   // Trigger update tick to refresh list when routines are modified
   updateTick?: number;
 }
@@ -21,9 +22,8 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const fetchRoutines = async () => {
+  const fetchRoutines = useCallback(async () => {
     try {
-      setLoading(true);
       const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
       if (res.ok) {
         const data = await res.json();
@@ -36,11 +36,12 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
     } finally {
       setLoading(false);
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchRoutines();
-  }, [userId, updateTick]);
+  }, [fetchRoutines, updateTick]);
 
   const handleLaunch = async (id: number) => {
     try {

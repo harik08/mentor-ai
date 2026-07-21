@@ -22,6 +22,8 @@ from app.services.groq_service import groq_service
 from app.config.settings import settings
 from app.routers.task_router import task_router
 from app.routers.routine_router import routine_router
+from app.routers.mentor_authority_router import router as mentor_authority_router
+from app.routers.life_audit_router import router as life_audit_router
 
 logger = get_logger(__name__)
 
@@ -43,12 +45,16 @@ async def lifespan(app: FastAPI):
     logger.info("Background memory consolidation scheduler started.")
     
     # Start proactive task scheduler
-    task_scheduler_task = start_task_scheduler()
-    logger.info("Background task scheduler started.")
+    task_scheduler_task = start_task_scheduler(memory_manager)
+    logger.info("Background proactive task scheduler started.")
     
     # Start routine scheduler
     routine_scheduler_task = start_routine_scheduler()
     logger.info("Background routine scheduler started.")
+    
+    # Start proactive intervention scheduler
+    proactive_intervention_task = start_proactive_intervention_scheduler()
+    logger.info("Background proactive intervention scheduler started.")
     
     yield  # The app is running
     
@@ -60,6 +66,7 @@ async def lifespan(app: FastAPI):
     consolidation_task.cancel()
     task_scheduler_task.cancel()
     routine_scheduler_task.cancel()
+    proactive_intervention_task.cancel()
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
@@ -80,6 +87,9 @@ app.add_middleware(
 
 app.include_router(task_router)
 app.include_router(routine_router)
+app.include_router(mentor_authority_router)
+app.include_router(life_audit_router)
+
 
 # --- Request/Response Schemas ---
 
@@ -282,11 +292,19 @@ async def chat_stream(req: ChatStreamRequest):
             except Exception as search_err:
                 logger.error(f"Failed to perform web search: {search_err}")
                 
-        # 5.6 Proactive Task Extraction (Frontend Verification)
+        # 5.6 Proactive Task and Directive Extraction
         extracted_task = cognitive_state.get("extracted_task")
+        extracted_directive = cognitive_state.get("extracted_directive")
+        
+        if extracted_directive and not is_temporary:
+            directive_text = extracted_directive.get("directive")
+            if directive_text:
+                logger.info(f"Mentor assigned directive: {directive_text}")
+                memory_manager.create_mentor_directive(req.user_id, directive_text)
+                
         if extracted_task and not is_temporary:
             logger.info(f"Proposed task extracted: {extracted_task.get('title')}")
-            # We don't save it directly here anymore. We send it as a proposal to the frontend.
+            # We don't save it directly here; we stream it as a proposal.
         
         # 6. Generate system prompt
         routine_instruction = ""
@@ -312,6 +330,11 @@ async def chat_stream(req: ChatStreamRequest):
             # Send the task proposal if exists
             if extracted_task and not is_temporary:
                 yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
+                
+            # Send the action bridge proposal if exists
+            suggested_bridge = cognitive_state.get("suggested_action_bridge")
+            if suggested_bridge and not is_temporary:
+                yield f"[ACTION_BRIDGE] {json.dumps(suggested_bridge)}\n"
                 
             yield "[CONTENT] "
                 
@@ -466,6 +489,13 @@ async def get_cognitive_profile(user_id: int = 12345):
             probing_questions = json.loads(profile.get("probing_questions", '[]'))
         except (json.JSONDecodeError, TypeError):
             probing_questions = []
+
+        default_balance = {"Career": 70, "Health": 65, "Mindset": 75, "Habits": 60, "Relationships": 70}
+        try:
+            life_balance = json.loads(profile.get("life_balance", '{}')) if profile.get("life_balance") else {}
+        except (json.JSONDecodeError, TypeError):
+            life_balance = {}
+        life_balance = {**default_balance, **life_balance}
         
         return {
             "user_id": user_id,
@@ -474,6 +504,7 @@ async def get_cognitive_profile(user_id: int = 12345):
             "cognitive_style": cognitive_style,
             "coaching_strategy": profile.get("coaching_strategy", ""),
             "probing_questions": probing_questions,
+            "life_balance": life_balance,
             "last_updated": profile.get("last_updated", "")
         }
     except Exception as e:

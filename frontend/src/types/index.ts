@@ -9,6 +9,12 @@ export interface ChatSession {
   updated_at: string;
 }
 
+export interface ActionBridgeProposal {
+  core_desire: string;
+  suggested_goal_title: string;
+  status: 'pending' | 'added' | 'declined';
+}
+
 export interface Message {
   role: 'user' | 'ai';
   content: string;
@@ -19,6 +25,7 @@ export interface Message {
     description: string;
   };
   task_status?: 'pending' | 'scheduled' | 'declined';
+  action_bridge?: ActionBridgeProposal;
 }
 
 export interface MemoryItem {
@@ -42,6 +49,7 @@ export interface StreamState {
   charIndex: number;
   isNetworkDone?: boolean;
   task_proposal?: { title: string; schedule_time: string; description: string };
+  action_bridge?: ActionBridgeProposal;
 }
 
 export interface CognitiveProfileData {
@@ -50,6 +58,7 @@ export interface CognitiveProfileData {
   cognitive_style: { abstraction_level: number; problem_solving_style: string; motivation_profile: string };
   coaching_strategy: string;
   probing_questions: string[];
+  life_balance?: Record<string, number>;
   last_updated: string;
 }
 
@@ -77,3 +86,20 @@ export interface VoiceInfo {
   FriendlyName: string;
   Locale: string;
 }
+
+export interface MentorDirective {
+  id: number;
+  user_id: number;
+  directive: string;
+  status: 'assigned' | 'verified' | 'failed';
+  assigned_date: string;
+  verification_notes?: string;
+}
+
+export interface MentorStatus {
+  user_id: number;
+  protocol: 'enforcement' | 'standard' | 'recovery';
+  compliance_score: number;
+  directives: MentorDirective[];
+}
+

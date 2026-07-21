@@ -14,6 +14,8 @@ interface MessageItemProps {
   onSpeakToggle: (index: number, content: string) => void;
   onApproveTask: (index: number) => void;
   onDeclineTask: (index: number) => void;
+  onApproveActionBridge?: (index: number) => void;
+  onDeclineActionBridge?: (index: number) => void;
 }
 
 const MessageItem = React.memo(function MessageItem({
@@ -27,11 +29,38 @@ const MessageItem = React.memo(function MessageItem({
   isSpeaking,
   onSpeakToggle,
   onApproveTask,
-  onDeclineTask
+  onDeclineTask,
+  onApproveActionBridge,
+  onDeclineActionBridge
 }: MessageItemProps) {
+  let displayContent = msg.content;
+  let proactiveBadgeText = '';
+
+  if (msg.role === 'ai') {
+    if (displayContent.startsWith('[PROACTIVE MENTOR BRIEFING]')) {
+      proactiveBadgeText = 'PROACTIVE BRIEFING';
+      displayContent = displayContent.replace('[PROACTIVE MENTOR BRIEFING]', '').trim();
+    } else if (displayContent.startsWith('[PROACTIVE DIRECTIVE CHECK]')) {
+      proactiveBadgeText = 'DIRECTIVE CHECK';
+      displayContent = displayContent.replace('[PROACTIVE DIRECTIVE CHECK]', '').trim();
+    } else if (displayContent.startsWith('[ANTI-GHOSTING INTERCEPT]')) {
+      proactiveBadgeText = 'ANTI-GHOSTING INTERCEPT';
+      displayContent = displayContent.replace('[ANTI-GHOSTING INTERCEPT]', '').trim();
+    } else if (displayContent.startsWith('[PROACTIVE EMOTIONAL FOLLOW-UP]')) {
+      proactiveBadgeText = 'EMOTIONAL CHECK-IN';
+      displayContent = displayContent.replace('[PROACTIVE EMOTIONAL FOLLOW-UP]', '').trim();
+    }
+  }
+
   return (
     <div className={`message-row ${msg.role}`}>
       <div className="message-bubble">
+        {proactiveBadgeText && (
+          <div className="proactive-intervention-badge">
+            <span className="proactive-badge-dot" />
+            <span className="proactive-badge-text">{proactiveBadgeText}</span>
+          </div>
+        )}
         {msg.role === 'ai' && msg.thought && (
           <div className="thought-log-container">
             <div 
@@ -90,7 +119,41 @@ const MessageItem = React.memo(function MessageItem({
           </div>
         )}
 
-        {parseMarkdown(msg.content)}
+        {msg.role === 'ai' && msg.action_bridge && msg.action_bridge.status === 'pending' && (
+          <div className="action-bridge-card">
+            <div className="action-bridge-header">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2.5">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>Action Breakthrough Discovered</span>
+            </div>
+            <div className="action-bridge-body">
+              <div className="action-bridge-desire">"{msg.action_bridge.core_desire}"</div>
+              <div className="action-bridge-goal">
+                <strong>Suggested Goal:</strong> {msg.action_bridge.suggested_goal_title}
+              </div>
+            </div>
+            <div className="action-bridge-actions">
+              <button className="btn-add-action-bridge" onClick={() => onApproveActionBridge && onApproveActionBridge(index)}>
+                + Add to Action Plan
+              </button>
+              <button className="btn-decline-action-bridge" onClick={() => onDeclineActionBridge && onDeclineActionBridge(index)}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {msg.role === 'ai' && msg.action_bridge && msg.action_bridge.status === 'added' && (
+          <div className="action-bridge-card added-status">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span>Added "{msg.action_bridge.suggested_goal_title}" to Action Plan Goals!</span>
+          </div>
+        )}
+
+        {parseMarkdown(displayContent)}
         {/* Speaker & Thumbs Up / Thumbs Down Feedback */}
         {msg.role === 'ai' && (
           <div className="feedback-row">

@@ -43,6 +43,66 @@ class MemoryManager:
             except sqlite3.OperationalError:
                 pass
                 
+            try:
+                conn.execute("ALTER TABLE user_profiles ADD COLUMN autonomous_protocol TEXT DEFAULT 'standard'")
+            except sqlite3.OperationalError:
+                pass
+                
+            try:
+                conn.execute("ALTER TABLE user_profiles ADD COLUMN compliance_score REAL DEFAULT 100.0")
+            except sqlite3.OperationalError:
+                pass
+                
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS mentor_directives (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    directive TEXT NOT NULL,
+                    status TEXT DEFAULT 'assigned',
+                    assigned_date TEXT DEFAULT CURRENT_DATE,
+                    verification_notes TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS compliance_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    log_date TEXT DEFAULT CURRENT_DATE,
+                    compliance_score REAL DEFAULT 100.0,
+                    completed_count INTEGER DEFAULT 0,
+                    assigned_count INTEGER DEFAULT 0,
+                    protocol_used TEXT DEFAULT 'standard',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_life_audit (
+                    user_id INTEGER PRIMARY KEY,
+                    sleep_bedtime TEXT DEFAULT '00:00',
+                    sleep_waketime TEXT DEFAULT '08:00',
+                    primary_distractions TEXT DEFAULT '[]',
+                    hours_lost_daily REAL DEFAULT 0.0,
+                    core_goals TEXT DEFAULT '[]',
+                    friction_pattern TEXT DEFAULT '',
+                    authority_accepted INTEGER DEFAULT 1,
+                    completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS proactive_interventions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    intervention_type TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    triggered_date TEXT DEFAULT CURRENT_DATE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
+
+
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS chat_sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,9 +157,14 @@ class MemoryManager:
                     cognitive_style TEXT DEFAULT '{"abstraction_level": 0.5, "problem_solving_style": "unclassified", "motivation_profile": "unclassified"}',
                     coaching_strategy TEXT DEFAULT '',
                     probing_questions TEXT DEFAULT '[]',
+                    life_balance TEXT DEFAULT '{"Career": 70, "Health": 65, "Mindset": 75, "Habits": 60, "Relationships": 70}',
                     last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            try:
+                conn.execute("ALTER TABLE user_cognitive_profile ADD COLUMN life_balance TEXT DEFAULT '{\"Career\": 70, \"Health\": 65, \"Mindset\": 75, \"Habits\": 60, \"Relationships\": 70}'")
+            except Exception:
+                pass
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS mentor_reflections (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -650,16 +715,23 @@ class MemoryManager:
                 row = cursor.fetchone()
                 return dict(row) if row else {}
 
-    def update_cognitive_profile(self, user_id: int, mindset: str, capabilities: str, cognitive_style: str, strategy: str, probing_questions: str):
+    def update_cognitive_profile(self, user_id: int, mindset: str, capabilities: str, cognitive_style: str, strategy: str, probing_questions: str, life_balance: str = None):
         """Updates the cognitive profile fields for a user."""
         with sqlite3.connect(self.db_path) as conn:
             # Ensure it exists first
             self.get_cognitive_profile(user_id)
-            conn.execute('''
-                UPDATE user_cognitive_profile
-                SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, last_updated = CURRENT_TIMESTAMP
-                WHERE user_id = ?
-            ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, user_id))
+            if life_balance is not None:
+                conn.execute('''
+                    UPDATE user_cognitive_profile
+                    SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, life_balance = ?, last_updated = CURRENT_TIMESTAMP
+                    WHERE user_id = ?
+                ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, life_balance, user_id))
+            else:
+                conn.execute('''
+                    UPDATE user_cognitive_profile
+                    SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, last_updated = CURRENT_TIMESTAMP
+                    WHERE user_id = ?
+                ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, user_id))
             conn.commit()
 
     def add_mentor_reflection(self, user_id: int, session_hash: str, key_insights: str, mindset_analysis: str, coaching_playbook: str):
@@ -862,3 +934,283 @@ class MemoryManager:
         except Exception as e:
             logger.error(f"Error fetching session for routine {routine_id}: {e}")
             return None
+
+    # --- MENTOR AUTHORITY & DIRECTIVES METHODS ---
+
+    def get_mentor_status(self, user_id: int) -> dict:
+        """Returns the autonomous protocol, compliance score, and active directives for the user."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT autonomous_protocol, compliance_score FROM user_profiles WHERE user_id = ?",
+                    (user_id,)
+                )
+                profile = cursor.fetchone()
+                protocol = profile["autonomous_protocol"] if profile and profile["autonomous_protocol"] else "standard"
+                score = profile["compliance_score"] if profile and profile["compliance_score"] is not None else 100.0
+
+                directives_cursor = conn.execute(
+                    "SELECT * FROM mentor_directives WHERE user_id = ? AND assigned_date = CURRENT_DATE ORDER BY created_at DESC",
+                    (user_id,)
+                )
+                directives = [dict(r) for r in directives_cursor.fetchall()]
+
+                return {
+                    "user_id": user_id,
+                    "protocol": protocol,
+                    "compliance_score": round(score, 1),
+                    "directives": directives
+                }
+        except Exception as e:
+            logger.error(f"Error fetching mentor status for user {user_id}: {e}")
+            return {"user_id": user_id, "protocol": "standard", "compliance_score": 100.0, "directives": []}
+
+    def set_mentor_protocol(self, user_id: int, protocol: str):
+        """Sets the autonomous protocol (enforcement, standard, recovery) for a user."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE user_profiles SET autonomous_protocol = ? WHERE user_id = ?",
+                    (protocol, user_id)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error updating mentor protocol for user {user_id}: {e}")
+
+    def create_mentor_directive(self, user_id: int, directive: str, assigned_date: str = None) -> Optional[dict]:
+        """Creates a new directive assigned by the Mentor."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.cursor()
+                if assigned_date:
+                    cursor.execute(
+                        "INSERT INTO mentor_directives (user_id, directive, status, assigned_date) VALUES (?, ?, 'assigned', ?)",
+                        (user_id, directive, assigned_date)
+                    )
+                else:
+                    cursor.execute(
+                        "INSERT INTO mentor_directives (user_id, directive, status) VALUES (?, ?, 'assigned')",
+                        (user_id, directive)
+                    )
+                conn.commit()
+                directive_id = cursor.lastrowid
+                return {
+                    "id": directive_id,
+                    "user_id": user_id,
+                    "directive": directive,
+                    "status": "assigned",
+                    "assigned_date": assigned_date or datetime.now().strftime("%Y-%m-%d")
+                }
+        except Exception as e:
+            logger.error(f"Error creating mentor directive for user {user_id}: {e}")
+            return None
+
+    def update_directive_status(self, directive_id: int, status: str, verification_notes: str = ""):
+        """Updates status of a directive (assigned, verified, failed) and recalculates compliance."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE mentor_directives SET status = ?, verification_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (status, verification_notes, directive_id)
+                )
+                conn.commit()
+                
+                # Fetch user_id to update compliance score
+                cursor = conn.execute("SELECT user_id FROM mentor_directives WHERE id = ?", (directive_id,))
+                row = cursor.fetchone()
+                if row:
+                    self.recalculate_user_compliance(row[0])
+        except Exception as e:
+            logger.error(f"Error updating directive {directive_id}: {e}")
+
+    def recalculate_user_compliance(self, user_id: int):
+        """Calculates current compliance score based on recent directives and updates user profile."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute(
+                    "SELECT status FROM mentor_directives WHERE user_id = ? ORDER BY id DESC LIMIT 20",
+                    (user_id,)
+                )
+                rows = cursor.fetchall()
+                if not rows:
+                    return
+                
+                total = len(rows)
+                verified = sum(1 for r in rows if r[0] == 'verified')
+                failed = sum(1 for r in rows if r[0] == 'failed')
+                
+                # Score formula: verified / (total - pending/assigned if recent)
+                evaluated = verified + failed
+                if evaluated == 0:
+                    score = 100.0
+                else:
+                    score = (verified / evaluated) * 100.0
+
+                conn.execute(
+                    "UPDATE user_profiles SET compliance_score = ? WHERE user_id = ?",
+                    (score, user_id)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error recalculating compliance for user {user_id}: {e}")
+
+    # --- LIFE AUDIT METHODS ---
+
+    def get_life_audit(self, user_id: int) -> Optional[dict]:
+        """Returns completed life audit record or None."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute("SELECT * FROM user_life_audit WHERE user_id = ?", (user_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                data = dict(row)
+                import json
+                try:
+                    data["primary_distractions"] = json.loads(data["primary_distractions"])
+                except Exception:
+                    pass
+                try:
+                    data["core_goals"] = json.loads(data["core_goals"])
+                except Exception:
+                    pass
+                return data
+        except Exception as e:
+            logger.error(f"Error fetching life audit for user {user_id}: {e}")
+            return None
+
+    def save_life_audit(self, user_id: int, audit_data: dict) -> dict:
+        """Saves life audit record and seeds memories, cognitive profile, and goals."""
+        try:
+            import json
+            bedtime = audit_data.get("sleep_bedtime", "00:00")
+            waketime = audit_data.get("sleep_waketime", "08:00")
+            distractions = audit_data.get("primary_distractions", [])
+            hours_lost = float(audit_data.get("hours_lost_daily", 0.0))
+            core_goals = audit_data.get("core_goals", [])
+            friction_pattern = audit_data.get("friction_pattern", "")
+            authority_accepted = 1 if audit_data.get("authority_accepted", True) else 0
+
+            distractions_json = json.dumps(distractions) if isinstance(distractions, list) else str(distractions)
+            goals_json = json.dumps(core_goals) if isinstance(core_goals, list) else str(core_goals)
+
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_life_audit 
+                    (user_id, sleep_bedtime, sleep_waketime, primary_distractions, hours_lost_daily, core_goals, friction_pattern, authority_accepted, completed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                    sleep_bedtime=excluded.sleep_bedtime,
+                    sleep_waketime=excluded.sleep_waketime,
+                    primary_distractions=excluded.primary_distractions,
+                    hours_lost_daily=excluded.hours_lost_daily,
+                    core_goals=excluded.core_goals,
+                    friction_pattern=excluded.friction_pattern,
+                    authority_accepted=excluded.authority_accepted,
+                    completed_at=CURRENT_TIMESTAMP
+                    """,
+                    (user_id, bedtime, waketime, distractions_json, hours_lost, goals_json, friction_pattern, authority_accepted)
+                )
+                
+                # Seed Stable Memories directly
+                distractions_str = ", ".join(distractions) if isinstance(distractions, list) else str(distractions)
+                memories_to_add = [
+                    f"Life Audit Sleep Rhythm: Bedtime ~{bedtime}, Wake time ~{waketime}.",
+                    f"Life Audit Distractions: {distractions_str} (~{hours_lost}h/day lost).",
+                    f"Life Audit Primary Barrier: {friction_pattern}."
+                ]
+                for mem in memories_to_add:
+                    conn.execute(
+                        "INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at) VALUES (?, 'stable', ?, 1.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                        (user_id, mem)
+                    )
+
+                # Seed Goals directly
+                if isinstance(core_goals, list):
+                    for g_title in core_goals:
+                        if g_title.strip():
+                            conn.execute(
+                                "INSERT INTO user_goals (user_id, title, category, status) VALUES (?, ?, 'Personal', 'active')",
+                                (user_id, g_title.strip())
+                            )
+                
+                conn.commit()
+
+            # Seed Cognitive Profile
+            cog_profile = self.get_cognitive_profile(user_id) or {}
+            mindset = f"Working to break {friction_pattern} and reclaim daily focus."
+            caps_raw = cog_profile.get("capabilities", "{}")
+            style_raw = cog_profile.get("cognitive_style", "{}")
+            strategy_raw = cog_profile.get("coaching_strategy", "")
+            probing_raw = cog_profile.get("probing_questions", "[]")
+
+            try:
+                caps_dict = json.loads(caps_raw) if isinstance(caps_raw, str) else caps_raw
+            except Exception:
+                caps_dict = {"strengths": [], "emerging_skills": [], "friction_points": []}
+
+            frictions = caps_dict.get("friction_points", [])
+            if friction_pattern and friction_pattern not in frictions:
+                frictions.append(friction_pattern)
+            caps_dict["friction_points"] = frictions
+
+            self.update_cognitive_profile(
+                user_id,
+                mindset=mindset,
+                capabilities=json.dumps(caps_dict),
+                cognitive_style=style_raw if isinstance(style_raw, str) else json.dumps(style_raw),
+                strategy=strategy_raw,
+                probing_questions=probing_raw if isinstance(probing_raw, str) else json.dumps(probing_raw)
+            )
+
+            # Seed First Mentor Directive
+            first_directive = f"Execute first non-negotiable step toward core goal: {core_goals[0]}" if isinstance(core_goals, list) and len(core_goals) > 0 else "Set bedtime alarm for baseline sleep schedule"
+            self.create_mentor_directive(user_id, first_directive)
+
+            return self.get_life_audit(user_id)
+        except Exception as e:
+            logger.error(f"Error saving life audit for user {user_id}: {e}")
+            raise e
+
+    def reset_life_audit(self, user_id: int):
+        """Resets life audit data for user."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("DELETE FROM user_life_audit WHERE user_id = ?", (user_id,))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error resetting life audit for user {user_id}: {e}")
+
+    # --- PROACTIVE INTERVENTION METHODS ---
+
+    def has_intervention_fired_today(self, user_id: int, intervention_type: str) -> bool:
+        """Checks if a proactive intervention of a specific type has fired today for a user."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                cursor = conn.execute(
+                    "SELECT COUNT(*) FROM proactive_interventions WHERE user_id = ? AND intervention_type = ? AND triggered_date = CURRENT_DATE",
+                    (user_id, intervention_type)
+                )
+                return cursor.fetchone()[0] > 0
+        except Exception as e:
+            logger.error(f"Error checking proactive intervention status: {e}")
+            return False
+
+    def log_proactive_intervention(self, user_id: int, intervention_type: str, message: str):
+        """Logs a proactive intervention event."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "INSERT INTO proactive_interventions (user_id, intervention_type, message, triggered_date, created_at) VALUES (?, ?, ?, CURRENT_DATE, CURRENT_TIMESTAMP)",
+                    (user_id, intervention_type, message)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error logging proactive intervention: {e}")
+
+
+
+

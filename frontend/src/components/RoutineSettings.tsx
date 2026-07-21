@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '../config';
+import type { ChatSession } from '../types';
 
 interface Routine {
   id: number;
@@ -14,7 +15,7 @@ interface Routine {
 
 interface RoutineSettingsProps {
   userId: number;
-  onTriggerRoutine: (sessionHash: string, session: any) => void;
+  onTriggerRoutine: (sessionHash: string, session: ChatSession) => void;
   onClose: () => void;
 }
 
@@ -32,7 +33,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
   const [scheduleTime, setScheduleTime] = useState('08:00');
   const [sessionBehavior, setSessionBehavior] = useState('new_session');
 
-  const fetchRoutines = async () => {
+  const fetchRoutines = useCallback(async () => {
     try {
       setLoading(true);
       const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
@@ -45,11 +46,12 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
     } finally {
       setLoading(false);
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchRoutines();
-  }, [userId]);
+  }, [fetchRoutines]);
 
   const handleEdit = (routine: Routine) => {
     setEditingId(routine.id);

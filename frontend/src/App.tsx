@@ -12,13 +12,26 @@ import type {
 import MessageItem from './components/chat/MessageItem';
 import ChatInput from './components/chat/ChatInput';
 import Sidebar from './components/layout/Sidebar';
+import { MentorDirectivesBanner } from './components/MentorDirectivesBanner';
+import { LifeAuditWizard } from './components/LifeAuditWizard';
+import { LifeAuditPromptBanner } from './components/LifeAuditPromptBanner';
+import { PasscodeGate } from './components/PasscodeGate';
 
 export default function App() {
+  // ── Authentication State ─────────────────────────────────────
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return localStorage.getItem('mentor_authenticated') === 'true';
+  });
+
   // ── Session & History State ──────────────────────────────────
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState<string>('');
   const [history, setHistory] = useState<Message[]>([]);
   const [tempHistory, setTempHistory] = useState<Message[]>([]);
+
+  // ── Life Audit & Onboarding State ─────────────────────────────
+  const [showAuditWizard, setShowAuditWizard] = useState<boolean>(false);
+  const [showAuditPrompt, setShowAuditPrompt] = useState<boolean>(false);
 
   // ── UI State ─────────────────────────────────────────────────
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
@@ -29,6 +42,34 @@ export default function App() {
   const [openThoughtIds, setOpenThoughtIds] = useState<Record<number, boolean>>({});
   const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(false);
   const userName = 'Hari';
+
+  const userId = 12345;
+
+  const checkAuditStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/audit/status?user_id=${userId}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (!data.completed) {
+          if (data.is_new_user) {
+            setShowAuditWizard(true);
+          } else {
+            setShowAuditPrompt(true);
+          }
+        } else {
+          setShowAuditWizard(false);
+          setShowAuditPrompt(false);
+        }
+      }
+    } catch (err) {
+      console.error('Error checking audit status:', err);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    checkAuditStatus();
+  }, [checkAuditStatus]);
 
   // ── Streaming State ──────────────────────────────────────────
   const streamingSessionsRef = useRef<Map<string, StreamState>>(new Map());
@@ -88,7 +129,6 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const audioPlayerRef = useRef<AudioQueuePlayer | null>(null);
   const processedLengthRef = useRef<number>(0);
-  const userId = 12345;
 
   // ════════════════════════════════════════════════════════════
   // Cognitive Mirror & Goals API
@@ -303,6 +343,7 @@ export default function App() {
           const finalContent = stream.rawContent;
           const finalMessage: Message = { role: 'ai', content: finalContent, thought: stream.thought || undefined };
           if (stream.task_proposal) { finalMessage.task_proposal = stream.task_proposal; finalMessage.task_status = 'pending'; }
+          if (stream.action_bridge) { finalMessage.action_bridge = { ...stream.action_bridge, status: 'pending' }; }
           const isTemp = hash === 'temporary';
           if (isTemp) { setTempHistory((prev) => [...prev, finalMessage]); }
           else {
@@ -326,7 +367,21 @@ export default function App() {
     } catch (err) { console.error('Error loading history:', err); }
   }, []);
 
-  useEffect(() => { fetchSessions(); }, [fetchSessions]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchSessions();
+  }, [fetchSessions]);
+
+  // Periodic polling for proactive intervention messages every 15 seconds
+  useEffect(() => {
+    if (!currentSessionHash || currentSessionHash === 'temporary') return;
+    const interval = setInterval(() => {
+      if (streamingSessionsRef.current.size === 0) {
+        fetchHistory(currentSessionHash);
+      }
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [currentSessionHash, fetchHistory]);
 
   const scrollToBottom = useCallback((force = false) => {
     const container = scrollContainerRef.current;
@@ -347,6 +402,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsEditingTitle(false);
     if (currentSessionHash && currentSessionHash !== 'temporary') { fetchHistory(currentSessionHash); }
     isNearBottomRef.current = true;
@@ -479,18 +535,27 @@ export default function App() {
           if (accumulatedText.includes('[THOUGHT]')) {
             let thoughtEnd = accumulatedText.length;
             if (accumulatedText.includes('[TASK_PROPOSAL]')) { thoughtEnd = accumulatedText.indexOf('[TASK_PROPOSAL]'); }
+            else if (accumulatedText.includes('[ACTION_BRIDGE]')) { thoughtEnd = accumulatedText.indexOf('[ACTION_BRIDGE]'); }
             else if (accumulatedText.includes('[CONTENT]')) { thoughtEnd = accumulatedText.indexOf('[CONTENT]'); }
             stream.thought = accumulatedText.substring(accumulatedText.indexOf('[THOUGHT]') + 9, thoughtEnd).trim();
           }
           if (accumulatedText.includes('[TASK_PROPOSAL]')) {
             const proposalStart = accumulatedText.indexOf('[TASK_PROPOSAL]') + 15;
             let proposalEnd = accumulatedText.length;
-            if (accumulatedText.includes('[CONTENT]')) { proposalEnd = accumulatedText.indexOf('[CONTENT]'); }
+            if (accumulatedText.includes('[ACTION_BRIDGE]')) { proposalEnd = accumulatedText.indexOf('[ACTION_BRIDGE]'); }
+            else if (accumulatedText.includes('[CONTENT]')) { proposalEnd = accumulatedText.indexOf('[CONTENT]'); }
             const proposalStr = accumulatedText.substring(proposalStart, proposalEnd).trim();
-            if (proposalStr.endsWith('}')) { try { stream.task_proposal = JSON.parse(proposalStr); } catch (e) { /* Not fully streamed yet */ } }
+            if (proposalStr.endsWith('}')) { try { stream.task_proposal = JSON.parse(proposalStr); } catch { /* Not fully streamed yet */ } }
+          }
+          if (accumulatedText.includes('[ACTION_BRIDGE]')) {
+            const bridgeStart = accumulatedText.indexOf('[ACTION_BRIDGE]') + 15;
+            let bridgeEnd = accumulatedText.length;
+            if (accumulatedText.includes('[CONTENT]')) { bridgeEnd = accumulatedText.indexOf('[CONTENT]'); }
+            const bridgeStr = accumulatedText.substring(bridgeStart, bridgeEnd).trim();
+            if (bridgeStr.endsWith('}')) { try { const parsed = JSON.parse(bridgeStr); stream.action_bridge = { core_desire: parsed.core_desire, suggested_goal_title: parsed.suggested_goal_title, status: 'pending' }; } catch { /* Not fully streamed yet */ } }
           }
           if (accumulatedText.includes('[CONTENT]')) { stream.rawContent = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9); stream.phase = 'streaming'; }
-          else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]')) { stream.rawContent = accumulatedText; stream.phase = 'streaming'; }
+          else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]') && !accumulatedText.includes('[ACTION_BRIDGE]')) { stream.rawContent = accumulatedText; stream.phase = 'streaming'; }
 
           processStreamingText(stream.rawContent, false);
           if (currentSessionHashRef.current === capturedHash) { setStreamTick(t => t + 1); }
@@ -504,8 +569,9 @@ export default function App() {
         stream.isNetworkDone = true;
         processStreamingText(finalContent, true);
       }
-    } catch (err: any) {
-      if (err.name === 'AbortError') { streamingSessionsRef.current.delete(capturedHash); setStreamTick(t => t + 1); return; }
+    } catch (err: unknown) {
+      const error = err as Error;
+      if (error.name === 'AbortError') { streamingSessionsRef.current.delete(capturedHash); setStreamTick(t => t + 1); return; }
       console.error('Error in chat stream:', err);
       const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
       if (isTemp) { setTempHistory((prev) => [...prev, errMsg]); }
@@ -513,7 +579,7 @@ export default function App() {
       streamingSessionsRef.current.delete(capturedHash);
       setStreamTick(t => t + 1);
     }
-  }, [inputValue, currentSessionHash, tempHistory, userId, fetchSessions, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText]);
 
   const handleStopMessage = useCallback(async () => {
     if (!currentSessionHash) return;
@@ -592,7 +658,7 @@ export default function App() {
         setInputValue((prev) => (prev ? prev + ' ' + transcribedText : transcribedText));
         setTimeout(() => { if (textareaRef.current) { textareaRef.current.style.height = 'auto'; textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`; textareaRef.current.focus(); } }, 50);
       } else { alert('No speech was detected in the recording. Please try again.'); }
-    } catch (err: any) { console.error('Transcription error:', err); alert(`Transcription failed: ${err.message}`); }
+    } catch (err: unknown) { const error = err as Error; console.error('Transcription error:', err); alert(`Transcription failed: ${error.message}`); }
     finally { setIsTranscribing(false); }
   }, []);
 
@@ -728,6 +794,7 @@ export default function App() {
       cognitive_style: { abstraction_level: cognitiveProfile?.cognitive_style?.abstraction_level ?? 0.5, problem_solving_style: cognitiveProfile?.cognitive_style?.problem_solving_style || 'unclassified', motivation_profile: cognitiveProfile?.cognitive_style?.motivation_profile || 'unclassified' },
       coaching_strategy: cognitiveProfile?.coaching_strategy || '',
       probing_questions: cognitiveProfile?.probing_questions || [],
+      life_balance: cognitiveProfile?.life_balance || { Career: 70, Health: 65, Mindset: 75, Habits: 60, Relationships: 70 },
       last_updated: cognitiveProfile?.last_updated || ''
     };
 
@@ -757,6 +824,31 @@ export default function App() {
 
         <div className="mirror-grid">
           <div className="mirror-col-left">
+            <div className="dashboard-card life-balance-card">
+              <div className="card-header-with-icon">
+                <span className="card-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <polygon points="12 6 12 12 16 14" />
+                  </svg>
+                </span>
+                <h3>Life Balance & Momentum</h3>
+              </div>
+              <div className="card-body">
+                {Object.entries(profile.life_balance).map(([dim, score]) => (
+                  <div key={dim} style={{ marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px', fontWeight: 500 }}>
+                      <span>{dim}</span>
+                      <span style={{ color: score >= 75 ? '#10b981' : score >= 60 ? '#6366f1' : '#f59e0b' }}>{score}%</span>
+                    </div>
+                    <div style={{ background: 'rgba(255,255,255,0.06)', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
+                      <div style={{ width: `${score}%`, background: score >= 75 ? 'linear-gradient(90deg, #10b981, #34d399)' : score >= 60 ? 'linear-gradient(90deg, #6366f1, #818cf8)' : 'linear-gradient(90deg, #f59e0b, #fbbf24)', height: '100%', borderRadius: '4px', transition: 'width 0.5s ease' }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="dashboard-card mindset-card">
               <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg></span><h3>Current Psychological Mindset</h3></div>
               <div className="card-body"><p className="mindset-text">{profile.mindset || 'AI is observing your chat style to evaluate motivators and focus barriers.'}</p>
@@ -828,6 +920,7 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.session_hash === currentSessionHash);
   const currentMessages = currentSessionHash === 'temporary' ? tempHistory : history;
+  // eslint-disable-next-line react-hooks/refs
   const currentStream = streamingSessionsRef.current.get(currentSessionHash);
   const isCurrentSessionStreaming = !!currentStream;
 
@@ -848,6 +941,54 @@ export default function App() {
     updateFn(prev => { const newArr = [...prev]; newArr[index] = { ...newArr[index], task_status: 'declined' }; return newArr; });
   };
 
+  const handleApproveActionBridge = async (index: number) => {
+    const msg = currentMessages[index];
+    if (!msg || !msg.action_bridge) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/profile/goals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          title: msg.action_bridge.suggested_goal_title,
+          category: 'Personal',
+          due_date: '',
+          checklist: [{ text: msg.action_bridge.core_desire, done: false }]
+        })
+      });
+      if (response.ok) {
+        fetchGoals();
+        const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+        updateFn(prev => {
+          const newArr = [...prev];
+          if (newArr[index] && newArr[index].action_bridge) {
+            newArr[index] = {
+              ...newArr[index],
+              action_bridge: { ...newArr[index].action_bridge!, status: 'added' }
+            };
+          }
+          return newArr;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to add goal from action bridge:', err);
+    }
+  };
+
+  const handleDeclineActionBridge = (index: number) => {
+    const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+    updateFn(prev => {
+      const newArr = [...prev];
+      if (newArr[index] && newArr[index].action_bridge) {
+        newArr[index] = {
+          ...newArr[index],
+          action_bridge: { ...newArr[index].action_bridge!, status: 'declined' }
+        };
+      }
+      return newArr;
+    });
+  };
+
   const startRenameMode = () => {
     if (currentSessionHash === 'temporary') return;
     setEditTitleValue(activeSession?.title || '');
@@ -865,6 +1006,10 @@ export default function App() {
   // RENDER
   // ════════════════════════════════════════════════════════════
 
+  if (!isAuthenticated) {
+    return <PasscodeGate onSuccess={() => setIsAuthenticated(true)} />;
+  }
+
   return (
     <div className="app-container">
       {/* ── Sidebar ── */}
@@ -881,6 +1026,7 @@ export default function App() {
         onNewTemporarySession={handleNewTemporarySession}
         onDeleteSession={handleDeleteSession}
         onOpenMemoryPanel={() => openMemoryPanel()}
+        onOpenLifeAudit={() => setShowAuditWizard(true)}
         onToggleCalendar={() => setShowCalendar(!showCalendar)}
         onTriggerRoutine={handleTriggerRoutine}
       />
@@ -1020,6 +1166,28 @@ export default function App() {
           </div>
         </header>
 
+        {/* Mentor Authority Status & Directives Banner */}
+        <MentorDirectivesBanner userId={userId} />
+
+        {/* Life Audit Prompt Banner for existing users */}
+        {showAuditPrompt && (
+          <LifeAuditPromptBanner onStartAudit={() => setShowAuditWizard(true)} />
+        )}
+
+        {/* Life Audit Wizard Overlay Modal */}
+        {showAuditWizard && (
+          <LifeAuditWizard
+            userId={userId}
+            isModal={!showAuditPrompt}
+            onComplete={() => {
+              setShowAuditWizard(false);
+              setShowAuditPrompt(false);
+              checkAuditStatus();
+            }}
+            onClose={showAuditPrompt ? () => setShowAuditWizard(false) : undefined}
+          />
+        )}
+
         <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
             <div className="welcome-screen">
@@ -1054,6 +1222,8 @@ export default function App() {
                   onSpeakToggle={handleToggleSpeakMessage}
                   onApproveTask={handleApproveTask}
                   onDeclineTask={handleDeclineTask}
+                  onApproveActionBridge={handleApproveActionBridge}
+                  onDeclineActionBridge={handleDeclineActionBridge}
                 />
               ))}
 

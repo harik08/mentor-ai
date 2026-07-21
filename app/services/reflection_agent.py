@@ -44,6 +44,13 @@ OUTPUT FORMAT (JSON ONLY, no markdown wrappers, no backticks):
         "motivation_profile": "curiosity-driven" | "execution-driven" | "challenge-driven"
     }},
     "coaching_strategy": "clear playbook guidelines for the AI Mentor in the next session",
+    "life_balance": {{
+        "Career": 75,
+        "Health": 65,
+        "Mindset": 80,
+        "Habits": 60,
+        "Relationships": 70
+    }},
     "reflection_insights": ["breakthrough 1", "takeaway 2"],
     "probing_questions": ["question 1", "question 2"],
     "deduced_goals": [
@@ -74,6 +81,7 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
         current_capabilities = profile.get("capabilities", "{}")
         current_style = profile.get("cognitive_style", "{}")
         current_strategy = profile.get("coaching_strategy", "")
+        current_life_balance = profile.get("life_balance", '{"Career": 70, "Health": 65, "Mindset": 75, "Habits": 60, "Relationships": 70}')
         
         # 2. Build conversation block text
         conversation_block = ""
@@ -120,6 +128,8 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
         cognitive_style = json.dumps(parsed.get("cognitive_style", {}))
         strategy = parsed.get("coaching_strategy", current_strategy)
         probing_questions = json.dumps(parsed.get("probing_questions", []))
+        life_balance_raw = parsed.get("life_balance", None)
+        life_balance = json.dumps(life_balance_raw) if life_balance_raw else current_life_balance
         
         # 7. Update user cognitive profile
         memory_manager.update_cognitive_profile(
@@ -128,7 +138,8 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
             capabilities=capabilities,
             cognitive_style=cognitive_style,
             strategy=strategy,
-            probing_questions=probing_questions
+            probing_questions=probing_questions,
+            life_balance=life_balance
         )
         
         # 8. Save reflection logs

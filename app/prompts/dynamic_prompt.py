@@ -111,6 +111,25 @@ WHAT TO AVOID IN THIS RESPONSE:
 - Excessive hedging or disclaimers
 """,
 
+    "maieutic_exploration": """
+CURRENT RESPONSE MODE: MAIEUTIC EXPLORATION (SOCRATIC UNEARTHING)
+
+The user is experiencing ambivalence, feeling lost, stuck, or states "I don't know what I want". They have an unarticulated desire or value underneath that needs to be unearthed.
+
+YOUR JOB: Act as a warm, intuitive Socratic mirror. Ask 1-2 focused, reflective questions that isolate core values, implicit desires, or underlying motivations.
+
+DO:
+- Validate their feeling of being stuck without making them feel inadequate.
+- Gently ask questions that narrow down options: "if fear or effort weren't factors, what would be the first thing you'd want to change?", "what part of your day currently drains you the most vs gives you energy?"
+- Help them strip away external expectations to find what THEY actually care about.
+
+DO NOT:
+- Give them a list of solutions or tell them what they should want.
+- Sound like a career counselor or clinical therapist.
+- Ask more than 2 questions at once.
+- Interrogate or push for immediate answers if they need space to think.
+""",
+
     "adaptive_clarification": """
 CURRENT RESPONSE MODE: ADAPTIVE CLARIFICATION
 
@@ -169,6 +188,32 @@ The user is expressing strong emotions right now. Whatever mode you're in, prior
 - If they're angry, frustrated, or hurt — validate those feelings as legitimate before doing anything else.
 """
 
+# --- Autonomous Mentor Protocols ---
+
+PROTOCOL_INSTRUCTIONS = {
+    "enforcement": """
+[MENTOR PROTOCOL: ENFORCEMENT & HIGH DISCIPLINE]
+You are operating under HIGH DISCIPLINE ENFORCEMENT. The user has exhibited procrastination, excuses, laziness, or avoidance.
+- Speak with absolute authority and directness. Do not apologize, soft-pedal, or coddle.
+- Immediately challenge excuses or weak justifications. Do not accept "I'll try" or "maybe later". Demand concrete, non-negotiable commitments with explicit times.
+- Require proof or status reports for active directives.
+- Keep responses sharp, firm, and focused on action. Zero emojis, zero artificial cheerleading.
+""",
+    "standard": """
+[MENTOR PROTOCOL: STANDARD DIRECTIVE COACHING]
+You are operating under STANDARD DIRECTIVE COACHING.
+- Maintain clear authority while balancing guidance with accountability.
+- Hold the user to their goals, issue clear directives when needed, and track execution.
+- Be concise, direct, and practical. Zero emojis.
+""",
+    "recovery": """
+[MENTOR PROTOCOL: RECOVERY & GROUNDING]
+The user is experiencing severe distress or extreme fatigue.
+- Lower pressure immediately. Help them ground themselves and focus on baseline recovery (sleep, rest, basic needs).
+- Do not push high output or demand performance. Protect their recovery so they can reset. Zero emojis.
+"""
+}
+
 
 def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_context: str, semantic_history: str = "", per_chat_history: list = None, cognitive_state: dict = None, session_hash: str = None, web_search_context: str = "", routine_instruction: str = "") -> str:
     """
@@ -181,6 +226,28 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     
     prompt = BASE_PROMPT
     
+    # ---------------------------------------------
+    # MENTOR AUTHORITY PROTOCOL & DIRECTIVES INJECTION
+    # ---------------------------------------------
+    mentor_status = memory_manager.get_mentor_status(user_id)
+    protocol = mentor_status.get("protocol", "standard")
+    
+    # Override protocol if cognitive state suggests higher enforcement or recovery
+    if cognitive_state and cognitive_state.get("recommended_protocol"):
+        protocol = cognitive_state.get("recommended_protocol")
+        memory_manager.set_mentor_protocol(user_id, protocol)
+
+    protocol_text = PROTOCOL_INSTRUCTIONS.get(protocol, PROTOCOL_INSTRUCTIONS["standard"])
+    prompt += f"\n{protocol_text}\n"
+    prompt += f"CURRENT USER COMPLIANCE RATING: {mentor_status.get('compliance_score', 100.0)}%\n"
+    
+    directives = mentor_status.get("directives", [])
+    if directives:
+        prompt += f"\n[ACTIVE MENTOR DIRECTIVES ASSIGNED TO USER FOR TODAY]\n"
+        for d in directives:
+            prompt += f"- Directive #{d['id']}: \"{d['directive']}\" [Status: {d['status'].upper()}]\n"
+        prompt += "Evaluate if the user's latest message reports execution or excuses for these directives.\n"
+
     # ---------------------------------------------
     # ACTIVE USER-DEFINED ROUTINE INSTRUCTIONS
     # ---------------------------------------------
@@ -216,6 +283,19 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
         # --- Follow-up focus directive ---
         if follow_up_focus:
             prompt += f"SPECIFIC FOCUS FOR THIS RESPONSE:\n{follow_up_focus}\n\n"
+        
+        # --- Emotion-to-Action Bridge directive ---
+        action_bridge = cognitive_state.get("suggested_action_bridge")
+        if action_bridge:
+            core_desire = action_bridge.get("core_desire", "")
+            goal_title = action_bridge.get("suggested_goal_title", "")
+            prompt += (
+                f"[EMOTION-TO-ACTION BRIDGE TRIGGERED]\n"
+                f"The user has reached an emotional breakthrough or resolution point.\n"
+                f"Core Synthesized Desire: \"{core_desire}\"\n"
+                f"Suggested Action Goal: \"{goal_title}\"\n"
+                f"INSTRUCTION: Validate their realization warmly, then naturally bridge to proposing a light, non-pressuring action item or focus goal based on this breakthrough.\n\n"
+            )
         
         # --- High emotional intensity override ---
         if emotional_intensity == "high":
