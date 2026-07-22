@@ -2,21 +2,29 @@ import React from 'react';
 
 interface LifeAuditPromptBannerProps {
   onStartAudit: () => void;
+  onDismiss?: () => void;
 }
 
-export const LifeAuditPromptBanner: React.FC<LifeAuditPromptBannerProps> = ({ onStartAudit }) => {
+export const LifeAuditPromptBanner: React.FC<LifeAuditPromptBannerProps> = ({ onStartAudit, onDismiss }) => {
   return (
     <div className="life-audit-prompt-banner">
       <div className="audit-prompt-info">
-        <span className="audit-prompt-tag">LIFE AUDIT AVAILABLE</span>
-        <span className="audit-prompt-title">Complete your baseline assessment</span>
+        <span className="audit-prompt-tag">FOCUS PROFILE</span>
+        <span className="audit-prompt-title">Personalize your AI Mentor</span>
         <span className="audit-prompt-desc">
-          Grant Mentor AI deep context on your sleep schedule, primary distractions, and 90-day non-negotiable goals.
+          Share your daily routine, goals, and focus areas so your mentor can tailor its guidance to your lifestyle.
         </span>
       </div>
-      <button className="audit-prompt-action-btn" onClick={onStartAudit}>
-        Start Assessment
-      </button>
+      <div className="audit-prompt-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <button className="audit-prompt-action-btn" onClick={onStartAudit}>
+          Set Up Profile
+        </button>
+        {onDismiss && (
+          <button className="audit-prompt-dismiss-btn" onClick={onDismiss} title="Dismiss for now" style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', fontSize: '13px', padding: '6px' }}>
+            Later
+          </button>
+        )}
+      </div>
     </div>
   );
 };

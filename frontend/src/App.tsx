@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { subscribeUserToPush } from './utils/push';
+import { subscribeUserToPush, getNotificationPermissionStatus } from './utils/push';
 import { CalendarView } from './components/Calendar';
 import { RoutineSettings } from './components/RoutineSettings';
 import { API_BASE } from './config';
@@ -78,6 +78,19 @@ export default function App() {
 
   // ── Feedback State ───────────────────────────────────────────
   const [ratedMessages, setRatedMessages] = useState<Record<string, 'thumbs_up' | 'thumbs_down'>>({});
+
+  // ── Push & Notification State ────────────────────────────────
+  const [pushPermission, setPushPermission] = useState<string>(() => getNotificationPermissionStatus());
+  const [pushMessage, setPushMessage] = useState<string>('');
+
+  const handleEnablePush = async () => {
+    setPushMessage('Connecting to push notification service...');
+    const res = await subscribeUserToPush(userId);
+    setPushPermission(res.permission);
+    setPushMessage(res.message);
+  };
+
+
 
   // ── Memory Panel State ───────────────────────────────────────
   const [isMemoryPanelOpen, setIsMemoryPanelOpen] = useState<boolean>(false);
@@ -489,8 +502,8 @@ export default function App() {
   // Chat Send / Stop / Input
   // ════════════════════════════════════════════════════════════
 
-  const handleSendMessage = useCallback(async () => {
-    const text = inputValue.trim();
+  const handleSendMessage = useCallback(async (customText?: string) => {
+    const text = (typeof customText === 'string' ? customText : inputValue).trim();
     if (!text || streamingSessionsRef.current.has(currentSessionHash) || !currentSessionHash) return;
     const capturedHash = currentSessionHash;
     const isTemp = capturedHash === 'temporary';
@@ -1083,9 +1096,35 @@ export default function App() {
                   <label className="switch"><input type="checkbox" checked={autoSpeakEnabled} onChange={handleAutoSpeakToggle} /><span className="slider round"></span></label>
                 </div>
                 <div className="memory-meta-section auto-speak-section">
-                  <div className="auto-speak-left"><label className="memory-meta-label">Push Notifications</label><p className="memory-meta-desc">Enable scheduled check-ins and mentor notifications on your device.</p></div>
-                  <div><button className="btn-enable-push" onClick={subscribeUserToPush}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>Enable Notifications</button></div>
+                  <div className="auto-speak-left">
+                    <label className="memory-meta-label">Push Notifications</label>
+                    <p className="memory-meta-desc">Enable scheduled check-ins and mentor notifications on your device.</p>
+                  </div>
+                  <div className="push-status-wrapper" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                    {pushPermission === 'granted' ? (
+                      <span className="status-chip active" style={{ padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '12px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        ✓ Notifications Active
+                      </span>
+                    ) : (
+                      <button className="btn-enable-push" onClick={handleEnablePush}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}>
+                          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" />
+                        </svg>
+                        {pushPermission === 'denied' ? 'Permission Denied' : 'Enable Notifications'}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {pushMessage && (
+                  <div className="push-message-banner" style={{ padding: '8px 12px', borderRadius: '8px', background: pushPermission === 'granted' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: pushPermission === 'granted' ? '#10b981' : '#f87171', fontSize: '12px', marginTop: '6px' }}>
+                    {pushMessage}
+                  </div>
+                )}
+                {pushPermission === 'denied' && (
+                  <div className="push-hint-box" style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '12px', color: 'rgba(255,255,255,0.7)', marginTop: '8px', lineHeight: 1.4 }}>
+                    💡 <strong>iPhone / iOS Notice:</strong> Notifications are blocked in your browser settings. To enable proactive check-ins, open iOS <em>Settings &gt; Notifications &gt; Mentor AI</em> and select <em>Allow Notifications</em>.
+                  </div>
+                )}
                 <div className="memory-meta-section"><span className="memory-interaction-count">{interactionCount} total interactions</span></div>
                 <div className="memory-sections-container">
                   {renderMemorySection('Core Context', 'stable', memories.stable, (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>))}
@@ -1202,9 +1241,25 @@ export default function App() {
               </h2>
               <p className="welcome-desc">
                 {currentSessionHash === 'temporary'
-                  ? "This conversation is held in the browser's temporary memory. Nothing you say here will be stored in SQLite history or Chroma vector databases."
-                  : "What's on your mind today? Ask me questions, brainstorm ideas, or share what you are working on."}
+                  ? "This conversation is held in temporary memory. Nothing you say here will be saved to your permanent history."
+                  : "What's on your mind today? Ask questions, brainstorm ideas, or review your focus goals."}
               </p>
+              {currentSessionHash !== 'temporary' && (
+                <div className="welcome-starter-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'center', marginTop: '20px', maxWidth: '560px' }}>
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    Structure today's focus
+                  </button>
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    Review focus goals
+                  </button>
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0"/></svg>
+                    Set evening check-in
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <>

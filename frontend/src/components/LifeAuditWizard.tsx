@@ -10,16 +10,16 @@ interface LifeAuditWizardProps {
 
 export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComplete, onClose, isModal = false }) => {
   const [step, setStep] = useState(1);
-  const [bedtime, setBedtime] = useState('00:00');
-  const [waketime, setWaketime] = useState('08:00');
+  const [bedtime, setBedtime] = useState('23:30');
+  const [waketime, setWaketime] = useState('07:30');
   const [distractions, setDistractions] = useState<string[]>(['Social Media / Reels']);
   const [customDistraction, setCustomDistraction] = useState('');
-  const [hoursLost, setHoursLost] = useState<number>(3.0);
+  const [hoursLost, setHoursLost] = useState<number>(2.0);
   const [goal1, setGoal1] = useState('');
   const [goal2, setGoal2] = useState('');
   const [goal3, setGoal3] = useState('');
   const [frictionPattern, setFrictionPattern] = useState('Procrastination and late-night scrolling');
-  const [authorityAccepted, setAuthorityAccepted] = useState(true);
+  const [coachingStyle, setCoachingStyle] = useState<'encouraging' | 'accountable'>('accountable');
   const [submitting, setSubmitting] = useState(false);
 
   const distractionOptions = [
@@ -34,7 +34,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
   const frictionOptions = [
     'Procrastination and late-night scrolling',
     'Starting strong then quitting after 3 days',
-    'Feeling overwhelmed by large, scary tasks',
+    'Feeling overwhelmed by large, complex tasks',
     'Lack of daily accountability and structure',
     'Low energy and inconsistent sleep schedule'
   ];
@@ -66,7 +66,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
         hours_lost_daily: hoursLost,
         core_goals,
         friction_pattern: frictionPattern,
-        authority_accepted: authorityAccepted
+        authority_accepted: coachingStyle === 'accountable'
       };
 
       const res = await fetch(`${API_BASE}/api/audit/submit`, {
@@ -79,7 +79,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
         onComplete();
       }
     } catch (err) {
-      console.error('Error submitting Life Audit:', err);
+      console.error('Error submitting Focus Profile:', err);
     } finally {
       setSubmitting(false);
     }
@@ -92,13 +92,13 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           <div className="audit-step-indicator">
             STEP {step} OF 5
           </div>
-          <h2 className="audit-wizard-title">LIFE AUDIT BASELINE ASSESSMENT</h2>
+          <h2 className="audit-wizard-title">PERSONALIZE YOUR AI MENTOR</h2>
           <p className="audit-wizard-subtitle">
-            Establish your baseline data to grant Mentor AI full context on your goals, sleep, and friction barriers.
+            Help your mentor understand your schedule, focus priorities, and goals to provide personalized guidance.
           </p>
           {onClose && (
-            <button className="audit-close-btn" onClick={onClose}>
-              Close
+            <button className="audit-close-btn" onClick={onClose} title="Close & skip setup">
+              Skip for now
             </button>
           )}
         </div>
@@ -111,8 +111,8 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           {/* STEP 1: Sleep & Energy Baseline */}
           {step === 1 && (
             <div className="audit-step-pane">
-              <h3>1. Sleep Rhythm & Daily Schedule</h3>
-              <p className="step-desc">Consistency begins with protecting your sleep schedule.</p>
+              <h3>1. Daily Schedule & Sleep Rhythm</h3>
+              <p className="step-desc">Protecting your sleep and wake schedule builds consistent energy.</p>
               
               <div className="audit-form-group">
                 <label>Typical Bedtime</label>
@@ -139,8 +139,8 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           {/* STEP 2: Time Wasters & Distractions */}
           {step === 2 && (
             <div className="audit-step-pane">
-              <h3>2. Primary Distractions & Time Wasters</h3>
-              <p className="step-desc">Select what consumes your focus and willpower daily.</p>
+              <h3>2. Focus Barriers & Distractions</h3>
+              <p className="step-desc">Select elements that tend to pull your attention away during the day.</p>
               
               <div className="audit-options-grid">
                 {distractionOptions.map((opt) => (
@@ -186,14 +186,14 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           {/* STEP 3: Core 90-Day Goals */}
           {step === 3 && (
             <div className="audit-step-pane">
-              <h3>3. Core 90-Day Non-Negotiable Goals</h3>
-              <p className="step-desc">Define 1 to 3 main objectives you are committed to accomplishing.</p>
+              <h3>3. Primary Focus Goals</h3>
+              <p className="step-desc">Define 1 to 3 key objectives you want to achieve over the next 90 days.</p>
 
               <div className="audit-form-group">
-                <label>Primary Goal 1 (Required)</label>
+                <label>Primary Goal (Required)</label>
                 <input
                   type="text"
-                  placeholder="e.g. Fix sleep schedule and study 3 hours daily"
+                  placeholder="e.g. Build habit of 3 hours deep work daily"
                   value={goal1}
                   onChange={(e) => setGoal1(e.target.value)}
                   className="audit-input"
@@ -227,8 +227,8 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           {/* STEP 4: Primary Friction Pattern */}
           {step === 4 && (
             <div className="audit-step-pane">
-              <h3>4. Primary Failure / Friction Pattern</h3>
-              <p className="step-desc">What is the main barrier that usually breaks your momentum?</p>
+              <h3>4. Momentum Challenges</h3>
+              <p className="step-desc">What barrier usually disrupts your consistency or focus?</p>
 
               <div className="audit-radio-group">
                 {frictionOptions.map((fOpt) => (
@@ -247,24 +247,52 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
             </div>
           )}
 
-          {/* STEP 5: Authority Contract */}
+          {/* STEP 5: Coaching Style Selection */}
           {step === 5 && (
             <div className="audit-step-pane">
-              <h3>5. Mentorship Authority Agreement</h3>
-              <p className="step-desc">Confirm your commitment to receiving direct coaching and accountability.</p>
+              <h3>5. Coaching Style Preference</h3>
+              <p className="step-desc">How would you like your AI Mentor to communicate and guide you?</p>
 
-              <div className="authority-contract-box">
-                <p>
-                  "I grant Mentor AI full authority to evaluate my compliance, challenge my excuses, issue daily non-negotiable directives, and hold me accountable to my highest standard."
-                </p>
-                <label className="contract-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={authorityAccepted}
-                    onChange={(e) => setAuthorityAccepted(e.target.checked)}
-                  />
-                  <span>I accept the Mentorship Authority Agreement.</span>
-                </label>
+              <div className="coaching-style-selector" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '16px' }}>
+                <div 
+                  className={`coaching-style-card ${coachingStyle === 'encouraging' ? 'selected' : ''}`}
+                  onClick={() => setCoachingStyle('encouraging')}
+                  style={{
+                    padding: '16px',
+                    borderRadius: '12px',
+                    border: coachingStyle === 'encouraging' ? '2px solid #6366f1' : '1px solid rgba(255,255,255,0.1)',
+                    background: coachingStyle === 'encouraging' ? 'rgba(99, 102, 241, 0.1)' : 'rgba(255,255,255,0.03)',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '6px', color: '#fff' }}>
+                    🌱 Supportive & Encouraging
+                  </div>
+                  <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', margin: 0, lineHeight: 1.4 }}>
+                    Gentle prompts, reflective questioning, positive reinforcement, and stress-free pacing.
+                  </p>
+                </div>
+
+                <div 
+                  className={`coaching-style-card ${coachingStyle === 'accountable' ? 'selected' : ''}`}
+                  onClick={() => setCoachingStyle('accountable')}
+                  style={{
+                    padding: '16px',
+                    borderRadius: '12px',
+                    border: coachingStyle === 'accountable' ? '2px solid #6366f1' : '1px solid rgba(255,255,255,0.1)',
+                    background: coachingStyle === 'accountable' ? 'rgba(99, 102, 241, 0.1)' : 'rgba(255,255,255,0.03)',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '6px', color: '#fff' }}>
+                    ⚡ Direct & High-Accountability
+                  </div>
+                  <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', margin: 0, lineHeight: 1.4 }}>
+                    Clear action items, direct feedback, daily goal tracking, and high standards.
+                  </p>
+                </div>
               </div>
             </div>
           )}
@@ -296,9 +324,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
               type="button"
               className="audit-nav-btn submit"
               onClick={handleSubmit}
-              disabled={!authorityAccepted || submitting}
+              disabled={submitting}
             >
-              {submitting ? 'Initializing Baseline...' : 'Complete Life Audit'}
+              {submitting ? 'Saving Profile...' : 'Complete Profile Setup'}
             </button>
           )}
         </div>

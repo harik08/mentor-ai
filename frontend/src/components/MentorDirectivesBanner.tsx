@@ -10,6 +10,7 @@ interface MentorDirectivesBannerProps {
 export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ userId, onSendMessage }) => {
   const [mentorStatus, setMentorStatus] = useState<MentorStatus | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -26,7 +27,6 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
   }, [userId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchStatus();
     // Poll every 30 seconds to keep directives up to date
     const interval = setInterval(fetchStatus, 30000);
@@ -50,28 +50,32 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
 
   const handleReportInChat = (directiveText: string) => {
     if (onSendMessage) {
-      onSendMessage(`I am reporting on directive: "${directiveText}"`);
+      onSendMessage(`I am reporting on my action item: "${directiveText}"`);
     }
   };
 
   if (loading && !mentorStatus) return null;
   if (!mentorStatus) return null;
 
+  // Progressive Disclosure: If there are no directives set for today, hide the top banner to keep UI clean
+  const hasDirectives = mentorStatus.directives && mentorStatus.directives.length > 0;
+  if (!hasDirectives) return null;
+
   const protocolLabels: Record<string, { label: string; className: string; description: string }> = {
     enforcement: {
-      label: 'ENFORCEMENT PROTOCOL',
+      label: 'High Accountability Mode',
       className: 'protocol-enforcement',
-      description: 'High discipline active. Zero excuses tolerated.'
+      description: 'Focused momentum & tight tracking active.'
     },
     standard: {
-      label: 'STANDARD COACHING',
+      label: 'Active Coaching Mode',
       className: 'protocol-standard',
-      description: 'Active directive tracking.'
+      description: 'Daily habit & focus goal tracking.'
     },
     recovery: {
-      label: 'RECOVERY PROTOCOL',
+      label: 'Refocus & Recovery Mode',
       className: 'protocol-recovery',
-      description: 'Baseline recovery active.'
+      description: 'Building baseline momentum step by step.'
     }
   };
 
@@ -85,54 +89,66 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
           <span className="protocol-title">{currentProtocol.label}</span>
           <span className="protocol-desc">{currentProtocol.description}</span>
         </div>
-        <div className="mentor-compliance-score">
-          <span className="score-label">COMPLIANCE RATING</span>
+
+        <div className="mentor-compliance-score" onClick={() => setShowInfo(!showInfo)} title="Click for score details">
+          <span className="score-label">FOCUS CONSISTENCY</span>
           <span className="score-value">{mentorStatus.compliance_score}%</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: '4px', opacity: 0.7 }}>
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
         </div>
       </div>
 
-      {mentorStatus.directives && mentorStatus.directives.length > 0 && (
-        <div className="mentor-directives-list">
-          <div className="directives-header-text">ACTIVE MENTOR DIRECTIVES FOR TODAY</div>
-          {mentorStatus.directives.map((d: MentorDirective) => (
-            <div key={d.id} className={`directive-item ${d.status}`}>
-              <div className="directive-content">
-                <span className="directive-bullet">▪</span>
-                <span className="directive-text">{d.directive}</span>
-              </div>
-              <div className="directive-actions">
-                {d.status === 'assigned' ? (
-                  <>
-                    <button
-                      className="directive-btn report-btn"
-                      onClick={() => handleReportInChat(d.directive)}
-                      title="Discuss or report progress in chat"
-                    >
-                      Report Progress
-                    </button>
-                    <button
-                      className="directive-btn verify-btn"
-                      onClick={() => handleVerify(d.id, 'verified')}
-                    >
-                      Verified
-                    </button>
-                    <button
-                      className="directive-btn fail-btn"
-                      onClick={() => handleVerify(d.id, 'failed')}
-                    >
-                      Missed
-                    </button>
-                  </>
-                ) : (
-                  <span className={`directive-status-badge ${d.status}`}>
-                    {d.status.toUpperCase()}
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
+      {showInfo && (
+        <div className="banner-info-popover">
+          <p>
+            <strong>Focus Consistency Score ({mentorStatus.compliance_score}%):</strong> Represents your completion rate on action items set during mentor check-ins over the past 7 days.
+          </p>
         </div>
       )}
+
+      <div className="mentor-directives-list">
+        <div className="directives-header-text">TODAY'S ACTION FOCUS</div>
+        {mentorStatus.directives.map((d: MentorDirective) => (
+          <div key={d.id} className={`directive-item ${d.status}`}>
+            <div className="directive-content">
+              <span className="directive-bullet">▪</span>
+              <span className="directive-text">{d.directive}</span>
+            </div>
+            <div className="directive-actions">
+              {d.status === 'assigned' ? (
+                <>
+                  <button
+                    className="directive-btn report-btn"
+                    onClick={() => handleReportInChat(d.directive)}
+                    title="Discuss or report progress in chat"
+                  >
+                    Discuss
+                  </button>
+                  <button
+                    className="directive-btn verify-btn"
+                    onClick={() => handleVerify(d.id, 'verified')}
+                  >
+                    Completed
+                  </button>
+                  <button
+                    className="directive-btn fail-btn"
+                    onClick={() => handleVerify(d.id, 'failed')}
+                  >
+                    Postpone
+                  </button>
+                </>
+              ) : (
+                <span className={`directive-status-badge ${d.status}`}>
+                  {d.status === 'verified' ? 'DONE' : d.status.toUpperCase()}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 };
