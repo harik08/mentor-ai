@@ -64,13 +64,26 @@ def format_memories_for_prompt(user_id: int, memory_manager: MemoryManager) -> s
             formatted += f"- {s['summary']}\n"
         formatted += "\n"
     
+    # Include Real-Time Temporal & Calendar Context
+    try:
+        from app.utils.temporal_context import get_temporal_summary
+        # Retrieve timestamp of last interaction if available
+        recent_history = memory_manager.get_session_history("current", limit=2)
+        last_msg_time = recent_history[-1].get("created_at") if recent_history else None
+        
+        temporal_summary = get_temporal_summary(user_id, last_message_time=last_msg_time)
+        formatted += f"\n{temporal_summary}\n\n"
+    except Exception as temp_err:
+        logger.error(f"Failed to append temporal summary: {temp_err}")
+
     formatted += (
-        "CRITICAL INSTRUCTIONS FOR USING THIS MENTAL MAP:\n"
-        "- This map represents your ongoing personal knowledge of who the user is.\n"
+        "CRITICAL INSTRUCTIONS FOR USING THIS MENTAL MAP & TEMPORAL CONTEXT:\n"
+        "- This map represents your ongoing personal knowledge of who the user is and their real-world time context.\n"
         "- Bring up these details, projects, and goals ORGANICALLY-the exact same way a close friend or mentor would when catching up.\n"
         "- NEVER cite these items as database records, task list items, or system notes (e.g. NEVER say 'According to your task list' or 'You have task #2').\n"
         "- When the user is chatting casually, use your curiosity about these ongoing projects/commitments to guide the conversation naturally."
     )
     
     return formatted
+
 

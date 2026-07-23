@@ -206,10 +206,19 @@ class CognitiveAnalyzer:
             }
         
         try:
+            # Retrieve temporal context for analyzer
+            temporal_text = ""
+            try:
+                from app.utils.temporal_context import get_temporal_summary
+                last_msg_time = chat_history[-1].get("created_at") if chat_history else None
+                temporal_text = get_temporal_summary(user_id=12345, last_message_time=last_msg_time) + "\n\n"
+            except Exception as temp_err:
+                logger.error(f"Failed to fetch temporal summary for cognitive analyzer: {temp_err}")
+                
             # Format chat history for the analyzer (exclude the newest message if it's already there, but we pass it below)
             history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."
             
-            user_message = f"Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
+            user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
             
             reasoning_models = [m.strip() for m in settings.REASONING_FALLBACK_MODELS.split(",") if m.strip()]
             
