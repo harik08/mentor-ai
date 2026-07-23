@@ -1,64 +1,76 @@
 from app.memory.memory_manager import MemoryManager
+from app.services.task_service import TaskService
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
+task_service = TaskService()
 
 def format_memories_for_prompt(user_id: int, memory_manager: MemoryManager) -> str:
     """
-    Retrieves the user's memories and formats them into a readable string
-    to be injected into the system prompt.
+    Retrieves the user's memories and active tasks, formatting them into a cohesive
+    'Mental Map of the User' to be injected into the system prompt.
     """
     memories = memory_manager.get_user_memories(user_id)
+    tasks = []
+    try:
+        all_tasks = task_service.get_tasks(user_id)
+        # Filter for pending tasks
+        tasks = [t for t in all_tasks if t.get("is_completed", 0) == 0]
+    except Exception as e:
+        logger.error(f"Failed to fetch tasks for memory context: {e}")
     
-    # Check if there are any memories at all
-    has_memories = any(len(items) > 0 for items in memories.values())
+    has_memories = any(len(items) > 0 for items in memories.values()) or len(tasks) > 0
     
     if not has_memories:
         return (
-            "WHAT YOU KNOW ABOUT THIS USER:\n"
-            "Nothing yet. This is a new user. Let the conversation develop naturally "
-            "and pick up on things as they come up."
+            "[MENTAL MAP OF THE USER]\n"
+            "This is a new user with no saved history yet. Let the conversation develop naturally, "
+            "listen actively, and get to know them as you chat."
         )
         
-    formatted = "WHAT YOU KNOW ABOUT THIS USER:\n\n"
+    formatted = "[MENTAL MAP OF THE USER (ONGOING STORY, PROJECTS & PRIORITIES)]\n\n"
     
     if memories.get("stable"):
-        formatted += "Core context (long-term facts, preferences, background):\n"
+        formatted += "Core context (background, values, long-term preferences):\n"
         for m in memories["stable"]:
             formatted += f"- {m['content']}\n"
         formatted += "\n"
         
     if memories.get("dynamic"):
-        formatted += "Current situation (active goals, projects, mood):\n"
+        formatted += "Ongoing situation & projects (current focus, active goals, mood):\n"
         for m in memories["dynamic"]:
             formatted += f"- {m['content']}\n"
         formatted += "\n"
+
+    if tasks:
+        formatted += "Active commitments & pending tasks:\n"
+        for t in tasks:
+            schedule = f" (Scheduled: {t['schedule_time']})" if t.get("schedule_time") else ""
+            desc = f" - {t['description']}" if t.get("description") else ""
+            formatted += f"- \"{t['title']}\"{schedule}{desc}\n"
+        formatted += "\n"
         
     if memories.get("pattern"):
-        formatted += "Communication patterns (observed tendencies):\n"
+        formatted += "Observed communication patterns & tendencies:\n"
         for m in memories["pattern"]:
             formatted += f"- {m['content']}\n"
+        formatted += "\n"
 
     # Include recent conversation summaries for broader context
     summaries = memory_manager.get_conversation_summaries(user_id, limit=5)
     if summaries:
-        formatted += "\nRECENT CONVERSATION SUMMARIES:\n"
+        formatted += "Recent conversation summaries:\n"
         for s in summaries:
             formatted += f"- {s['summary']}\n"
+        formatted += "\n"
     
-    # Include response preference examples from feedback
-    try:
-        liked_responses = memory_manager.get_recent_feedback(user_id, rating="thumbs_up", limit=5)
-        if liked_responses:
-            formatted += "\nRESPONSE STYLE PREFERENCES (examples of responses the user liked):\n"
-            for fb in liked_responses:
-                # Truncate long responses to keep prompt manageable
-                ai_snippet = fb["ai_response"][:200] + "..." if len(fb["ai_response"]) > 200 else fb["ai_response"]
-                formatted += f"- When asked \"{fb['user_message'][:80]}\", they liked: \"{ai_snippet}\"\n"
-            formatted += "Aim to match this style and tone in your responses.\n"
-    except Exception:
-        pass  # Don't break the prompt if feedback retrieval fails
-    
-    formatted += "\nUse this context naturally. Don't reference it explicitly or quiz the user about it. Let it inform your responses without being obvious about it."
+    formatted += (
+        "CRITICAL INSTRUCTIONS FOR USING THIS MENTAL MAP:\n"
+        "- This map represents your ongoing personal knowledge of who the user is.\n"
+        "- Bring up these details, projects, and goals ORGANICALLY-the exact same way a close friend or mentor would when catching up.\n"
+        "- NEVER cite these items as database records, task list items, or system notes (e.g. NEVER say 'According to your task list' or 'You have task #2').\n"
+        "- When the user is chatting casually, use your curiosity about these ongoing projects/commitments to guide the conversation naturally."
+    )
     
     return formatted
+
