@@ -1102,9 +1102,14 @@ export default function App() {
                   </div>
                   <div className="push-status-wrapper" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
                     {pushPermission === 'granted' ? (
-                      <span className="status-chip active" style={{ padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '12px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        ✓ Notifications Active
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span className="status-chip active" style={{ padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '12px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          ✓ Notifications Active
+                        </span>
+                        <button className="btn-enable-push" onClick={handleEnablePush} style={{ padding: '4px 8px', fontSize: '11px', background: 'rgba(255, 255, 255, 0.08)', border: '1px solid rgba(255, 255, 255, 0.15)' }} title="Re-send subscription to server">
+                          Re-sync
+                        </button>
+                      </div>
                     ) : (
                       <button className="btn-enable-push" onClick={handleEnablePush}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}>
