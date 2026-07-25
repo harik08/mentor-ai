@@ -1,5 +1,12 @@
+import os
+from pathlib import Path
 from pydantic_settings import BaseSettings
 from typing import Optional
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
 
 class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
@@ -20,8 +27,11 @@ class Settings(BaseSettings):
     VAPID_PRIVATE_KEY: str = ""
     VAPID_SUBJECT: str = "mailto:example@example.com"
     class Config:
-        env_file = ".env"
+        env_file = str(ENV_PATH) if ENV_PATH.exists() else ".env"
+        extra = "ignore"
 
 settings = Settings()
 
-# Token limit enforcement disabled to allow reasoning models room to think and output content without cutoff
+if not settings.VAPID_PUBLIC_KEY:
+    logger.warning(f"VAPID_PUBLIC_KEY is empty in settings! Checked env_file at: {ENV_PATH}")
+
