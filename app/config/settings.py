@@ -32,7 +32,8 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-def get_vapid_credentials():
+def get_vapid_credentials() -> dict:
+    """Retrieves VAPID credentials with multi-layer fallback strategy."""
     pub_key = settings.VAPID_PUBLIC_KEY or os.getenv("VAPID_PUBLIC_KEY", "")
     priv_key = settings.VAPID_PRIVATE_KEY or os.getenv("VAPID_PRIVATE_KEY", "")
     subject = settings.VAPID_SUBJECT or os.getenv("VAPID_SUBJECT", "mailto:example@example.com")
@@ -55,8 +56,8 @@ def get_vapid_credentials():
                                 priv_key = clean_line.split("=", 1)[1].strip("\"' ")
                             elif clean_line.startswith("VAPID_SUBJECT=") and (not subject or subject == "mailto:example@example.com"):
                                 subject = clean_line.split("=", 1)[1].strip("\"' ")
-                except Exception:
-                    pass
+                except Exception as err:
+                    logger.error(f"Error reading env file {env_file}: {err}")
             if pub_key and priv_key:
                 break
                 
@@ -68,4 +69,4 @@ def get_vapid_credentials():
 
 if not settings.VAPID_PUBLIC_KEY:
     logger.warning(f"VAPID_PUBLIC_KEY is empty in settings! Checked env_file at: {ENV_PATH}")
-
+

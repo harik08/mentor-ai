@@ -80,6 +80,8 @@ async def process_routine_schedules(memory_manager: MemoryManager, task_service:
             # Send Push Notification
             subs = task_service.get_push_subscriptions(user_id)
             if subs:
+                from app.config.settings import get_vapid_credentials
+                creds = get_vapid_credentials()
                 logger.info(f"Sending push notifications to {len(subs)} client(s) for routine {routine['name']}")
                 for sub in subs:
                     try:
@@ -89,8 +91,8 @@ async def process_routine_schedules(memory_manager: MemoryManager, task_service:
                                 "title": routine["name"],
                                 "body": notification_body[:100] + "..." if len(notification_body) > 100 else notification_body
                             }),
-                            vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                            vapid_claims={"sub": settings.VAPID_SUBJECT}
+                            vapid_private_key=creds["private_key"],
+                            vapid_claims={"sub": creds["subject"]}
                         )
                     except WebPushException as ex:
                         logger.error(f"WebPush failed for routine trigger: {repr(ex)}")
