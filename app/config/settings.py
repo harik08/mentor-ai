@@ -1,5 +1,7 @@
+import os
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 from app.utils.logger import get_logger
 
@@ -7,9 +9,21 @@ logger = get_logger(__name__)
 
 # Resolve .env path relative to the project root (settings.py → config/ → app/ → project_root/)
 ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
-logger.info(f"Resolved .env path: {ENV_PATH} (exists: {ENV_PATH.exists()})")
+CWD_ENV = Path.cwd() / ".env"
+
+# Explicitly load .env file into os.environ using python-dotenv
+if ENV_PATH.exists():
+    load_dotenv(ENV_PATH, override=True)
+elif CWD_ENV.exists():
+    load_dotenv(CWD_ENV, override=True)
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_PATH) if ENV_PATH.exists() else ".env",
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
     OPENROUTER_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     MODEL_PROVIDER: str = "gemini"
@@ -27,9 +41,6 @@ class Settings(BaseSettings):
     VAPID_PUBLIC_KEY: str = ""
     VAPID_PRIVATE_KEY: str = ""
     VAPID_SUBJECT: str = "mailto:example@example.com"
-    class Config:
-        env_file = str(ENV_PATH) if ENV_PATH.exists() else ".env"
-        extra = "ignore"
 
 settings = Settings()
 
