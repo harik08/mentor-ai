@@ -26,7 +26,9 @@ class PushSubscriptionRequest(BaseModel):
 
 @task_router.get("/vapid-public-key")
 async def get_vapid_public_key():
-    return {"public_key": settings.VAPID_PUBLIC_KEY}
+    from app.config.settings import get_vapid_credentials
+    creds = get_vapid_credentials()
+    return {"public_key": creds["public_key"]}
 
 @task_router.get("/")
 async def get_tasks(user_id: int = 12345):
