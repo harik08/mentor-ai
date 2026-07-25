@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from pydantic_settings import BaseSettings
 from typing import Optional
@@ -6,7 +5,9 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Resolve .env path relative to the project root (settings.py → config/ → app/ → project_root/)
 ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
+logger.info(f"Resolved .env path: {ENV_PATH} (exists: {ENV_PATH.exists()})")
 
 class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
@@ -32,41 +33,7 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-def get_vapid_credentials() -> dict:
-    """Retrieves VAPID credentials with multi-layer fallback strategy."""
-    pub_key = settings.VAPID_PUBLIC_KEY or os.getenv("VAPID_PUBLIC_KEY", "")
-    priv_key = settings.VAPID_PRIVATE_KEY or os.getenv("VAPID_PRIVATE_KEY", "")
-    subject = settings.VAPID_SUBJECT or os.getenv("VAPID_SUBJECT", "mailto:example@example.com")
-    
-    if not pub_key or not priv_key:
-        possible_paths = [
-            ENV_PATH,
-            Path(".env"),
-            Path(__file__).resolve().parent.parent / ".env"
-        ]
-        for env_file in possible_paths:
-            if env_file.exists():
-                try:
-                    with open(env_file, "r", encoding="utf-8") as f:
-                        for line in f:
-                            clean_line = line.strip()
-                            if clean_line.startswith("VAPID_PUBLIC_KEY=") and not pub_key:
-                                pub_key = clean_line.split("=", 1)[1].strip("\"' ")
-                            elif clean_line.startswith("VAPID_PRIVATE_KEY=") and not priv_key:
-                                priv_key = clean_line.split("=", 1)[1].strip("\"' ")
-                            elif clean_line.startswith("VAPID_SUBJECT=") and (not subject or subject == "mailto:example@example.com"):
-                                subject = clean_line.split("=", 1)[1].strip("\"' ")
-                except Exception as err:
-                    logger.error(f"Error reading env file {env_file}: {err}")
-            if pub_key and priv_key:
-                break
-                
-    return {
-        "public_key": pub_key,
-        "private_key": priv_key,
-        "subject": subject
-    }
-
 if not settings.VAPID_PUBLIC_KEY:
-    logger.warning(f"VAPID_PUBLIC_KEY is empty in settings! Checked env_file at: {ENV_PATH}")
-
+    logger.warning(f"VAPID_PUBLIC_KEY is empty! env_file={ENV_PATH}, exists={ENV_PATH.exists()}, cwd={Path.cwd()}")
+else:
+    logger.info(f"VAPID_PUBLIC_KEY loaded successfully ({len(settings.VAPID_PUBLIC_KEY)} chars)")

@@ -44,19 +44,16 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
             
             # Get Push Subscriptions
             subs = task_service.get_push_subscriptions(user_id)
-            if subs:
-                from app.config.settings import get_vapid_credentials
-                creds = get_vapid_credentials()
-                for sub in subs:
-                    try:
-                        webpush(
-                            subscription_info=sub,
-                            data=json.dumps({"title": "Mentor Check-in", "body": ai_message}),
-                            vapid_private_key=creds["private_key"],
-                            vapid_claims={"sub": creds["subject"]}
-                        )
-                    except WebPushException as ex:
-                        logger.error(f"WebPush failed: {repr(ex)}")
+            for sub in subs:
+                try:
+                    webpush(
+                        subscription_info=sub,
+                        data=json.dumps({"title": "Mentor Check-in", "body": ai_message}),
+                        vapid_private_key=settings.VAPID_PRIVATE_KEY,
+                        vapid_claims={"sub": settings.VAPID_SUBJECT}
+                    )
+                except WebPushException as ex:
+                    logger.error(f"WebPush failed: {repr(ex)}")
             
             # Mark Task as completed
             task_service.update_task_status(task_id, 1)

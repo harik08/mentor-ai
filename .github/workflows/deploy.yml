@@ -29,7 +29,7 @@ jobs:
             cd frontend
             npm install
             npm run build
+            cd ..
             
-            # 4. Restart backend/frontend processes (uncomment if you use pm2 or systemd)
-            # pm2 restart all
-            # sudo systemctl restart mentor-ai-backend
+            # 4. Restart the backend so Python picks up new code and .env values
+            sudo systemctl restart mentor-ai-backend

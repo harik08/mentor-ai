@@ -128,19 +128,16 @@ def send_push_notification(user_id: int, task_service: TaskService, title: str, 
     """Sends Web Push notification to user's registered browser/mobile devices."""
     try:
         subs = task_service.get_push_subscriptions(user_id)
-        if subs:
-            from app.config.settings import get_vapid_credentials
-            creds = get_vapid_credentials()
-            for sub in subs:
-                try:
-                    webpush(
-                        subscription_info=sub,
-                        data=json.dumps({"title": title, "body": body}),
-                        vapid_private_key=creds["private_key"],
-                        vapid_claims={"sub": creds["subject"]}
-                    )
-                except WebPushException as ex:
-                    logger.error(f"WebPush failed: {repr(ex)}")
+        for sub in subs:
+            try:
+                webpush(
+                    subscription_info=sub,
+                    data=json.dumps({"title": title, "body": body}),
+                    vapid_private_key=settings.VAPID_PRIVATE_KEY,
+                    vapid_claims={"sub": settings.VAPID_SUBJECT}
+                )
+            except WebPushException as ex:
+                logger.error(f"WebPush failed: {repr(ex)}")
     except Exception as err:
         logger.error(f"Error dispatching push notifications: {err}")
 
