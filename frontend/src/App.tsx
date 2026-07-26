@@ -384,7 +384,21 @@ export default function App() {
   const fetchHistory = useCallback(async (hash: string) => {
     try {
       const response = await fetch(`${API_BASE}/api/sessions/${hash}/history`);
-      if (response.ok) { const data = await response.json(); setHistory(data.history || []); }
+      if (response.ok) {
+        const data = await response.json();
+        const serverHistory: Message[] = data.history || [];
+        setHistory((prevHistory) => {
+          return serverHistory.map((serverMsg, idx) => {
+            const prevMsg = prevHistory[idx];
+            return {
+              ...serverMsg,
+              task_proposal: serverMsg.task_proposal || prevMsg?.task_proposal,
+              task_status: serverMsg.task_status || prevMsg?.task_status,
+              action_bridge: serverMsg.action_bridge || prevMsg?.action_bridge,
+            };
+          });
+        });
+      }
     } catch (err) { console.error('Error loading history:', err); }
   }, []);
 

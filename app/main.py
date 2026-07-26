@@ -387,12 +387,21 @@ async def chat_stream(req: ChatStreamRequest):
                 logger.error(f"Streaming error occurred: {stream_err}")
                 yield " [AI Mentor Connection Error]"
             
-            # Save the final compiled AI response (skip for temporary)
+            # Save the final compiled AI response with metadata (skip for temporary)
             full_reply = "".join(accumulated_response)
             if full_reply and not is_temporary:
-                memory_manager.add_chat_message(req.session_hash, "ai", full_reply)
+                task_prop_json = json.dumps(extracted_task) if extracted_task else None
+                task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
+                action_br_json = json.dumps(suggested_bridge) if suggested_bridge else None
+                
+                memory_manager.add_chat_message(
+                    req.session_hash, "ai", full_reply,
+                    task_proposal=task_prop_json,
+                    task_status=task_stat,
+                    action_bridge=action_br_json
+                )
                 vector_memory.add_interaction(req.user_id, req.message, full_reply, session_hash=req.session_hash)
-                logger.info(f"Successfully saved AI response for session {req.session_hash}")
+                logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
                 
                 # Proactively check and run summarization in the background
                 try:

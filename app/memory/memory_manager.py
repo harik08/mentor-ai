@@ -123,9 +123,21 @@ class MemoryManager:
                     session_hash TEXT NOT NULL,
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
+                    task_proposal TEXT DEFAULT NULL,
+                    task_status TEXT DEFAULT NULL,
+                    action_bridge TEXT DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            # Ensure optional metadata columns exist for upgraded databases
+            cursor = conn.execute("PRAGMA table_info(chat_messages)")
+            columns = [column[1] for column in cursor.fetchall()]
+            if "task_proposal" not in columns:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN task_proposal TEXT DEFAULT NULL")
+            if "task_status" not in columns:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN task_status TEXT DEFAULT NULL")
+            if "action_bridge" not in columns:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN action_bridge TEXT DEFAULT NULL")
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS conversation_summaries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -452,11 +464,14 @@ class MemoryManager:
 
     # --- Chat History Methods ---
     
-    def add_chat_message(self, session_hash: str, role: str, content: str):
+    def add_chat_message(self, session_hash: str, role: str, content: str, 
+                         task_proposal: Optional[str] = None, 
+                         task_status: Optional[str] = None, 
+                         action_bridge: Optional[str] = None):
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
-                "INSERT INTO chat_messages (session_hash, role, content) VALUES (?, ?, ?)",
-                (session_hash, role, content)
+                "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge) VALUES (?, ?, ?, ?, ?, ?)",
+                (session_hash, role, content, task_proposal, task_status, action_bridge)
             )
             conn.execute(
                 "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP, last_message_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
@@ -464,17 +479,40 @@ class MemoryManager:
             )
             conn.commit()
 
-    def get_session_history(self, session_hash: str, limit: int = 10) -> list:
-        """Returns the most recent messages in chronological order as a list of dicts."""
+    def get_session_history(self, session_hash: str, limit: Optional[int] = None) -> list:
+        """Returns the most recent messages in chronological order as a list of dicts with parsed metadata."""
+        import json
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.execute(
-                "SELECT role, content FROM chat_messages WHERE session_hash = ? ORDER BY id DESC LIMIT ?",
-                (session_hash, limit)
-            )
+            if limit:
+                cursor = conn.execute(
+                    "SELECT role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id DESC LIMIT ?",
+                    (session_hash, limit)
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id DESC",
+                    (session_hash,)
+                )
             rows = cursor.fetchall()
-            # Reverse to get chronological order
-            return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+            
+            result = []
+            for row in reversed(rows):
+                item = {"role": row["role"], "content": row["content"]}
+                if row["task_proposal"]:
+                    try:
+                        item["task_proposal"] = json.loads(row["task_proposal"])
+                    except Exception:
+                        item["task_proposal"] = row["task_proposal"]
+                if row["task_status"]:
+                    item["task_status"] = row["task_status"]
+                if row["action_bridge"]:
+                    try:
+                        item["action_bridge"] = json.loads(row["action_bridge"])
+                    except Exception:
+                        item["action_bridge"] = row["action_bridge"]
+                result.append(item)
+            return result
 
     def delete_last_interaction(self, session_hash: str):
         """Deletes the most recent user message and any subsequent messages in the session."""
