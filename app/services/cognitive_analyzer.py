@@ -184,6 +184,7 @@ class CognitiveAnalyzer:
         Determines if a message is simple enough to skip the expensive 
         cognitive analysis LLM call. Returns True for casual/short messages.
         """
+        text = user_text.strip()
         text_lower = text.lower()
         action_keywords = ["remind", "timer", "goal", "schedule", "calendar", "habit", "everyday", "daily", "alarm", "set "]
         if any(kw in text_lower for kw in action_keywords):
