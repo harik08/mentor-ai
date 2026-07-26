@@ -133,6 +133,8 @@ export default function App() {
   // ── Refs ─────────────────────────────────────────────────────
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const wakeLockRef = useRef<any>(null); // Type 'any' used here for simplicity as WakeLock is relatively new
+  const [loadingHistory, setLoadingHistory] = useState<boolean>(true);
   const isNearBottomRef = useRef<boolean>(true);
   const currentSessionHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -674,6 +676,11 @@ export default function App() {
 
   const startRecording = useCallback(async () => {
     try {
+      if ('wakeLock' in navigator) {
+        try {
+          wakeLockRef.current = await navigator.wakeLock.request('screen');
+        } catch (err) { console.error('Wake Lock request failed', err); }
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : 'audio/wav';
       const recorder = new MediaRecorder(stream, { mimeType });
@@ -687,6 +694,7 @@ export default function App() {
   }, []);
 
   const cancelRecording = useCallback(() => {
+    if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.onstop = () => { mediaRecorderRef.current?.stream?.getTracks().forEach((t) => t.stop()); };
       mediaRecorderRef.current.stop();
@@ -696,6 +704,7 @@ export default function App() {
   }, []);
 
   const stopAndTranscribe = useCallback(async () => {
+    if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
     const audioBlob = await new Promise<Blob>((resolve) => {
@@ -714,15 +723,15 @@ export default function App() {
       const data = await response.json();
       const transcribedText = data.text?.trim() || '';
       if (transcribedText) {
-        setInputValue((prev) => (prev ? prev + ' ' + transcribedText : transcribedText));
-        setTimeout(() => { if (textareaRef.current) { textareaRef.current.style.height = 'auto'; textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`; textareaRef.current.focus(); } }, 50);
+        handleSendMessage(transcribedText);
       } else { alert('No speech was detected in the recording. Please try again.'); }
     } catch (err: unknown) { const error = err as Error; console.error('Transcription error:', err); alert(`Transcription failed: ${error.message}`); }
     finally { setIsTranscribing(false); }
-  }, []);
+  }, [handleSendMessage]);
 
   useEffect(() => {
     return () => {
+      if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') { mediaRecorderRef.current.stop(); }
     };

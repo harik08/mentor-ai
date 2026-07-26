@@ -54,8 +54,23 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
     }
   };
 
+  const [isDismissed, setIsDismissed] = useState(false);
+  const [hasSeenIntro, setHasSeenIntro] = useState(() => {
+    return localStorage.getItem('hasSeenMentorIntro') === 'true';
+  });
+
+  const handleDismissBanner = () => {
+    setIsDismissed(true);
+  };
+
+  const handleDismissIntro = () => {
+    setHasSeenIntro(true);
+    localStorage.setItem('hasSeenMentorIntro', 'true');
+  };
+
   if (loading && !mentorStatus) return null;
   if (!mentorStatus) return null;
+  if (isDismissed) return null;
 
   // Progressive Disclosure: If there are no directives set for today, hide the top banner to keep UI clean
   const hasDirectives = mentorStatus.directives && mentorStatus.directives.length > 0;
@@ -83,6 +98,22 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
 
   return (
     <div className={`mentor-directives-banner ${currentProtocol.className}`}>
+      {!hasSeenIntro && (
+        <div className="banner-info-popover glass-panel" style={{ marginBottom: '12px', border: '1px solid var(--accent-color)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <strong style={{ display: 'block', marginBottom: '4px', color: 'var(--accent-color)' }}>{currentProtocol.label}</strong>
+              <p style={{ fontSize: '13px', margin: 0, color: 'var(--text-secondary)' }}>
+                Your AI mentor is actively helping you stay accountable by tracking goals, habits, reminders, and follow-ups.
+              </p>
+            </div>
+            <button onClick={handleDismissIntro} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="mentor-banner-header">
         <div className="mentor-protocol-badge">
           <div className="protocol-indicator"></div>
@@ -92,15 +123,20 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
           </div>
         </div>
 
-        <div className="mentor-compliance-score" onClick={() => setShowInfo(!showInfo)} title="Click for score details">
-          <div className="score-details">
-            <span className="score-label">CONSISTENCY</span>
-            <span className="score-value">{mentorStatus.compliance_score}%</span>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div className="mentor-compliance-score" onClick={() => setShowInfo(!showInfo)} title="Click for score details">
+            <div className="score-details">
+              <span className="score-label">CONSISTENCY</span>
+              <span className="score-value">{mentorStatus.compliance_score}%</span>
+            </div>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="score-icon">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
           </div>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="score-icon">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-            <polyline points="22 4 12 14.01 9 11.01" />
-          </svg>
+          <button onClick={handleDismissBanner} title="Dismiss coaching banner" style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+          </button>
         </div>
       </div>
 
