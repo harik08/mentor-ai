@@ -16,6 +16,7 @@ interface MessageItemProps {
   onDeclineTask: (index: number) => void;
   onApproveActionBridge?: (index: number) => void;
   onDeclineActionBridge?: (index: number) => void;
+  onActionClick?: (action: string, msgIndex: number) => void;
 }
 
 const MessageItem = React.memo(function MessageItem({
@@ -31,7 +32,8 @@ const MessageItem = React.memo(function MessageItem({
   onApproveTask,
   onDeclineTask,
   onApproveActionBridge,
-  onDeclineActionBridge
+  onDeclineActionBridge,
+  onActionClick
 }: MessageItemProps) {
   let displayContent = msg.content;
   let proactiveBadgeText = '';
@@ -123,10 +125,20 @@ const MessageItem = React.memo(function MessageItem({
             <div className="task-proposal-body">
               <strong>Did you complete this task?</strong>
             </div>
-            <div className="task-proposal-actions">
-              <button className="btn-approve" onClick={() => onApproveTask(index)}>Yes</button>
-              <button className="btn-decline" onClick={() => onDeclineTask(index)}>No</button>
-              <button className="btn-postpone" onClick={() => onDeclineTask(index)} style={{background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)'}}>Postpone</button>
+            <div className="task-proposal-actions" style={{ flexWrap: 'wrap', gap: '8px' }}>
+              {msg.task_proposal.actions ? (
+                msg.task_proposal.actions.map((action, actionIdx) => (
+                  <button key={actionIdx} className="btn-approve" onClick={() => onActionClick && onActionClick(action, index)} style={{ padding: '6px 12px', fontSize: '12px' }}>
+                    {action}
+                  </button>
+                ))
+              ) : (
+                <>
+                  <button className="btn-approve" onClick={() => onApproveTask(index)}>Yes</button>
+                  <button className="btn-decline" onClick={() => onDeclineTask(index)}>No</button>
+                  <button className="btn-postpone" onClick={() => onDeclineTask(index)} style={{background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)'}}>Postpone</button>
+                </>
+              )}
             </div>
           </div>
         )}

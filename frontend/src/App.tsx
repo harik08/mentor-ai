@@ -1367,6 +1367,13 @@ export default function App() {
                   onDeclineTask={handleDeclineTask}
                   onApproveActionBridge={handleApproveActionBridge}
                   onDeclineActionBridge={handleDeclineActionBridge}
+                  onActionClick={(action, msgIndex) => {
+                    // Just send the action as a message and update status to hide buttons
+                    handleSendMessage(`[Check-in Response] ${action}`);
+                    const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+                    updateFn(prev => { const newArr = [...prev]; newArr[msgIndex] = { ...newArr[msgIndex], task_status: 'responded' }; return newArr; });
+                    updateMessageStatusOnServer(msgIndex, 'responded');
+                  }}
                 />
               ))}
 

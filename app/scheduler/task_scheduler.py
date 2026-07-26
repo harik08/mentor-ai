@@ -33,8 +33,13 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
         session_hash = sessions[0]["session_hash"] if sessions else "default"
         chat_history = memory_manager.get_session_history(session_hash, limit=5)
         
+        postpone_count = task.get("postpone_count", 0)
+        
         # Generate Proactive Message
-        system_prompt = f"You are a proactive mentor. It is time to check in with the user about their scheduled task: '{title}'. Context: '{context}'. Write a short, encouraging message (1-3 sentences) asking for an update or reminding them."
+        if postpone_count > 2:
+            system_prompt = f"You are a proactive mentor. The user has scheduled the task '{title}' (Context: '{context}') but has postponed it multiple times ({postpone_count} times). Write a short, empathetic message (1-3 sentences) asking if there's a blocker in their way, or if this goal is too big and should be broken down into smaller steps. Do not just blindly remind them; ask about the friction."
+        else:
+            system_prompt = f"You are a proactive mentor. It is time to check in with the user about their scheduled task: '{title}'. Context: '{context}'. Write a short, encouraging message (1-3 sentences) asking for an update or reminding them."
         
         try:
             ai_message = await llm_router.get_response("Time to check in on the scheduled task.", system_prompt, chat_history=chat_history)
@@ -44,7 +49,8 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
                 "title": title,
                 "task_id": task_id,
                 "description": context,
-                "auto_execute": True
+                "auto_execute": True,
+                "actions": ["Yes, completed", "Not yet", "Postpone", "Skip for today"]
             }
             memory_manager.add_chat_message(
                 session_hash, 

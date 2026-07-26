@@ -217,6 +217,23 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     prompt = BASE_PROMPT
     
     # ---------------------------------------------
+    # LIFE PLAN & GOAL PHILOSOPHY
+    # ---------------------------------------------
+    life_plan = memory_manager.get_user_life_plan(user_id)
+    if life_plan.get("long_term_vision") or life_plan.get("medium_term_milestones") != "[]" or life_plan.get("active_habits") != "[]":
+        prompt += f"\n[USER'S LIFE PLAN & HABITS]\n"
+        if life_plan.get("long_term_vision"):
+            prompt += f"- Long-Term Vision: {life_plan['long_term_vision']}\n"
+        prompt += f"- Medium-Term Milestones: {life_plan.get('medium_term_milestones')}\n"
+        prompt += f"- Active Habits: {life_plan.get('active_habits')}\n"
+        prompt += """
+As a true mentor, ALWAYS filter the user's current actions through the lens of this Life Plan.
+GOAL MANAGEMENT RULES:
+1. Enforce a Strict Limit: The user should NOT have more than 1-3 active, primary short-term goals at a time. If they try to add too many, gently push back and ask them to prioritize or archive older goals.
+2. Goal Decomposition: If the user states a massive, vague goal (e.g., "Build an app", "Learn Spanish"), DO NOT just say "Okay!". You MUST decompose the goal. Guide them to break it down into actionable milestones and propose an `action_bridge` for the very first immediate step.
+"""
+    
+    # ---------------------------------------------
     # MENTOR AUTHORITY PROTOCOL & DIRECTIVES INJECTION
     # ---------------------------------------------
     mentor_status = memory_manager.get_mentor_status(user_id)
