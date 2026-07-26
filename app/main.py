@@ -245,14 +245,22 @@ async def delete_session(session_hash: str):
         logger.error(f"Error deleting session {session_hash}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
-@app.post("/api/sessions/{session_hash}/revert")
-async def revert_last_interaction(session_hash: str):
-    """Reverts the last user message and any subsequent AI message."""
+class MessageStatusUpdateRequest(BaseModel):
+    session_hash: str
+    message_index: int
+    task_status: Optional[str] = None
+    action_bridge_status: Optional[str] = None
+
+@app.put("/api/messages/status")
+async def update_message_status(req: MessageStatusUpdateRequest):
+    """Updates task_status or action_bridge status for a message in database."""
     try:
-        memory_manager.delete_last_interaction(session_hash)
+        memory_manager.update_message_status(
+            req.session_hash, req.message_index, req.task_status, req.action_bridge_status
+        )
         return {"status": "ok"}
     except Exception as e:
-        logger.error(f"Error reverting last interaction for session {session_hash}: {e}")
+        logger.error(f"Error updating message status: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 

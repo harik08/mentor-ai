@@ -514,6 +514,34 @@ class MemoryManager:
                 result.append(item)
             return result
 
+    def update_message_status(self, session_hash: str, message_index: int, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None):
+        """Updates task_status or action_bridge status for a specific message in a session."""
+        import json
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT id, task_proposal, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id ASC",
+                    (session_hash,)
+                )
+                rows = cursor.fetchall()
+                if 0 <= message_index < len(rows):
+                    msg_id = rows[message_index]["id"]
+                    if task_status:
+                        conn.execute("UPDATE chat_messages SET task_status = ? WHERE id = ?", (task_status, msg_id))
+                    if action_bridge_status:
+                        raw_bridge = rows[message_index]["action_bridge"]
+                        if raw_bridge:
+                            try:
+                                bridge_data = json.loads(raw_bridge)
+                                bridge_data["status"] = action_bridge_status
+                                conn.execute("UPDATE chat_messages SET action_bridge = ? WHERE id = ?", (json.dumps(bridge_data), msg_id))
+                            except Exception:
+                                pass
+                    conn.commit()
+        except Exception as e:
+            logger.error(f"Error updating message status: {e}")
+
     def delete_last_interaction(self, session_hash: str):
         """Deletes the most recent user message and any subsequent messages in the session."""
         with sqlite3.connect(self.db_path) as conn:

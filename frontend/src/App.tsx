@@ -390,11 +390,24 @@ export default function App() {
         setHistory((prevHistory) => {
           return serverHistory.map((serverMsg, idx) => {
             const prevMsg = prevHistory[idx];
+            
+            // Explicit user decisions in local state ('declined', 'scheduled', 'added') MUST override default 'pending'
+            const taskStatus = (prevMsg?.task_status && prevMsg.task_status !== 'pending')
+              ? prevMsg.task_status
+              : (serverMsg.task_status || prevMsg?.task_status);
+
+            const bridgeStatus = (prevMsg?.action_bridge?.status && prevMsg.action_bridge.status !== 'pending')
+              ? prevMsg.action_bridge.status
+              : (serverMsg.action_bridge?.status || prevMsg?.action_bridge?.status);
+
             return {
               ...serverMsg,
               task_proposal: serverMsg.task_proposal || prevMsg?.task_proposal,
-              task_status: serverMsg.task_status || prevMsg?.task_status,
-              action_bridge: serverMsg.action_bridge || prevMsg?.action_bridge,
+              task_status: taskStatus,
+              action_bridge: (serverMsg.action_bridge || prevMsg?.action_bridge) ? {
+                ...(serverMsg.action_bridge || prevMsg?.action_bridge!),
+                status: bridgeStatus || (serverMsg.action_bridge?.status || 'pending')
+              } : undefined,
             };
           });
         });
@@ -970,6 +983,24 @@ export default function App() {
   const currentStream = streamingSessionsRef.current.get(currentSessionHash);
   const isCurrentSessionStreaming = !!currentStream;
 
+  const updateMessageStatusOnServer = async (index: number, task_status?: string, action_bridge_status?: string) => {
+    if (!currentSessionHash || currentSessionHash === 'temporary') return;
+    try {
+      await fetch(`${API_BASE}/api/messages/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_hash: currentSessionHash,
+          message_index: index,
+          task_status,
+          action_bridge_status
+        })
+      });
+    } catch (err) {
+      console.error('Failed to sync message status to server:', err);
+    }
+  };
+
   const handleApproveTask = async (index: number) => {
     const msg = currentMessages[index];
     if (!msg || !msg.task_proposal) return;
@@ -978,6 +1009,7 @@ export default function App() {
       if (response.ok) {
         const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
         updateFn(prev => { const newArr = [...prev]; newArr[index] = { ...newArr[index], task_status: 'scheduled' }; return newArr; });
+        updateMessageStatusOnServer(index, 'scheduled');
       }
     } catch (err) { console.error('Failed to schedule task:', err); }
   };
@@ -985,6 +1017,7 @@ export default function App() {
   const handleDeclineTask = (index: number) => {
     const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
     updateFn(prev => { const newArr = [...prev]; newArr[index] = { ...newArr[index], task_status: 'declined' }; return newArr; });
+    updateMessageStatusOnServer(index, 'declined');
   };
 
   const handleApproveActionBridge = async (index: number) => {
@@ -1015,6 +1048,7 @@ export default function App() {
           }
           return newArr;
         });
+        updateMessageStatusOnServer(index, undefined, 'added');
       }
     } catch (err) {
       console.error('Failed to add goal from action bridge:', err);
@@ -1033,6 +1067,7 @@ export default function App() {
       }
       return newArr;
     });
+    updateMessageStatusOnServer(index, undefined, 'declined');
   };
 
   const startRenameMode = () => {
