@@ -1268,9 +1268,15 @@ export default function App() {
                   {currentSessionHash === 'temporary' ? 'Temporary Space (Memory Only)' : (activeSession ? activeSession.title : 'Chat')}
                 </span>
                 {currentSessionHash !== 'temporary' && (
-                  <button className="rename-toggle-btn" onClick={startRenameMode} title="Rename Chat">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
-                  </button>
+                  <div className="active-chat-actions">
+                    <button className="new-chat-top-btn" onClick={handleNewSession} title="Start New Chat">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px' }}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                      New Chat
+                    </button>
+                    <button className="rename-toggle-btn secondary" onClick={startRenameMode} title="Rename Chat">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
+                    </button>
+                  </div>
                 )}
                 {currentSessionHash === 'temporary' && (<span className="temp-chat-badge">Temporary</span>)}
               </div>

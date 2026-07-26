@@ -340,7 +340,8 @@ async def chat_stream(req: ChatStreamRequest):
                         user_id=req.user_id,
                         title=suggested_bridge.get("suggested_goal_title", "Focus Goal"),
                         category=suggested_bridge.get("category", "General"),
-                        progress=0.0
+                        progress=0.0,
+                        timeline=suggested_bridge.get("timeline", "short-term")
                     )
                     suggested_bridge["goal_id"] = g_id
                     suggested_bridge["auto_executed"] = True

@@ -85,24 +85,27 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
     <div className={`mentor-directives-banner ${currentProtocol.className}`}>
       <div className="mentor-banner-header">
         <div className="mentor-protocol-badge">
-          <span className="protocol-dot" />
-          <span className="protocol-title">{currentProtocol.label}</span>
-          <span className="protocol-desc">{currentProtocol.description}</span>
+          <div className="protocol-indicator"></div>
+          <div className="protocol-info">
+            <span className="protocol-title">{currentProtocol.label}</span>
+            <span className="protocol-desc">{currentProtocol.description}</span>
+          </div>
         </div>
 
         <div className="mentor-compliance-score" onClick={() => setShowInfo(!showInfo)} title="Click for score details">
-          <span className="score-label">FOCUS CONSISTENCY</span>
-          <span className="score-value">{mentorStatus.compliance_score}%</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: '4px', opacity: 0.7 }}>
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="16" x2="12" y2="12" />
-            <line x1="12" y1="8" x2="12.01" y2="8" />
+          <div className="score-details">
+            <span className="score-label">CONSISTENCY</span>
+            <span className="score-value">{mentorStatus.compliance_score}%</span>
+          </div>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="score-icon">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+            <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
         </div>
       </div>
 
       {showInfo && (
-        <div className="banner-info-popover">
+        <div className="banner-info-popover glass-panel">
           <p>
             <strong>Focus Consistency Score ({mentorStatus.compliance_score}%):</strong> Represents your completion rate on action items set during mentor check-ins over the past 7 days.
           </p>
@@ -110,44 +113,41 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
       )}
 
       <div className="mentor-directives-list">
-        <div className="directives-header-text">TODAY'S ACTION FOCUS</div>
-        {mentorStatus.directives.map((d: MentorDirective) => (
-          <div key={d.id} className={`directive-item ${d.status}`}>
-            <div className="directive-content">
-              <span className="directive-bullet">▪</span>
-              <span className="directive-text">{d.directive}</span>
+        <div className="directives-header-text">ACTIVE DIRECTIVES</div>
+        <div className="directives-grid">
+          {mentorStatus.directives.map((d: MentorDirective) => (
+            <div key={d.id} className={`directive-card ${d.status}`}>
+              <div className="directive-content">
+                <div className="directive-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <circle cx="12" cy="12" r="4" />
+                  </svg>
+                </div>
+                <span className="directive-text">{d.directive}</span>
+              </div>
+              <div className="directive-actions">
+                {d.status === 'assigned' ? (
+                  <>
+                    <button className="directive-btn report-btn" onClick={() => handleReportInChat(d.directive)} title="Discuss">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    </button>
+                    <button className="directive-btn verify-btn" onClick={() => handleVerify(d.id, 'verified')} title="Completed">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12" /></svg>
+                    </button>
+                    <button className="directive-btn fail-btn" onClick={() => handleVerify(d.id, 'failed')} title="Postpone">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    </button>
+                  </>
+                ) : (
+                  <span className={`directive-status-badge ${d.status}`}>
+                    {d.status === 'verified' ? 'DONE' : d.status.toUpperCase()}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="directive-actions">
-              {d.status === 'assigned' ? (
-                <>
-                  <button
-                    className="directive-btn report-btn"
-                    onClick={() => handleReportInChat(d.directive)}
-                    title="Discuss or report progress in chat"
-                  >
-                    Discuss
-                  </button>
-                  <button
-                    className="directive-btn verify-btn"
-                    onClick={() => handleVerify(d.id, 'verified')}
-                  >
-                    Completed
-                  </button>
-                  <button
-                    className="directive-btn fail-btn"
-                    onClick={() => handleVerify(d.id, 'failed')}
-                  >
-                    Postpone
-                  </button>
-                </>
-              ) : (
-                <span className={`directive-status-badge ${d.status}`}>
-                  {d.status === 'verified' ? 'DONE' : d.status.toUpperCase()}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );

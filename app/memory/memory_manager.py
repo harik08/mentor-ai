@@ -829,9 +829,21 @@ class MemoryManager:
             )
             return [dict(row) for row in cursor.fetchall()]
 
-    def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]") -> int:
-        """Adds a new goal and returns its auto-incremented ID."""
+    def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]", timeline: str = "short-term") -> int:
+        """Adds a new goal and returns its auto-incremented ID, checking for duplicates first."""
         with sqlite3.connect(self.db_path) as conn:
+            # Check for existing goal with similar title
+            cursor = conn.execute(
+                "SELECT id FROM user_goals WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?))",
+                (user_id, title)
+            )
+            existing = cursor.fetchone()
+            if existing:
+                return existing[0]
+            
+            if timeline == "long-term" and category == "General":
+                category = "Long-Term Aspiration"
+
             cursor = conn.execute('''
                 INSERT INTO user_goals (user_id, title, category, status, due_date, progress, checklist)
                 VALUES (?, ?, ?, 'active', ?, ?, ?)

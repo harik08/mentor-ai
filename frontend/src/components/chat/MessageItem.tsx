@@ -110,6 +110,27 @@ const MessageItem = React.memo(function MessageItem({
           </div>
         )}
         
+        {msg.role === 'ai' && msg.task_proposal && msg.task_status === 'pending_checkin' && (
+          <div className="task-proposal-card">
+            <div className="task-proposal-header">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+              <span>Follow Up: {msg.task_proposal.title}</span>
+            </div>
+            <div className="task-proposal-body">
+              <strong>Did you complete this task?</strong>
+            </div>
+            <div className="task-proposal-actions">
+              <button className="btn-approve" onClick={() => onApproveTask(index)}>Yes</button>
+              <button className="btn-decline" onClick={() => onDeclineTask(index)}>No</button>
+              <button className="btn-postpone" onClick={() => onDeclineTask(index)} style={{background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)'}}>Postpone</button>
+            </div>
+          </div>
+        )}
+
         {msg.role === 'ai' && msg.task_status === 'scheduled' && (
           <div className="task-proposal-card scheduled-status">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">

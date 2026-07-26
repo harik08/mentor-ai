@@ -129,19 +129,21 @@ Determine which Mentor Protocol the AI must execute based on user compliance and
 ---
 
 TASK, DIRECTIVE AND ACTION BRIDGE EXTRACTION - Proactive & Direct Command Features:
+CRITICAL INTENT RULE: Prioritize UNDERSTANDING the user. If the user is just sharing a passing thought, idea, or venting, DO NOT extract tasks or action bridges. Listen first.
+
 1. TASK/REMINDER EXTRACTION (`extracted_task`):
-   - Trigger when the user explicitly asks for a reminder, timer, or calendar entry (e.g., "remind me in 5 minutes", "set a timer for 10 mins", "schedule a workout for tomorrow at 6pm"), OR mentions a clear intention/commitment with a time.
+   - Trigger ONLY when the user explicitly asks for a reminder, timer, or calendar entry (e.g., "remind me in 5 minutes"), OR mentions a very clear, concrete short-term commitment with a specific time.
    - Calculate `schedule_time` as "YYYY-MM-DD HH:MM:SS" strictly based on the "Exact Current Timestamp" provided in the temporal context.
-   - If it is a RECURRING habit or reminder (e.g. "every day at 8pm", "every Monday at 9am"), provide a standard 5-field cron expression in `cron_expression` (e.g., "0 20 * * *", "0 9 * * 1"). Otherwise leave `cron_expression` empty string `""`.
-   - Set `auto_execute: true` if the user EXPLICITLY requested/commanded to be reminded or set a timer/calendar item. Set `auto_execute: false` if this is a proactive suggestion.
+   - If it is a RECURRING habit or reminder, provide a standard 5-field cron expression in `cron_expression`. Otherwise leave `cron_expression` empty string `""`.
+   - Set `auto_execute: true` ONLY if the user EXPLICITLY requested to be reminded. Set `auto_execute: false` if this is a proactive suggestion.
 
 2. DIRECTIVE EXTRACTION (`extracted_directive`):
    - If the AI or user agrees on an explicit directive or non-negotiable command for today, extract it into `extracted_directive`.
 
 3. GOAL / ACTION BRIDGE EXTRACTION (`suggested_action_bridge`):
-   - Trigger when the user explicitly asks to add something to their goals (e.g. "add going to Dubai to my goals"), OR when they are actively talking about an aspiration, life goal, habit, or dream (e.g. "I really want to go to Dubai next year", "I want to start reading every night").
-   - Extract a `suggested_action_bridge` containing their core desire and a clear, simple goal title.
-   - Set `auto_execute: true` if the user EXPLICITLY commanded to add this to their goals. Set `auto_execute: false` if the user was just talking about it and you are proactively prompting them to confirm if they want to add it as a goal.
+   - Trigger when the user explicitly asks to add something to their goals, OR when they are actively and seriously committing to an aspiration, habit, or dream. DO NOT trigger for passing thoughts.
+   - Set `timeline` to "short-term" if it can be done within days/weeks, or "long-term" if it takes months/years.
+   - Set `auto_execute: true` ONLY if the user EXPLICITLY commanded to add this to their goals. If they are just discussing it, set `auto_execute: false`.
 
 ---
 
@@ -163,6 +165,7 @@ Output your analysis strictly in the following JSON format:
         "description": "Any details or context",
         "schedule_time": "YYYY-MM-DD HH:MM:SS",
         "cron_expression": "string, e.g. '0 20 * * *' or empty string",
+        "timeline": "short-term",
         "auto_execute": boolean
     },
     "extracted_directive": null OR {
@@ -172,6 +175,7 @@ Output your analysis strictly in the following JSON format:
         "core_desire": "Synthesized underlying desire expressed by user",
         "suggested_goal_title": "Actionable, simple focus goal derived from this context",
         "category": "General",
+        "timeline": "short-term" or "long-term",
         "auto_execute": boolean
     }
 }

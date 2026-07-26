@@ -39,8 +39,20 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
         try:
             ai_message = await llm_router.get_response("Time to check in on the scheduled task.", system_prompt, chat_history=chat_history)
             
-            # Save message to DB
-            memory_manager.add_chat_message(session_hash, "assistant", ai_message)
+            # Save message to DB with actionable UI
+            task_proposal_data = {
+                "title": title,
+                "task_id": task_id,
+                "description": context,
+                "auto_execute": True
+            }
+            memory_manager.add_chat_message(
+                session_hash, 
+                "assistant", 
+                ai_message,
+                task_proposal=json.dumps(task_proposal_data),
+                task_status="pending_checkin"
+            )
             
             # Get Push Subscriptions
             subs = task_service.get_push_subscriptions(user_id)
