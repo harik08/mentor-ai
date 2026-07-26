@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 import uuid
+import json
 from datetime import datetime
 
 from app.utils.logger import get_logger
@@ -293,9 +294,10 @@ async def chat_stream(req: ChatStreamRequest):
             except Exception as search_err:
                 logger.error(f"Failed to perform web search: {search_err}")
                 
-        # 5.6 Proactive Task and Directive Extraction
+        # 5.6 Proactive & Auto-Execution Task and Directive Extraction
         extracted_task = cognitive_state.get("extracted_task")
         extracted_directive = cognitive_state.get("extracted_directive")
+        suggested_bridge = cognitive_state.get("suggested_action_bridge")
         
         if extracted_directive and not is_temporary:
             directive_text = extracted_directive.get("directive")
@@ -304,8 +306,39 @@ async def chat_stream(req: ChatStreamRequest):
                 memory_manager.create_mentor_directive(req.user_id, directive_text)
                 
         if extracted_task and not is_temporary:
-            logger.info(f"Proposed task extracted: {extracted_task.get('title')}")
-            # We don't save it directly here; we stream it as a proposal.
+            logger.info(f"Task extracted: {extracted_task.get('title')}, auto_execute: {extracted_task.get('auto_execute')}")
+            if extracted_task.get("auto_execute"):
+                try:
+                    from app.services.task_service import TaskService
+                    task_svc = TaskService()
+                    t_id = task_svc.create_task(
+                        user_id=req.user_id,
+                        title=extracted_task.get("title", "Reminder"),
+                        schedule_time=extracted_task.get("schedule_time", ""),
+                        description=extracted_task.get("description", ""),
+                        cron_expression=extracted_task.get("cron_expression", "")
+                    )
+                    extracted_task["task_id"] = t_id
+                    extracted_task["auto_executed"] = True
+                    logger.info(f"Auto-created scheduled task ID: {t_id}")
+                except Exception as task_err:
+                    logger.error(f"Failed to auto-execute task creation: {task_err}")
+
+        if suggested_bridge and not is_temporary:
+            logger.info(f"Action bridge extracted: {suggested_bridge.get('suggested_goal_title')}, auto_execute: {suggested_bridge.get('auto_execute')}")
+            if suggested_bridge.get("auto_execute"):
+                try:
+                    g_id = memory_manager.add_user_goal(
+                        user_id=req.user_id,
+                        title=suggested_bridge.get("suggested_goal_title", "Focus Goal"),
+                        category=suggested_bridge.get("category", "General"),
+                        progress=0.0
+                    )
+                    suggested_bridge["goal_id"] = g_id
+                    suggested_bridge["auto_executed"] = True
+                    logger.info(f"Auto-created goal ID: {g_id}")
+                except Exception as goal_err:
+                    logger.error(f"Failed to auto-execute goal creation: {goal_err}")
         
         # 6. Generate system prompt
         routine_instruction = ""

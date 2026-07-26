@@ -142,6 +142,7 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None) 
     summary = "[TEMPORAL & CALENDAR CONTEXT]\n"
     summary += f"- Current Date & Day: {day_name}, {date_str}\n"
     summary += f"- Time of Day: {time_of_day}\n"
+    summary += f"- Exact Current Timestamp: {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
     summary += f"- Time Elapsed Since Last Chat Interaction: {gap_str}\n"
     
     if schedules:

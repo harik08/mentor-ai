@@ -355,8 +355,16 @@ export default function App() {
         } else if (stream.isNetworkDone) {
           const finalContent = stream.rawContent;
           const finalMessage: Message = { role: 'ai', content: finalContent, thought: stream.thought || undefined };
-          if (stream.task_proposal) { finalMessage.task_proposal = stream.task_proposal; finalMessage.task_status = 'pending'; }
-          if (stream.action_bridge) { finalMessage.action_bridge = { ...stream.action_bridge, status: 'pending' }; }
+          if (stream.task_proposal) {
+            finalMessage.task_proposal = stream.task_proposal;
+            finalMessage.task_status = stream.task_proposal.auto_executed ? 'scheduled' : 'pending';
+          }
+          if (stream.action_bridge) {
+            finalMessage.action_bridge = {
+              ...stream.action_bridge,
+              status: stream.action_bridge.auto_executed ? 'added' : (stream.action_bridge.status || 'pending')
+            };
+          }
           const isTemp = hash === 'temporary';
           if (isTemp) { setTempHistory((prev) => [...prev, finalMessage]); }
           else {
@@ -565,7 +573,18 @@ export default function App() {
             let bridgeEnd = accumulatedText.length;
             if (accumulatedText.includes('[CONTENT]')) { bridgeEnd = accumulatedText.indexOf('[CONTENT]'); }
             const bridgeStr = accumulatedText.substring(bridgeStart, bridgeEnd).trim();
-            if (bridgeStr.endsWith('}')) { try { const parsed = JSON.parse(bridgeStr); stream.action_bridge = { core_desire: parsed.core_desire, suggested_goal_title: parsed.suggested_goal_title, status: 'pending' }; } catch { /* Not fully streamed yet */ } }
+            if (bridgeStr.endsWith('}')) {
+              try {
+                const parsed = JSON.parse(bridgeStr);
+                stream.action_bridge = {
+                  core_desire: parsed.core_desire,
+                  suggested_goal_title: parsed.suggested_goal_title,
+                  category: parsed.category,
+                  auto_executed: parsed.auto_executed,
+                  status: parsed.auto_executed ? 'added' : 'pending'
+                };
+              } catch { /* Not fully streamed yet */ }
+            }
           }
           if (accumulatedText.includes('[CONTENT]')) { stream.rawContent = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9); stream.phase = 'streaming'; }
           else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]') && !accumulatedText.includes('[ACTION_BRIDGE]')) { stream.rawContent = accumulatedText; stream.phase = 'streaming'; }

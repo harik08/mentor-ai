@@ -95,12 +95,12 @@ const MessageItem = React.memo(function MessageItem({
                 <line x1="8" y1="2" x2="8" y2="6"></line>
                 <line x1="3" y1="10" x2="21" y2="10"></line>
               </svg>
-              <span>Schedule Reminder?</span>
+              <span>{msg.task_proposal.cron_expression ? 'Set Recurring Habit?' : 'Schedule Reminder?'}</span>
             </div>
             <div className="task-proposal-body">
               <strong>{msg.task_proposal.title}</strong>
               <div className="task-proposal-time">
-                {new Date(msg.task_proposal.schedule_time).toLocaleString()}
+                {msg.task_proposal.cron_expression ? `Recurring Habit (${msg.task_proposal.cron_expression}) starting ${new Date(msg.task_proposal.schedule_time).toLocaleString()}` : new Date(msg.task_proposal.schedule_time).toLocaleString()}
               </div>
             </div>
             <div className="task-proposal-actions">
@@ -115,7 +115,11 @@ const MessageItem = React.memo(function MessageItem({
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
-            <span>Reminder Scheduled for {new Date(msg.task_proposal!.schedule_time).toLocaleString()}</span>
+            <span>
+              {msg.task_proposal?.cron_expression 
+                ? `Recurring Habit Active (${msg.task_proposal.cron_expression})`
+                : `Reminder Scheduled for ${msg.task_proposal?.schedule_time ? new Date(msg.task_proposal.schedule_time).toLocaleString() : ''}`}
+            </span>
           </div>
         )}
 

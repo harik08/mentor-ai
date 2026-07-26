@@ -13,17 +13,23 @@ export interface ActionBridgeProposal {
   core_desire: string;
   suggested_goal_title: string;
   status: 'pending' | 'added' | 'declined';
+  category?: string;
+  auto_executed?: boolean;
+}
+
+export interface TaskProposal {
+  title: string;
+  schedule_time: string;
+  description: string;
+  cron_expression?: string;
+  auto_executed?: boolean;
 }
 
 export interface Message {
   role: 'user' | 'ai';
   content: string;
   thought?: string;
-  task_proposal?: {
-    title: string;
-    schedule_time: string;
-    description: string;
-  };
+  task_proposal?: TaskProposal;
   task_status?: 'pending' | 'scheduled' | 'declined';
   action_bridge?: ActionBridgeProposal;
 }
@@ -48,7 +54,7 @@ export interface StreamState {
   displayedContent: string;
   charIndex: number;
   isNetworkDone?: boolean;
-  task_proposal?: { title: string; schedule_time: string; description: string };
+  task_proposal?: TaskProposal;
   action_bridge?: ActionBridgeProposal;
 }
 
