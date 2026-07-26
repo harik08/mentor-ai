@@ -49,6 +49,17 @@ class TaskService:
         except Exception as e:
             logger.error(f"Error updating task {task_id}: {e}")
 
+    def postpone_task(self, task_id: int, reason: str, new_schedule_time: str):
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE scheduled_tasks SET schedule_time = ?, postpone_count = postpone_count + 1, blockers = ? WHERE id = ?",
+                    (new_schedule_time, reason, task_id)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error postponing task {task_id}: {e}")
+
     def get_due_tasks(self) -> List[Dict[str, Any]]:
         # Used by background scheduler to find tasks that need to be processed
         tasks = []

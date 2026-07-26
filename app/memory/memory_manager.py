@@ -238,8 +238,35 @@ class MemoryManager:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_life_plan (
+                    user_id INTEGER PRIMARY KEY,
+                    long_term_vision TEXT DEFAULT '',
+                    medium_term_milestones TEXT DEFAULT '[]',
+                    active_habits TEXT DEFAULT '[]',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Migrations for existing databases
+            try:
+                conn.execute("ALTER TABLE user_goals ADD COLUMN postpone_count INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE user_goals ADD COLUMN blockers TEXT DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE scheduled_tasks ADD COLUMN postpone_count INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute("ALTER TABLE scheduled_tasks ADD COLUMN blockers TEXT DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            
             try:
                 conn.execute("ALTER TABLE chat_sessions ADD COLUMN summarized INTEGER DEFAULT 0")
             except sqlite3.OperationalError:
@@ -851,7 +878,7 @@ class MemoryManager:
             conn.commit()
             return cursor.lastrowid
 
-    def update_user_goal(self, goal_id: int, title: str = None, status: str = None, progress: float = None, checklist_json: str = None):
+    def update_user_goal(self, goal_id: int, title: str = None, status: str = None, progress: float = None, checklist_json: str = None, postpone_count: int = None, blockers: str = None):
         """Updates fields of a specific goal."""
         with sqlite3.connect(self.db_path) as conn:
             # Build dynamic update statement based on parameters passed
@@ -869,6 +896,12 @@ class MemoryManager:
             if checklist_json is not None:
                 updates.append("checklist = ?")
                 params.append(checklist_json)
+            if postpone_count is not None:
+                updates.append("postpone_count = ?")
+                params.append(postpone_count)
+            if blockers is not None:
+                updates.append("blockers = ?")
+                params.append(blockers)
             
             if not updates:
                 return
@@ -884,6 +917,51 @@ class MemoryManager:
         """Deletes a goal from the user's list."""
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("DELETE FROM user_goals WHERE id = ?", (goal_id,))
+            conn.commit()
+
+    # --- Life Plan CRUD ---
+    def get_user_life_plan(self, user_id: int) -> dict:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute("SELECT * FROM user_life_plan WHERE user_id = ?", (user_id,))
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+            else:
+                return {
+                    "user_id": user_id,
+                    "long_term_vision": "",
+                    "medium_term_milestones": "[]",
+                    "active_habits": "[]"
+                }
+
+    def update_user_life_plan(self, user_id: int, long_term_vision: str = None, medium_term_milestones: str = None, active_habits: str = None):
+        with sqlite3.connect(self.db_path) as conn:
+            # Upsert logic
+            cursor = conn.execute("SELECT user_id FROM user_life_plan WHERE user_id = ?", (user_id,))
+            if not cursor.fetchone():
+                conn.execute(
+                    "INSERT INTO user_life_plan (user_id, long_term_vision, medium_term_milestones, active_habits) VALUES (?, ?, ?, ?)",
+                    (user_id, long_term_vision or "", medium_term_milestones or "[]", active_habits or "[]")
+                )
+            else:
+                updates = []
+                params = []
+                if long_term_vision is not None:
+                    updates.append("long_term_vision = ?")
+                    params.append(long_term_vision)
+                if medium_term_milestones is not None:
+                    updates.append("medium_term_milestones = ?")
+                    params.append(medium_term_milestones)
+                if active_habits is not None:
+                    updates.append("active_habits = ?")
+                    params.append(active_habits)
+                
+                if updates:
+                    updates.append("updated_at = CURRENT_TIMESTAMP")
+                    params.append(user_id)
+                    query = f"UPDATE user_life_plan SET {', '.join(updates)} WHERE user_id = ?"
+                    conn.execute(query, tuple(params))
             conn.commit()
 
     # --- Custom User Routines / Features CRUD ---
