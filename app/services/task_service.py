@@ -53,11 +53,14 @@ class TaskService:
         # Used by background scheduler to find tasks that need to be processed
         tasks = []
         try:
+            from app.utils.temporal_context import get_ist_now
+            now_str = get_ist_now().strftime("%Y-%m-%d %H:%M:%S")
             with sqlite3.connect(self.db_path) as conn:
                 conn.row_factory = sqlite3.Row
-                # Select tasks whose schedule_time is <= now and are not completed
+                # Select tasks whose schedule_time is <= now (IST) and are not completed
                 cursor = conn.execute(
-                    "SELECT * FROM scheduled_tasks WHERE schedule_time <= datetime('now', 'localtime') AND is_completed = 0"
+                    "SELECT * FROM scheduled_tasks WHERE schedule_time <= ? AND is_completed = 0",
+                    (now_str,)
                 )
                 for row in cursor:
                     tasks.append(dict(row))

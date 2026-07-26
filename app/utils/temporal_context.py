@@ -1,16 +1,22 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import sqlite3
 from typing import Optional, Dict, Any, List
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def get_ist_now() -> datetime:
+    """Returns current datetime in Indian Standard Time (IST - UTC+5:30) as a naive datetime."""
+    return datetime.now(IST).replace(tzinfo=None)
+
 def get_time_of_day_descriptor(dt: Optional[datetime] = None) -> str:
     """
     Returns a human-readable time-of-day category and formatted time string.
     """
     if dt is None:
-        dt = datetime.now()
+        dt = get_ist_now()
     
     hour = dt.hour
     formatted_time = dt.strftime("%I:%M %p").lstrip('0')
@@ -38,7 +44,7 @@ def get_elapsed_time_descriptor(last_interaction_time: Optional[Any]) -> str:
         return "First conversation or new thread session"
     
     try:
-        now = datetime.now()
+        now = get_ist_now()
         if isinstance(last_interaction_time, str):
             for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S.%f"):
                 try:
@@ -83,7 +89,7 @@ def get_imminent_schedule_descriptor(user_id: int, db_path: str = "app/db/memori
     """
     descriptors = []
     try:
-        now = datetime.now()
+        now = get_ist_now()
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
@@ -132,7 +138,7 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None) 
     """
     Constructs a comprehensive, humanized temporal summary prompt block.
     """
-    now = datetime.now()
+    now = get_ist_now()
     day_name = now.strftime("%A")
     date_str = now.strftime("%B %d, %Y")
     time_of_day = get_time_of_day_descriptor(now)
@@ -140,9 +146,10 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None) 
     schedules = get_imminent_schedule_descriptor(user_id)
     
     summary = "[TEMPORAL & CALENDAR CONTEXT]\n"
+    summary += f"- Timezone: Indian Standard Time (IST, UTC+5:30)\n"
     summary += f"- Current Date & Day: {day_name}, {date_str}\n"
     summary += f"- Time of Day: {time_of_day}\n"
-    summary += f"- Exact Current Timestamp: {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
+    summary += f"- Exact Current Timestamp (IST): {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
     summary += f"- Time Elapsed Since Last Chat Interaction: {gap_str}\n"
     
     if schedules:
