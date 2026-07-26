@@ -134,7 +134,6 @@ export default function App() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const wakeLockRef = useRef<any>(null); // Type 'any' used here for simplicity as WakeLock is relatively new
-  const [loadingHistory, setLoadingHistory] = useState<boolean>(true);
   const isNearBottomRef = useRef<boolean>(true);
   const currentSessionHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);

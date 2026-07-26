@@ -23,6 +23,7 @@ export interface TaskProposal {
   description: string;
   cron_expression?: string;
   auto_executed?: boolean;
+  actions?: string[];
 }
 
 export interface Message {
@@ -30,7 +31,7 @@ export interface Message {
   content: string;
   thought?: string;
   task_proposal?: TaskProposal;
-  task_status?: 'pending' | 'scheduled' | 'declined';
+  task_status?: 'pending' | 'scheduled' | 'declined' | 'pending_checkin' | 'responded';
   action_bridge?: ActionBridgeProposal;
 }
 
