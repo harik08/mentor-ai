@@ -402,8 +402,8 @@ class MemoryManager:
             cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (session_hash,))
             row = cursor.fetchone()
             if not row:
-                session_hash = str(uuid.uuid4())
-                self.set_current_session(user_id, session_hash, "Main Chat")
+                session_hash = f"main_chat_{user_id}"
+                self.set_current_session(user_id, session_hash, "Daily Sync (Home)")
                 cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (session_hash,))
                 row = cursor.fetchone()
         return dict(row)
@@ -440,6 +440,9 @@ class MemoryManager:
 
     def delete_session(self, session_hash: str):
         """Deletes all messages, summaries, and the session record itself for a given session hash."""
+        if session_hash.startswith("main_chat_"):
+            return # Block deletion of main chat
+
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("DELETE FROM chat_messages WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM conversation_summaries WHERE session_hash = ?", (session_hash,))
@@ -448,6 +451,7 @@ class MemoryManager:
 
     def clean_empty_sessions(self, user_id: int, exclude_session_hash: Optional[str] = None):
         """Deletes sessions belonging to user_id that have 0 messages in chat_messages."""
+        main_chat_hash = f"main_chat_{user_id}"
         with sqlite3.connect(self.db_path) as conn:
             if exclude_session_hash:
                 conn.execute(
@@ -455,18 +459,20 @@ class MemoryManager:
                     DELETE FROM chat_sessions 
                     WHERE user_id = ? 
                       AND session_hash != ? 
+                      AND session_hash != ?
                       AND session_hash NOT IN (SELECT DISTINCT session_hash FROM chat_messages)
                     """,
-                    (user_id, exclude_session_hash)
+                    (user_id, exclude_session_hash, main_chat_hash)
                 )
             else:
                 conn.execute(
                     """
                     DELETE FROM chat_sessions 
                     WHERE user_id = ? 
+                      AND session_hash != ?
                       AND session_hash NOT IN (SELECT DISTINCT session_hash FROM chat_messages)
                     """,
-                    (user_id,)
+                    (user_id, main_chat_hash)
                 )
             conn.commit()
 
@@ -474,7 +480,23 @@ class MemoryManager:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute("SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC", (user_id,))
-            return [dict(row) for row in cursor.fetchall()]
+            sessions = [dict(row) for row in cursor.fetchall()]
+            
+            # Hybrid Architecture: Ensure main chat exists
+            main_hash = f"main_chat_{user_id}"
+            has_main = any(s["session_hash"] == main_hash for s in sessions)
+            if not has_main:
+                conn.execute(
+                    "INSERT OR IGNORE INTO chat_sessions (session_hash, user_id, title, manually_named) VALUES (?, ?, ?, 1)",
+                    (main_hash, user_id, "Daily Sync (Home)")
+                )
+                conn.commit()
+                cursor = conn.execute("SELECT * FROM chat_sessions WHERE session_hash = ?", (main_hash,))
+                main_row = cursor.fetchone()
+                if main_row:
+                    sessions.insert(0, dict(main_row))
+            
+            return sessions
 
     def get_all_user_session_hashes(self, user_id: int) -> list:
         """Returns all session hashes for a user, used for batch cognitive profile seeding."""

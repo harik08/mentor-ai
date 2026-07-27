@@ -111,37 +111,69 @@ const Sidebar: React.FC<SidebarProps> = ({
         />
 
         <div className="sessions-list-container">
-          <div className="sessions-label">Conversations</div>
-          {sessions.map((s) => (
-            <div
-              key={s.session_hash}
-              className={`session-item ${currentSessionHash === s.session_hash ? 'active' : ''}`}
-              onClick={() => onSwitchSession(s.session_hash)}
-            >
-              <div className="session-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                </svg>
-              </div>
-              <div className="session-details">
-                <div className="session-item-title">{s.title}</div>
-                <div className="session-time">{formatTime(s.updated_at || s.created_at)}</div>
-              </div>
-              {/* Trash/Delete button */}
-              <button 
-                className="delete-session-btn"
-                onClick={(e) => onDeleteSession(e, s.session_hash)}
-                title="Delete Chat"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="3 6 5 6 21 6"/>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                  <line x1="10" y1="11" x2="10" y2="17"/>
-                  <line x1="14" y1="11" x2="14" y2="17"/>
-                </svg>
-              </button>
-            </div>
-          ))}
+          {(() => {
+            const mainSession = sessions.find(s => s.session_hash.startsWith('main_chat_'));
+            const focusSessions = sessions.filter(s => !s.session_hash.startsWith('main_chat_'));
+            
+            return (
+              <>
+                {mainSession && (
+                  <>
+                    <div className="sessions-label" style={{ marginTop: '16px' }}>Home Base</div>
+                    <div
+                      className={`session-item ${currentSessionHash === mainSession.session_hash ? 'active' : ''}`}
+                      onClick={() => onSwitchSession(mainSession.session_hash)}
+                    >
+                      <div className="session-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                          <polyline points="9 22 9 12 15 12 15 22"/>
+                        </svg>
+                      </div>
+                      <div className="session-details">
+                        <div className="session-item-title">{mainSession.title}</div>
+                        <div className="session-time">{formatTime(mainSession.updated_at || mainSession.created_at)}</div>
+                      </div>
+                    </div>
+                    <hr className="sidebar-divider" style={{ borderColor: 'rgba(255,255,255,0.1)', margin: '16px 0' }} />
+                  </>
+                )}
+
+                {focusSessions.length > 0 && (
+                  <div className="sessions-label">Focus Rooms</div>
+                )}
+                {focusSessions.map((s) => (
+                  <div
+                    key={s.session_hash}
+                    className={`session-item ${currentSessionHash === s.session_hash ? 'active' : ''}`}
+                    onClick={() => onSwitchSession(s.session_hash)}
+                  >
+                    <div className="session-icon">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                      </svg>
+                    </div>
+                    <div className="session-details">
+                      <div className="session-item-title">{s.title}</div>
+                      <div className="session-time">{formatTime(s.updated_at || s.created_at)}</div>
+                    </div>
+                    <button 
+                      className="delete-session-btn"
+                      onClick={(e) => onDeleteSession(e, s.session_hash)}
+                      title="Delete Chat"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="3 6 5 6 21 6"/>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                        <line x1="10" y1="11" x2="10" y2="17"/>
+                        <line x1="14" y1="11" x2="14" y2="17"/>
+                      </svg>
+                    </button>
+                  </div>
+                ))}
+              </>
+            );
+          })()}
         </div>
 
         {/* Memory Settings & Focus Profile Buttons */}

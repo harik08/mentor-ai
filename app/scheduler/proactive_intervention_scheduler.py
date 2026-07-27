@@ -31,12 +31,8 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
     directives = status_data.get("directives", [])
     pending_directives = [d for d in directives if d.get("status") == "assigned"]
 
-    sessions = memory_manager.get_user_sessions(user_id)
-    if not sessions:
-        memory_manager.get_current_session(user_id)
-        sessions = memory_manager.get_user_sessions(user_id)
-    
-    session_hash = sessions[0]["session_hash"] if sessions else "default"
+    # Hybrid Architecture: Always send proactive interventions to the Main Chat
+    session_hash = f"main_chat_{user_id}"
     chat_history = memory_manager.get_session_history(session_hash, limit=5)
 
     # ---------------------------------------------
@@ -84,6 +80,7 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
     # ---------------------------------------------
     # INTERVENTION 3: Anti-Ghosting Intercept
     # ---------------------------------------------
+    sessions = memory_manager.get_user_sessions(user_id)
     if sessions and sessions[0].get("last_message_at"):
         try:
             last_msg_time = datetime.strptime(sessions[0]["last_message_at"].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S")

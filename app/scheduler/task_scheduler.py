@@ -24,13 +24,8 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
         
         logger.info(f"Processing due task {task_id} for user {user_id}: {title}")
         
-        # Find active session or default session for user
-        sessions = memory_manager.get_user_sessions(user_id)
-        if not sessions:
-            memory_manager.get_current_session(user_id)
-            sessions = memory_manager.get_user_sessions(user_id)
-            
-        session_hash = sessions[0]["session_hash"] if sessions else "default"
+        # Hybrid Architecture: Always send scheduled tasks to the Main Chat
+        session_hash = f"main_chat_{user_id}"
         chat_history = memory_manager.get_session_history(session_hash, limit=5)
         
         postpone_count = task.get("postpone_count", 0)
