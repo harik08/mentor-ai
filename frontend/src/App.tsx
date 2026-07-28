@@ -3,6 +3,7 @@ import { subscribeUserToPush, getNotificationPermissionStatus } from './utils/pu
 import { CalendarView } from './components/Calendar';
 import { RoutineSettings } from './components/RoutineSettings';
 import { API_BASE } from './config';
+import { fetchJsonWithRetry, fetchWithRetry, getErrorMessage } from './utils/apiClient';
 import { parseMarkdown } from './utils/markdown';
 import { AudioQueuePlayer, filterTextForTTS, detectSentences } from './utils/audioPlayer';
 import type {
@@ -11,6 +12,7 @@ import type {
 } from './types';
 import MessageItem from './components/chat/MessageItem';
 import ChatInput from './components/chat/ChatInput';
+import { ToastStack, type ToastMessage } from './components/Toast';
 import Sidebar from './components/layout/Sidebar';
 import { MentorDirectivesBanner } from './components/MentorDirectivesBanner';
 import { LifeAuditWizard } from './components/LifeAuditWizard';
@@ -35,6 +37,7 @@ export default function App() {
 
   // ── UI State ─────────────────────────────────────────────────
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [inputValue, setInputValue] = useState<string>('');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
@@ -44,32 +47,6 @@ export default function App() {
   const userName = 'Hari';
 
   const userId = 12345;
-
-  const checkAuditStatus = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/audit/status?user_id=${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (!data.completed) {
-          if (data.is_new_user) {
-            setShowAuditWizard(true);
-          } else {
-            setShowAuditPrompt(true);
-          }
-        } else {
-          setShowAuditWizard(false);
-          setShowAuditPrompt(false);
-        }
-      }
-    } catch (err) {
-      console.error('Error checking audit status:', err);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    checkAuditStatus();
-  }, [checkAuditStatus]);
 
   // ── Streaming State ──────────────────────────────────────────
   const streamingSessionsRef = useRef<Map<string, StreamState>>(new Map());
@@ -133,7 +110,7 @@ export default function App() {
   // ── Refs ─────────────────────────────────────────────────────
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const wakeLockRef = useRef<any>(null); // Type 'any' used here for simplicity as WakeLock is relatively new
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const isNearBottomRef = useRef<boolean>(true);
   const currentSessionHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -143,6 +120,61 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const audioPlayerRef = useRef<AudioQueuePlayer | null>(null);
   const processedLengthRef = useRef<number>(0);
+  const toastTimeoutsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimeoutsRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimeoutsRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback((text: string, kind: ToastMessage['kind'] = 'error') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev, { id, text, kind }]);
+    const timeoutId = setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+      toastTimeoutsRef.current.delete(id);
+    }, 5000);
+    toastTimeoutsRef.current.set(id, timeoutId);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      toastTimeoutsRef.current.forEach((timeoutId) => clearTimeout(timeoutId));
+      toastTimeoutsRef.current.clear();
+    };
+  }, []);
+
+  const checkAuditStatus = useCallback(async () => {
+    try {
+      const data = await fetchJsonWithRetry<{ completed: boolean; is_new_user: boolean }>(
+        `${API_BASE}/api/audit/status?user_id=${userId}`,
+        {},
+        { retries: 1 },
+      );
+      if (!data.completed) {
+        if (data.is_new_user) {
+          setShowAuditWizard(true);
+        } else {
+          setShowAuditPrompt(true);
+        }
+      } else {
+        setShowAuditWizard(false);
+        setShowAuditPrompt(false);
+      }
+    } catch (err) {
+      console.error('Error checking audit status:', err);
+      pushToast(getErrorMessage(err, 'Could not load onboarding status.'));
+    }
+  }, [userId, pushToast]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    checkAuditStatus();
+  }, [checkAuditStatus]);
 
   // ════════════════════════════════════════════════════════════
   // Cognitive Mirror & Goals API
@@ -328,18 +360,25 @@ export default function App() {
 
   useEffect(() => { currentSessionHashRef.current = currentSessionHash; }, [currentSessionHash]);
 
-  const fetchSessions = useCallback(async () => {
+  const fetchSessions = useCallback(async (notifyOnError = false) => {
     try {
-      const response = await fetch(`${API_BASE}/api/sessions?user_id=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setSessions(data.sessions || []);
-        if (data.sessions && data.sessions.length > 0 && !currentSessionHashRef.current) {
-          setCurrentSessionHash(data.sessions[0].session_hash);
-        }
+      const data = await fetchJsonWithRetry<{ sessions?: ChatSession[] }>(
+        `${API_BASE}/api/sessions?user_id=${userId}`,
+        {},
+        { retries: 1 },
+      );
+      const nextSessions = data.sessions || [];
+      setSessions(nextSessions);
+      if (nextSessions.length > 0 && !currentSessionHashRef.current) {
+        setCurrentSessionHash(nextSessions[0].session_hash);
       }
-    } catch (err) { console.error('Error fetching sessions:', err); }
-  }, [userId]);
+    } catch (err) {
+      console.error('Error fetching sessions:', err);
+      if (notifyOnError) {
+        pushToast(getErrorMessage(err, 'Could not load chat sessions.'));
+      }
+    }
+  }, [userId, pushToast]);
 
   // Typewriter interval
   useEffect(() => {
@@ -370,7 +409,7 @@ export default function App() {
           if (isTemp) { setTempHistory((prev) => [...prev, finalMessage]); }
           else {
             if (currentSessionHashRef.current === hash) { setHistory((prev) => [...prev, finalMessage]); }
-            fetchSessions();
+            fetchSessions(false);
           }
           streamingSessionsRef.current.delete(hash);
           changed = true;
@@ -382,43 +421,51 @@ export default function App() {
     return () => clearInterval(id);
   }, [fetchSessions]);
 
-  const fetchHistory = useCallback(async (hash: string) => {
+  const fetchHistory = useCallback(async (hash: string, notifyOnError = false) => {
     try {
-      const response = await fetch(`${API_BASE}/api/sessions/${hash}/history`);
-      if (response.ok) {
-        const data = await response.json();
-        const serverHistory: Message[] = data.history || [];
-        setHistory((prevHistory) => {
-          return serverHistory.map((serverMsg, idx) => {
-            const prevMsg = prevHistory[idx];
-            
-            // Explicit user decisions in local state ('declined', 'scheduled', 'added') MUST override default 'pending'
-            const taskStatus = (prevMsg?.task_status && prevMsg.task_status !== 'pending')
-              ? prevMsg.task_status
-              : (serverMsg.task_status || prevMsg?.task_status);
+      const data = await fetchJsonWithRetry<{ history?: Message[] }>(
+        `${API_BASE}/api/sessions/${hash}/history`,
+        {},
+        { retries: 1 },
+      );
+      const serverHistory: Message[] = data.history || [];
+      setHistory((prevHistory) => {
+        return serverHistory.map((serverMsg, idx) => {
+          const prevMsg = prevHistory[idx];
 
-            const bridgeStatus = (prevMsg?.action_bridge?.status && prevMsg.action_bridge.status !== 'pending')
-              ? prevMsg.action_bridge.status
-              : (serverMsg.action_bridge?.status || prevMsg?.action_bridge?.status);
+          // Explicit user decisions in local state ('declined', 'scheduled', 'added') MUST override default 'pending'
+          const taskStatus = (prevMsg?.task_status && prevMsg.task_status !== 'pending')
+            ? prevMsg.task_status
+            : (serverMsg.task_status || prevMsg?.task_status);
 
-            return {
-              ...serverMsg,
-              task_proposal: serverMsg.task_proposal || prevMsg?.task_proposal,
-              task_status: taskStatus,
-              action_bridge: (serverMsg.action_bridge || prevMsg?.action_bridge) ? {
-                ...(serverMsg.action_bridge || prevMsg?.action_bridge!),
-                status: bridgeStatus || (serverMsg.action_bridge?.status || 'pending')
-              } : undefined,
-            };
-          });
+          const bridgeStatus = (prevMsg?.action_bridge?.status && prevMsg.action_bridge.status !== 'pending')
+            ? prevMsg.action_bridge.status
+            : (serverMsg.action_bridge?.status || prevMsg?.action_bridge?.status);
+
+          const mergedBridge = serverMsg.action_bridge || prevMsg?.action_bridge;
+
+          return {
+            ...serverMsg,
+            task_proposal: serverMsg.task_proposal || prevMsg?.task_proposal,
+            task_status: taskStatus,
+            action_bridge: mergedBridge ? {
+              ...mergedBridge,
+              status: bridgeStatus || mergedBridge.status || 'pending'
+            } : undefined,
+          };
         });
+      });
+    } catch (err) {
+      console.error('Error loading history:', err);
+      if (notifyOnError) {
+        pushToast(getErrorMessage(err, 'Could not load chat history.'));
       }
-    } catch (err) { console.error('Error loading history:', err); }
-  }, []);
+    }
+  }, [pushToast]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchSessions();
+    fetchSessions(true);
   }, [fetchSessions]);
 
   // Periodic polling for proactive intervention messages every 15 seconds
@@ -426,7 +473,7 @@ export default function App() {
     if (!currentSessionHash || currentSessionHash === 'temporary') return;
     const interval = setInterval(() => {
       if (streamingSessionsRef.current.size === 0) {
-        fetchHistory(currentSessionHash);
+        fetchHistory(currentSessionHash, false);
       }
     }, 15000);
     return () => clearInterval(interval);
@@ -453,7 +500,7 @@ export default function App() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsEditingTitle(false);
-    if (currentSessionHash && currentSessionHash !== 'temporary') { fetchHistory(currentSessionHash); }
+    if (currentSessionHash && currentSessionHash !== 'temporary') { fetchHistory(currentSessionHash, true); }
     isNearBottomRef.current = true;
     const timer = setTimeout(() => { scrollToBottom(true); }, 100);
     return () => clearTimeout(timer);
@@ -473,10 +520,18 @@ export default function App() {
     if (hash === currentSessionHash) { setIsSidebarOpen(false); return; }
     cleanupCurrentIfEmpty();
     try {
-      const response = await fetch(`${API_BASE}/api/sessions/switch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, session_hash: hash }) });
-      if (response.ok) { setCurrentSessionHash(hash); setIsSidebarOpen(false); }
-    } catch (err) { console.error('Error switching session:', err); }
-  }, [userId, currentSessionHash, cleanupCurrentIfEmpty]);
+      await fetchWithRetry(`${API_BASE}/api/sessions/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, session_hash: hash })
+      }, { retries: 1 });
+      setCurrentSessionHash(hash);
+      setIsSidebarOpen(false);
+    } catch (err) {
+      console.error('Error switching session:', err);
+      pushToast(getErrorMessage(err, 'Could not switch to that session.'));
+    }
+  }, [userId, currentSessionHash, cleanupCurrentIfEmpty, pushToast]);
 
   const handleNewSession = useCallback(async () => {
     if (currentSessionHash !== 'temporary' && history.length === 0 && !streamingSessionsRef.current.has(currentSessionHash)) {
@@ -485,13 +540,27 @@ export default function App() {
       return;
     }
     try {
-      const response = await fetch(`${API_BASE}/api/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId }) });
-      if (response.ok) {
-        const data = await response.json();
-        if (data.session) { setSessions((prev) => [data.session, ...prev]); setCurrentSessionHash(data.session.session_hash); setHistory([]); setIsSidebarOpen(false); }
+      const data = await fetchJsonWithRetry<{ session?: ChatSession }>(
+        `${API_BASE}/api/sessions`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId })
+        },
+        { retries: 1 },
+      );
+      if (data.session) {
+        const createdSession = data.session;
+        setSessions((prev) => [createdSession, ...prev]);
+        setCurrentSessionHash(createdSession.session_hash);
+        setHistory([]);
+        setIsSidebarOpen(false);
       }
-    } catch (err) { console.error('Error creating new session:', err); }
-  }, [userId, currentSessionHash, history]);
+    } catch (err) {
+      console.error('Error creating new session:', err);
+      pushToast(getErrorMessage(err, 'Could not start a new session.'));
+    }
+  }, [userId, currentSessionHash, history, pushToast]);
 
   const handleNewTemporarySession = useCallback(() => {
     cleanupCurrentIfEmpty();
@@ -511,28 +580,37 @@ export default function App() {
     const title = editTitleValue.trim();
     if (!title || currentSessionHash === 'temporary') return;
     try {
-      const response = await fetch(`${API_BASE}/api/sessions/${currentSessionHash}/rename`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) });
-      if (response.ok) { setSessions((prev) => prev.map((s) => s.session_hash === currentSessionHash ? { ...s, title } : s)); setIsEditingTitle(false); }
-    } catch (err) { console.error('Error renaming session:', err); }
-  }, [editTitleValue, currentSessionHash]);
+      await fetchWithRetry(`${API_BASE}/api/sessions/${currentSessionHash}/rename`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title })
+      }, { retries: 1 });
+      setSessions((prev) => prev.map((s) => s.session_hash === currentSessionHash ? { ...s, title } : s));
+      setIsEditingTitle(false);
+    } catch (err) {
+      console.error('Error renaming session:', err);
+      pushToast(getErrorMessage(err, 'Could not rename this session.'));
+    }
+  }, [editTitleValue, currentSessionHash, pushToast]);
 
   const handleDeleteSession = useCallback(async (e: React.MouseEvent, hash: string) => {
     e.stopPropagation();
     if (!window.confirm('Are you sure you want to delete this chat? This will erase all database history and vector memories.')) return;
     try {
-      const response = await fetch(`${API_BASE}/api/sessions/${hash}`, { method: 'DELETE' });
-      if (response.ok) {
-        setSessions((prev) => {
-          const updatedSessions = prev.filter((s) => s.session_hash !== hash);
-          if (currentSessionHashRef.current === hash) {
-            if (updatedSessions.length > 0) { setCurrentSessionHash(updatedSessions[0].session_hash); }
-            else { setCurrentSessionHash('temporary'); setTempHistory([]); }
-          }
-          return updatedSessions;
-        });
-      }
-    } catch (err) { console.error('Error deleting session:', err); }
-  }, []);
+      await fetchWithRetry(`${API_BASE}/api/sessions/${hash}`, { method: 'DELETE' }, { retries: 1 });
+      setSessions((prev) => {
+        const updatedSessions = prev.filter((s) => s.session_hash !== hash);
+        if (currentSessionHashRef.current === hash) {
+          if (updatedSessions.length > 0) { setCurrentSessionHash(updatedSessions[0].session_hash); }
+          else { setCurrentSessionHash('temporary'); setTempHistory([]); }
+        }
+        return updatedSessions;
+      });
+    } catch (err) {
+      console.error('Error deleting session:', err);
+      pushToast(getErrorMessage(err, 'Could not delete this session.'));
+    }
+  }, [pushToast]);
 
   // ════════════════════════════════════════════════════════════
   // Chat Send / Stop / Input
@@ -561,11 +639,11 @@ export default function App() {
     try {
       abortControllerRef.current = new AbortController();
       const historyContext = isTemp ? tempHistory.map((m) => ({ role: m.role, content: m.content })) : [];
-      const response = await fetch(`${API_BASE}/api/chat/stream`, {
+      const response = await fetchWithRetry(`${API_BASE}/api/chat/stream`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: webSearchEnabled }),
         signal: abortControllerRef.current.signal,
-      });
+      }, { retries: 1 });
       if (!response.body) { throw new Error('No readable response body'); }
 
       const reader = response.body.getReader();
@@ -633,13 +711,14 @@ export default function App() {
       const error = err as Error;
       if (error.name === 'AbortError') { streamingSessionsRef.current.delete(capturedHash); setStreamTick(t => t + 1); return; }
       console.error('Error in chat stream:', err);
+      pushToast(getErrorMessage(err, 'Connection lost while streaming. Please retry.'));
       const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
       if (isTemp) { setTempHistory((prev) => [...prev, errMsg]); }
       else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, errMsg]); }
       streamingSessionsRef.current.delete(capturedHash);
       setStreamTick(t => t + 1);
     }
-  }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, autoSpeakEnabled, processStreamingText, pushToast]);
 
   const handleStopMessage = useCallback(async () => {
     if (!currentSessionHash) return;
@@ -1101,6 +1180,7 @@ export default function App() {
 
   return (
     <div className="app-container">
+      <ToastStack items={toasts} onDismiss={dismissToast} />
       {/* ── Sidebar ── */}
       <Sidebar
         sessions={sessions}
@@ -1278,8 +1358,8 @@ export default function App() {
                 {currentSessionHash !== 'temporary' && (
                   <div className="active-chat-actions">
                     <button className="new-chat-top-btn" onClick={handleNewSession} title="Start New Chat">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px' }}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                      New Chat
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                      <span className="btn-label">New Chat</span>
                     </button>
                     <button className="rename-toggle-btn secondary" onClick={startRenameMode} title="Rename Chat">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
@@ -1293,7 +1373,7 @@ export default function App() {
         </header>
 
         {/* Mentor Authority Status & Directives Banner */}
-        <MentorDirectivesBanner userId={userId} />
+        <MentorDirectivesBanner userId={userId} onSendMessage={handleSendMessage} />
 
         {/* Life Audit Prompt Banner for existing users */}
         {showAuditPrompt && (
@@ -1334,15 +1414,15 @@ export default function App() {
               {currentSessionHash !== 'temporary' && (
                 <div className="welcome-starter-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'center', marginTop: '20px', maxWidth: '560px' }}>
                   <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
                     Structure today's focus
                   </button>
                   <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
                     Review focus goals
                   </button>
                   <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
                     Set evening check-in
                   </button>
                 </div>

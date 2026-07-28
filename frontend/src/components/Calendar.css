@@ -67,3 +67,29 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+.calendar-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.calendar-error p {
+  color: #fca5a5;
+}
+
+.calendar-retry-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.calendar-retry-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}

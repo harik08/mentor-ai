@@ -47,7 +47,7 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
             return {
                 success: false,
                 permission,
-                message: permission === 'denied' 
+                message: permission === 'denied'
                     ? 'Notifications are blocked in your browser settings. Please allow notifications for this site.'
                     : 'Notification permission was not granted.'
             };
@@ -60,7 +60,7 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
         if (!response.ok) {
             throw new Error('Failed to fetch VAPID public key from server');
         }
-        
+
         const data = await response.json();
         if (!data.public_key) {
             throw new Error('VAPID public key missing from server response');
@@ -94,12 +94,12 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
             permission: 'granted',
             message: 'Push notifications successfully enabled!'
         };
-    } catch (err: any) {
+    } catch (err) {
         console.error('Failed to subscribe user to push notifications:', err);
         return {
             success: false,
             permission: Notification.permission || 'unsupported',
-            message: err.message || 'An error occurred while enabling notifications.'
+            message: err instanceof Error ? err.message : 'An error occurred while enabling notifications.'
         };
     }
 }

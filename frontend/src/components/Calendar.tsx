@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '../config';
+import { fetchJsonWithRetry, getErrorMessage } from '../utils/apiClient';
 import './Calendar.css';
 
 interface Task {
@@ -13,19 +14,29 @@ interface Task {
 export const CalendarView: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>('');
+
+  const loadTasks = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await fetchJsonWithRetry<{ tasks?: Task[] }>(
+        `${API_BASE}/api/tasks/`,
+        {},
+        { retries: 1 },
+      );
+      setTasks(data.tasks || []);
+    } catch (err) {
+      console.error('Error fetching tasks', err);
+      setError(getErrorMessage(err, 'Could not load check-ins right now.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/tasks/`)
-      .then(res => res.json())
-      .then(data => {
-        setTasks(data.tasks || []);
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error("Error fetching tasks", err);
-        setLoading(false);
-      });
-  }, []);
+    loadTasks();
+  }, [loadTasks]);
 
   const formatTaskTime = (timeStr: string) => {
     try {
@@ -44,6 +55,15 @@ export const CalendarView: React.FC = () => {
   };
 
   if (loading) return <div className="calendar-loading">Loading check-ins schedule...</div>;
+
+  if (error) {
+    return (
+      <div className="calendar-loading calendar-error" role="status" aria-live="polite">
+        <p>{error}</p>
+        <button type="button" className="calendar-retry-btn" onClick={loadTasks}>Try again</button>
+      </div>
+    );
+  }
 
   return (
     <div className="calendar-container">

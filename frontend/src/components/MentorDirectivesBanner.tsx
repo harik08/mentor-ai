@@ -27,6 +27,7 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
   }, [userId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchStatus();
     // Poll every 30 seconds to keep directives up to date
     const interval = setInterval(fetchStatus, 30000);
