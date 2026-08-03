@@ -23,10 +23,10 @@ class LLMRouter:
             return OpenRouterService(self.model)
         elif self.provider == "ollama":
             return OllamaService(self.model)
-        elif self.provider == "gemini":
+        elif self.provider in ("gemini", "deepseek"):
             return GeminiService()
         else:
-            logger.warning(f"Unknown provider '{self.provider}', falling back to Gemini.")
+            logger.warning(f"Unknown provider '{self.provider}', falling back to Gemini/LiteLLM.")
             return GeminiService()
 
 

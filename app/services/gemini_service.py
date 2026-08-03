@@ -8,8 +8,13 @@ logger = get_logger(__name__)
 
 class GeminiService(LLMService):
     def __init__(self):
-        # LiteLLM uses GEMINI_API_KEY for Google AI Studio API authentication
-        os.environ["GEMINI_API_KEY"] = settings.GEMINI_API_KEY
+        # LiteLLM uses GEMINI_API_KEY and DEEPSEEK_API_KEY for provider authentication
+        if settings.GEMINI_API_KEY:
+            os.environ["GEMINI_API_KEY"] = settings.GEMINI_API_KEY
+        if settings.DEEPSEEK_API_KEY:
+            os.environ["DEEPSEEK_API_KEY"] = settings.DEEPSEEK_API_KEY
+        if settings.OPENROUTER_API_KEY:
+            os.environ["OPENROUTER_API_KEY"] = settings.OPENROUTER_API_KEY
         
         # Parse fallback models
         self.models = [m.strip() for m in settings.FALLBACK_MODELS.split(",") if m.strip()]

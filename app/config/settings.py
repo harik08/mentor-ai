@@ -26,9 +26,10 @@ class Settings(BaseSettings):
 
     OPENROUTER_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
-    MODEL_PROVIDER: str = "gemini"
-    DEFAULT_MODEL: str = "gemini/gemini-3.5-flash"
-    FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-3-flash,gemini/gemini-2.5-flash-lite,gemini/gemini-3.5-flash,gemini/gemini-3.1-flash-lite"
+    DEEPSEEK_API_KEY: str = ""
+    MODEL_PROVIDER: str = "deepseek"
+    DEFAULT_MODEL: str = "deepseek/deepseek-chat"
+    FALLBACK_MODELS: str = "deepseek/deepseek-chat,gemini/gemini-2.5-flash"
     REASONING_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash-lite,gemini/gemini-3.5-flash,gemini/gemini-3-flash,gemini/gemini-3.1-flash-lite"
     RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-3-flash,gemini/gemini-3.5-flash,gemini/gemini-3.1-flash-lite"
     TEMPERATURE: float = 0.9

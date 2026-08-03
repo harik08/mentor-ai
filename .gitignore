@@ -1,13 +1,33 @@
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Environment and secret keys
 .env
+.env.*
+!.env.example
+*.key
+
+# Virtual environments
 .venv
 venv/
 ENV/
 env.bak/
 venv.bak/
+
+# App storage and databases
 app/db/
 *.db
-scratch/
+*.sqlite3
 
+# Scratch & temporary files
+scratch/
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Node / Frontend build output
+node_modules/
+frontend/node_modules/
+frontend/dist/
