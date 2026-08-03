@@ -5,13 +5,88 @@ from pywebpush import webpush, WebPushException
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
 from app.services.router import llm_router
-from app.services.daily_briefing_service import generate_daily_briefing
 from app.config.settings import settings
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 CHECK_INTERVAL_SECONDS = 300  # Check every 5 minutes
+
+async def generate_daily_briefing(user_id: int, memory_manager: MemoryManager) -> dict:
+    """Generates (or updates) today's daily briefing for the user using LLM and memory context."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    
+    audit = memory_manager.get_life_audit(user_id) or {}
+    status_data = memory_manager.get_mentor_status(user_id) or {}
+    directives = [d.get("directive") for d in status_data.get("directives", []) if d.get("status") == "assigned"]
+    
+    session_hash = f"main_chat_{user_id}"
+    chat_history = memory_manager.get_session_history(session_hash, limit=5)
+    
+    prompt = (
+        f"You are an authoritative AI Mentor. Generate a concise daily progress briefing for today ({today}).\n"
+        f"User Life Goals / Audit context: {json.dumps(audit)}\n"
+        f"Active Directives: {json.dumps(directives)}\n\n"
+        "Respond in valid JSON with exactly the following fields:\n"
+        "{\n"
+        '  "progress_summary": "1-2 sentence evaluation of current status and focus",\n'
+        '  "direction_note": "Key priority for today",\n'
+        '  "suggested_actions": ["Action 1", "Action 2", "Action 3"],\n'
+        '  "message": "Clear, direct motivational briefing paragraph for the user (zero emojis)."\n'
+        "}\n"
+        "Do not include markdown backticks around the JSON."
+    )
+    
+    try:
+        raw_response = await llm_router.get_response("Generate daily briefing.", prompt, chat_history=chat_history)
+        cleaned = raw_response.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        data = json.loads(cleaned)
+        
+        progress_summary = data.get("progress_summary", "Focus on executing core directives today.")
+        direction_note = data.get("direction_note", "Maintain consistency across active goals.")
+        suggested_actions = data.get("suggested_actions", [])
+        message = data.get("message", raw_response)
+        
+        memory_manager.save_daily_briefing(
+            user_id=user_id,
+            briefing_date=today,
+            progress_summary=progress_summary,
+            direction_note=direction_note,
+            suggested_actions_json=json.dumps(suggested_actions),
+            message=message
+        )
+        
+        return {
+            "user_id": user_id,
+            "briefing_date": today,
+            "progress_summary": progress_summary,
+            "direction_note": direction_note,
+            "suggested_actions": suggested_actions,
+            "message": message
+        }
+    except Exception as e:
+        logger.error(f"Error generating daily briefing: {e}")
+        fallback_msg = "Focus on executing your primary directives today. Maintain consistency and avoid distractions."
+        fallback_briefing = {
+            "user_id": user_id,
+            "briefing_date": today,
+            "progress_summary": "Focus on executing core directives today.",
+            "direction_note": "Maintain consistency across active goals.",
+            "suggested_actions": ["Complete key task", "Review daily goals"],
+            "message": fallback_msg
+        }
+        try:
+            memory_manager.save_daily_briefing(
+                user_id=user_id,
+                briefing_date=today,
+                progress_summary=fallback_briefing["progress_summary"],
+                direction_note=fallback_briefing["direction_note"],
+                suggested_actions_json=json.dumps(fallback_briefing["suggested_actions"]),
+                message=fallback_msg
+            )
+        except Exception:
+            pass
+        return fallback_briefing
 
 async def process_proactive_interventions(memory_manager: MemoryManager, task_service: TaskService):
     user_id = 12345  # Primary user context
