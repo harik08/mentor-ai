@@ -110,3 +110,17 @@ export interface MentorStatus {
   directives: MentorDirective[];
 }
 
+export interface BriefingAction {
+  title: string;
+  category: string;
+  rationale: string;
+}
+
+export interface DailyBriefing {
+  briefing_date: string;
+  progress_summary: string;
+  direction_note: string;
+  suggested_actions: BriefingAction[];
+  message: string;
+}
+

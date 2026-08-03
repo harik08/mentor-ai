@@ -248,6 +248,19 @@ class MemoryManager:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS daily_briefings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    briefing_date TEXT NOT NULL,
+                    progress_summary TEXT DEFAULT '',
+                    direction_note TEXT DEFAULT '',
+                    suggested_actions TEXT DEFAULT '[]',
+                    message TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, briefing_date)
+                )
+            ''')
             
             # Migrations for existing databases
             try:
@@ -1388,6 +1401,54 @@ class MemoryManager:
                 conn.commit()
         except Exception as e:
             logger.error(f"Error logging proactive intervention: {e}")
+
+    # --- DAILY BRIEFING METHODS ---
+
+    def save_daily_briefing(self, user_id: int, briefing_date: str, progress_summary: str,
+                            direction_note: str, suggested_actions_json: str, message: str):
+        """Saves (or replaces) the daily progress briefing for a given date."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO daily_briefings
+                    (user_id, briefing_date, progress_summary, direction_note, suggested_actions, message, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(user_id, briefing_date) DO UPDATE SET
+                    progress_summary=excluded.progress_summary,
+                    direction_note=excluded.direction_note,
+                    suggested_actions=excluded.suggested_actions,
+                    message=excluded.message,
+                    created_at=CURRENT_TIMESTAMP
+                    """,
+                    (user_id, briefing_date, progress_summary, direction_note, suggested_actions_json, message)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error saving daily briefing for user {user_id}: {e}")
+
+    def get_daily_briefing_for_date(self, user_id: int, briefing_date: str) -> Optional[dict]:
+        """Returns the daily briefing for a specific date, with suggested_actions parsed."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    "SELECT * FROM daily_briefings WHERE user_id = ? AND briefing_date = ?",
+                    (user_id, briefing_date)
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                data = dict(row)
+                import json
+                try:
+                    data["suggested_actions"] = json.loads(data.get("suggested_actions") or "[]")
+                except Exception:
+                    data["suggested_actions"] = []
+                return data
+        except Exception as e:
+            logger.error(f"Error fetching daily briefing for user {user_id}: {e}")
+            return None
 
 
 

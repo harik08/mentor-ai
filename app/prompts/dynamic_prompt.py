@@ -215,6 +215,35 @@ def generate_dynamic_prompt(user_id: int, memory_manager: MemoryManager, memory_
     meta_prompt = profile.get("meta_prompt", "")
     
     prompt = BASE_PROMPT
+
+    # ---------------------------------------------
+    # PERSONALIZATION & PREFERRED COACHING STYLE
+    # ---------------------------------------------
+    try:
+        audit = memory_manager.get_life_audit(user_id)
+    except Exception:
+        audit = None
+    if audit:
+        if audit.get("authority_accepted"):
+            prompt += (
+                "\n[PREFERRED COACHING STYLE: ACCOUNTABLE]\n"
+                "This user asked to be held accountable. Be direct, concrete, and follow-up oriented. "
+                "Challenge excuses respectfully and keep them honest about their commitments, while staying warm.\n"
+            )
+        else:
+            prompt += (
+                "\n[PREFERRED COACHING STYLE: ENCOURAGING]\n"
+                "This user prefers gentle, encouraging support. Lead with empathy and validation, celebrate small wins, "
+                "and invite (never pressure) action. Keep accountability light and supportive.\n"
+            )
+
+    prompt += (
+        "\n[PERSONALIZATION DIRECTIVES]\n"
+        "- Proactively weave in what you already know about this person: their active goals, past concerns, habits, and stuck points. "
+        "Do NOT make them repeat context they have already shared.\n"
+        "- When it is natural, connect the current conversation back to their stated goals and gently surface a relevant next step.\n"
+        "- Continuously adapt your tone, length, and depth to their observed preferences (see Adaptive Style Notes below).\n"
+    )
     
     # ---------------------------------------------
     # LIFE PLAN & GOAL PHILOSOPHY
@@ -353,6 +382,41 @@ GOAL MANAGEMENT RULES:
                 # Weave in 1 probing question if there is an opening
                 prompt += f"\n- ACTIVE SOCRATIC QUESTIONS QUEUED: To help explore the user's capability depth or barriers, look for a natural transition to weave in this question: \"{probing_list[0]}\". Do not ask this out of context or list it abruptly.\n"
     except Exception as e:
+        pass
+
+    # ---------------------------------------------
+    # MENTOR REFLECTION LOG & GROWTH TIMELINE INJECTION
+    # ---------------------------------------------
+    try:
+        reflections = memory_manager.get_mentor_reflections(user_id, limit=3)
+        if reflections:
+            prompt += "\n[MENTOR REFLECTION LOG - YOUR EVOLVING INSIGHTS & THE USER'S GROWTH TIMELINE]\n"
+            prompt += (
+                "These are your own private reflections from past sessions, most recent first. "
+                "Use them to maintain continuity, track how the user is evolving over time, and avoid "
+                "making them re-explain context they've already shared:\n"
+            )
+            for r in reflections:
+                created = r.get("created_at", "")
+                date_label = str(created).split(" ")[0] if created else ""
+                insights = (r.get("key_insights") or "").strip()
+                mindset = (r.get("mindset_analysis") or "").strip()
+                playbook = (r.get("coaching_playbook") or "").strip()
+                entry_parts = []
+                if insights:
+                    entry_parts.append(f"Insights: {insights}")
+                if mindset:
+                    entry_parts.append(f"Mindset shift: {mindset}")
+                if playbook:
+                    entry_parts.append(f"Coaching approach that landed: {playbook}")
+                if entry_parts:
+                    prefix = f"[{date_label}] " if date_label else ""
+                    prompt += f"- {prefix}" + " | ".join(entry_parts) + "\n"
+            prompt += (
+                "Draw on this timeline to show you remember their journey and to guide them forward "
+                "with genuine continuity.\n"
+            )
+    except Exception:
         pass
 
     if meta_prompt:

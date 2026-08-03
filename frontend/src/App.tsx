@@ -17,6 +17,7 @@ import Sidebar from './components/layout/Sidebar';
 import { MentorDirectivesBanner } from './components/MentorDirectivesBanner';
 import { LifeAuditWizard } from './components/LifeAuditWizard';
 import { LifeAuditPromptBanner } from './components/LifeAuditPromptBanner';
+import { DailyBriefingCard } from './components/DailyBriefingCard';
 import { PasscodeGate } from './components/PasscodeGate';
 
 export default function App() {
@@ -96,6 +97,7 @@ export default function App() {
 
   // ── Cognitive Mirror & Goals State ───────────────────────────
   const [settingsTab, setSettingsTab] = useState<'memory' | 'mirror' | 'routines'>('memory');
+  const [mirrorSection, setMirrorSection] = useState<'today' | 'growth' | 'reflections'>('today');
   const [routinesUpdateTick, setRoutinesUpdateTick] = useState<number>(0);
   const [isSeedingProfile, setIsSeedingProfile] = useState<boolean>(false);
   const [cognitiveProfile, setCognitiveProfile] = useState<CognitiveProfileData | null>(null);
@@ -949,7 +951,7 @@ export default function App() {
         <div className="mirror-header">
           <div className="mirror-title-section">
             <h2 className="mirror-dashboard-title">Cognitive Mirror & Growth</h2>
-            <p className="mirror-subtitle">Inferred by your AI Mentor through analysis and reflection</p>
+            <p className="mirror-subtitle">Built by your AI Mentor from your chats &mdash; and used to personalize every response.</p>
           </div>
           <div className="mirror-header-actions">
             <button className="seed-profile-btn" onClick={handleSeedProfile} disabled={isSeedingProfile} title="Analyze all past chats to build your cognitive profile">
@@ -968,8 +970,14 @@ export default function App() {
           <div className="metric-card"><div className="metric-num">{profile.cognitive_style.problem_solving_style !== 'unclassified' ? 'Active' : 'Analyzing'}</div><div className="metric-label">Profile Status</div></div>
         </div>
 
-        <div className="mirror-grid">
-          <div className="mirror-col-left">
+        <div className="mirror-section-tabs">
+          <button type="button" className={`mirror-section-tab ${mirrorSection === 'today' ? 'active' : ''}`} onClick={() => setMirrorSection('today')}>Today &amp; Goals</button>
+          <button type="button" className={`mirror-section-tab ${mirrorSection === 'growth' ? 'active' : ''}`} onClick={() => setMirrorSection('growth')}>Your Growth</button>
+          <button type="button" className={`mirror-section-tab ${mirrorSection === 'reflections' ? 'active' : ''}`} onClick={() => setMirrorSection('reflections')}>Reflections &amp; Timeline</button>
+        </div>
+
+        {mirrorSection === 'growth' && (
+          <div className="mirror-section-panel mirror-growth-grid">
             <div className="dashboard-card life-balance-card">
               <div className="card-header-with-icon">
                 <span className="card-icon">
@@ -1017,7 +1025,11 @@ export default function App() {
               </div>
             </div>
           </div>
-          <div className="mirror-col-right">
+        )}
+
+        {mirrorSection === 'today' && (
+          <div className="mirror-section-panel">
+            <p className="mirror-section-hint">Your mentor actively reads these goals and action plans and uses them to guide you in every chat.</p>
             <div className="dashboard-card goals-list-card">
               <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg></span><h3>Action Plan & Focus Goals</h3></div>
               <div className="card-body scrollable-goals">
@@ -1032,6 +1044,12 @@ export default function App() {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {mirrorSection === 'reflections' && (
+          <div className="mirror-section-panel">
+            <p className="mirror-section-hint">These reflections form your growth timeline. Your mentor uses them to remember your journey and keep continuity.</p>
             <div className="dashboard-card reflections-timeline-card">
               <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg></span><h3>Mentor Reflection Logs & Timeline</h3></div>
               <div className="card-body scrollable-reflections">
@@ -1041,7 +1059,7 @@ export default function App() {
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {isAddingGoal && (
           <div className="modal-backdrop" onClick={() => setIsAddingGoal(false)}>
@@ -1200,35 +1218,36 @@ export default function App() {
         onTriggerRoutine={handleTriggerRoutine}
       />
 
-      {/* ── Memory Settings Panel Overlay ── */}
+      {/* ── Settings Page (Memory / Cognitive Mirror / Custom Features) ── */}
       {isMemoryPanelOpen && (
-        <div className="memory-panel-overlay" onClick={() => setIsMemoryPanelOpen(false)}>
-          <div className="memory-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="memory-panel-header">
-              <h2 className="memory-panel-title">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" /></svg>
-                Settings
-              </h2>
-              <button className="memory-close-btn" onClick={() => setIsMemoryPanelOpen(false)}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-              </button>
-            </div>
+        <div className="settings-page">
+          <div className="settings-page-header">
+            <button className="settings-back-btn" onClick={() => setIsMemoryPanelOpen(false)} aria-label="Back to chat">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
+              <span className="settings-back-label">Chat</span>
+            </button>
+            <h2 className="settings-page-title">
+              {settingsTab === 'memory' ? 'Memory & Voice' : settingsTab === 'mirror' ? 'Cognitive Mirror' : 'Custom Features'}
+            </h2>
+            <span className="settings-header-spacer" />
+          </div>
 
-            <div className="settings-tab-bar">
-              <button className={`settings-tab-btn ${settingsTab === 'memory' ? 'active' : ''}`} onClick={() => setSettingsTab('memory')}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>
-                Memory & Voice
-              </button>
-              <button className={`settings-tab-btn ${settingsTab === 'mirror' ? 'active' : ''}`} onClick={() => { setSettingsTab('mirror'); fetchCognitiveProfile(); fetchReflections(); fetchGoals(); }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20" /></svg>
-                Cognitive Mirror
-              </button>
-              <button className={`settings-tab-btn ${settingsTab === 'routines' ? 'active' : ''}`} onClick={() => setSettingsTab('routines')}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M21 12H3M12 3v18" /></svg>
-                Custom Features
-              </button>
-            </div>
+          <div className="settings-tab-bar">
+            <button className={`settings-tab-btn ${settingsTab === 'memory' ? 'active' : ''}`} onClick={() => setSettingsTab('memory')}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>
+              Memory & Voice
+            </button>
+            <button className={`settings-tab-btn ${settingsTab === 'mirror' ? 'active' : ''}`} onClick={() => { setSettingsTab('mirror'); fetchCognitiveProfile(); fetchReflections(); fetchGoals(); }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20" /></svg>
+              Cognitive Mirror
+            </button>
+            <button className={`settings-tab-btn ${settingsTab === 'routines' ? 'active' : ''}`} onClick={() => setSettingsTab('routines')}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M21 12H3M12 3v18" /></svg>
+              Custom Features
+            </button>
+          </div>
 
+          <div className="settings-page-content">
             {settingsTab === 'memory' && (
               <>
                 <div className="memory-meta-section">
@@ -1375,6 +1394,9 @@ export default function App() {
         {/* Mentor Authority Status & Directives Banner */}
         <MentorDirectivesBanner userId={userId} onSendMessage={handleSendMessage} />
 
+        {/* Daily Progress Briefing (uses the backend daily analysis) */}
+        <DailyBriefingCard userId={userId} onActionAccepted={fetchGoals} onNotify={pushToast} />
+
         {/* Life Audit Prompt Banner for existing users */}
         {showAuditPrompt && (
           <LifeAuditPromptBanner onStartAudit={() => setShowAuditWizard(true)} />
@@ -1384,13 +1406,13 @@ export default function App() {
         {showAuditWizard && (
           <LifeAuditWizard
             userId={userId}
-            isModal={!showAuditPrompt}
+            isModal={true}
             onComplete={() => {
               setShowAuditWizard(false);
               setShowAuditPrompt(false);
               checkAuditStatus();
             }}
-            onClose={showAuditPrompt ? () => setShowAuditWizard(false) : undefined}
+            onClose={() => setShowAuditWizard(false)}
           />
         )}
 

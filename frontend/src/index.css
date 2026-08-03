@@ -2286,13 +2286,15 @@ button:not(:disabled):active,
 
 .voice-selector-wrapper {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   margin-top: 8px;
 }
 
 .voice-select {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   background: rgba(0, 0, 0, 0.3);
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -2314,6 +2316,7 @@ button:not(:disabled):active,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  flex: 0 1 auto;
   padding: 10px 16px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-color);
@@ -2341,6 +2344,16 @@ button:not(:disabled):active,
   background: rgba(168, 85, 247, 0.08);
   border-color: rgba(168, 85, 247, 0.3);
   animation: speech-pulse 1.2s infinite ease-in-out;
+}
+
+/* Stack voice select + preview button full-width on narrow screens to prevent overflow */
+@media (max-width: 560px) {
+
+  .voice-selector-wrapper .voice-select,
+  .voice-selector-wrapper .btn-play-preview {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 
 /* Auto-speak & push notification rows in Settings */
@@ -3744,6 +3757,24 @@ button:not(:disabled):active,
   color: #fff;
 }
 
+/* Mobile: let custom-feature card controls wrap instead of overflowing */
+@media (max-width: 480px) {
+  .routine-card-actions {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .routine-card-actions .buttons-wrapper {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .routine-card-actions .btn-action {
+    flex: 1 1 auto;
+    padding: 9px 12px;
+  }
+}
+
 /* Routine Form */
 .btn-back {
   background: transparent;
@@ -4760,4 +4791,385 @@ button:not(:disabled):active,
   border-radius: 12px;
   padding: 16px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+/* ============================================================
+   Dedicated In-App Settings Page (replaces the overlay popup)
+   ============================================================ */
+.settings-page {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-width);
+  background: #050505;
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  animation: page-slide-in 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes page-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.settings-page-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  background: #050505;
+}
+
+.settings-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px 0 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.settings-back-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--border-focus);
+  color: #fff;
+}
+
+.settings-page-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #fff;
+  margin: 0;
+}
+
+.settings-header-spacer {
+  flex: 1;
+}
+
+.settings-page .settings-tab-bar {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 10px 16px 0;
+}
+
+.settings-page-content {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 768px) {
+  .settings-page {
+    left: 0;
+  }
+
+  .settings-page-header {
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  }
+
+  .settings-page-content {
+    padding: 16px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .settings-back-label {
+    display: none;
+  }
+}
+
+/* ============================================================
+   Daily Briefing Card (top of chat workspace)
+   ============================================================ */
+.daily-briefing-card {
+  margin: 12px 16px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(168, 85, 247, 0.22);
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.08), rgba(168, 85, 247, 0.02));
+  border-radius: 14px;
+  animation: page-slide-in 0.3s ease;
+}
+
+.briefing-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.briefing-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.briefing-icon {
+  display: inline-flex;
+  color: #c084fc;
+}
+
+.briefing-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: #e9d5ff;
+  letter-spacing: 0.01em;
+}
+
+.briefing-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.briefing-refresh {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.briefing-refresh:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.briefing-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.briefing-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.briefing-dismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.briefing-message {
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.briefing-toggle {
+  margin-top: 10px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: #c084fc;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.briefing-toggle:hover {
+  text-decoration: underline;
+}
+
+.briefing-details {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.briefing-block-label {
+  display: block;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.briefing-block p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.briefing-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.briefing-action-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.briefing-action-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.briefing-action-title {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.briefing-action-why {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.briefing-action-add {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  color: #d8b4fe;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.briefing-action-add:hover {
+  background: rgba(168, 85, 247, 0.28);
+  color: #fff;
+}
+
+.briefing-action-added {
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #34d399;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .daily-briefing-card {
+    margin: 10px 10px 0;
+    padding: 12px;
+  }
+
+  .briefing-action-item {
+    flex-wrap: wrap;
+  }
+}
+
+/* ============================================================
+   Cognitive Mirror - 3 grouped sub-sections
+   ============================================================ */
+.mirror-section-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 16px 0;
+  flex-wrap: wrap;
+}
+
+.mirror-section-tab {
+  flex: 1 1 auto;
+  min-width: 120px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.mirror-section-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.mirror-section-tab.active {
+  background: rgba(168, 85, 247, 0.14);
+  border-color: rgba(168, 85, 247, 0.4);
+  color: #e9d5ff;
+}
+
+.mirror-section-panel {
+  animation: mirror-fade-in 0.25s ease;
+}
+
+.mirror-section-hint {
+  margin: 0 0 12px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.mirror-growth-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 768px) {
+  .mirror-growth-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@keyframes mirror-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

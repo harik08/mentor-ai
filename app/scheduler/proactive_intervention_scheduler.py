@@ -5,6 +5,7 @@ from pywebpush import webpush, WebPushException
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
 from app.services.router import llm_router
+from app.services.daily_briefing_service import generate_daily_briefing
 from app.config.settings import settings
 from app.utils.logger import get_logger
 
@@ -36,25 +37,21 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
     chat_history = memory_manager.get_session_history(session_hash, limit=5)
 
     # ---------------------------------------------
-    # INTERVENTION 1: Morning Briefing
+    # INTERVENTION 1: Daily Progress Briefing
     # ---------------------------------------------
     if wake_hour <= current_hour <= wake_hour + 1:
-        if not memory_manager.has_intervention_fired_today(user_id, "morning_briefing"):
-            logger.info(f"Triggering Morning Briefing proactive intervention for user {user_id}")
-            prompt = (
-                "You are an authoritative AI Mentor. It is morning. "
-                "Issue a sharp, direct morning briefing (2-3 sentences max). "
-                "Remind the user of their core goals, set the expectation for daily discipline, "
-                "and command them to report their action plan for today. Zero emojis, zero polite fluff."
-            )
+        if not memory_manager.has_intervention_fired_today(user_id, "daily_briefing"):
+            logger.info(f"Triggering Daily Progress Briefing for user {user_id}")
             try:
-                msg = await llm_router.get_response("Execute morning briefing.", prompt, chat_history=chat_history)
-                msg_content = f"[PROACTIVE MENTOR BRIEFING]\n{msg}"
-                memory_manager.add_chat_message(session_hash, "ai", msg_content)
-                memory_manager.log_proactive_intervention(user_id, "morning_briefing", msg_content)
-                send_push_notification(user_id, task_service, "Morning Mentor Briefing", msg)
+                briefing = await generate_daily_briefing(user_id, memory_manager)
+                if briefing and briefing.get("message"):
+                    msg = briefing["message"]
+                    msg_content = f"[DAILY MENTOR BRIEFING]\n{msg}"
+                    memory_manager.add_chat_message(session_hash, "ai", msg_content)
+                    memory_manager.log_proactive_intervention(user_id, "daily_briefing", msg_content)
+                    send_push_notification(user_id, task_service, "Your Daily Briefing", msg)
             except Exception as e:
-                logger.error(f"Error in morning briefing intervention: {e}")
+                logger.error(f"Error in daily briefing intervention: {e}")
 
     # ---------------------------------------------
     # INTERVENTION 2: Midday Directive Check

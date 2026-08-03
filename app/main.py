@@ -18,6 +18,7 @@ from app.scheduler.task_scheduler import start_task_scheduler
 from app.scheduler.routine_scheduler import start_routine_scheduler
 from app.scheduler.proactive_intervention_scheduler import start_proactive_intervention_scheduler
 from app.services.router import llm_router
+from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.services.cognitive_analyzer import CognitiveAnalyzer
 from app.services.groq_service import groq_service
@@ -649,6 +650,33 @@ async def delete_goal(goal_id: int):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error deleting goal {goal_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# --- Daily Briefing Endpoints ---
+
+@app.get("/api/briefing/today")
+async def get_today_briefing(user_id: int = 12345):
+    """Returns today's daily progress briefing and proactive suggestions, if one exists."""
+    try:
+        today = datetime.now().strftime("%Y-%m-%d")
+        briefing = memory_manager.get_daily_briefing_for_date(user_id, today)
+        return {"briefing": briefing}
+    except Exception as e:
+        logger.error(f"Error fetching daily briefing: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/briefing/generate")
+async def generate_today_briefing(user_id: int = 12345):
+    """Generates (or refreshes) today's daily progress analysis on demand."""
+    try:
+        briefing = await generate_daily_briefing(user_id, memory_manager)
+        if not briefing:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not generate briefing at this time.")
+        return {"briefing": briefing}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating daily briefing: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 # --- Audio Transcription ---

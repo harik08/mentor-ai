@@ -1,3 +1,5 @@
+import json
+
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
 from app.utils.logger import get_logger
@@ -18,8 +20,20 @@ def format_memories_for_prompt(user_id: int, memory_manager: MemoryManager) -> s
         tasks = [t for t in all_tasks if t.get("is_completed", 0) == 0]
     except Exception as e:
         logger.error(f"Failed to fetch tasks for memory context: {e}")
-    
-    has_memories = any(len(items) > 0 for items in memories.values()) or len(tasks) > 0
+
+    all_goals = []
+    try:
+        all_goals = memory_manager.get_user_goals(user_id)
+    except Exception as e:
+        logger.error(f"Failed to fetch goals for memory context: {e}")
+    active_goals = [g for g in all_goals if g.get("status") == "active"]
+    completed_goal_count = sum(1 for g in all_goals if g.get("status") == "completed")
+
+    has_memories = (
+        any(len(items) > 0 for items in memories.values())
+        or len(tasks) > 0
+        or len(active_goals) > 0
+    )
     
     if not has_memories:
         return (
@@ -49,7 +63,38 @@ def format_memories_for_prompt(user_id: int, memory_manager: MemoryManager) -> s
             desc = f" - {t['description']}" if t.get("description") else ""
             formatted += f"- \"{t['title']}\"{schedule}{desc}\n"
         formatted += "\n"
-        
+
+    if active_goals:
+        formatted += (
+            "Active focus goals & action plans (the user's committed objectives - "
+            "reference these proactively and track their progress):\n"
+        )
+        for g in active_goals:
+            try:
+                progress = round(float(g.get("progress") or 0))
+            except (TypeError, ValueError):
+                progress = 0
+            category = g.get("category") or "General"
+            due = f", due {g['due_date']}" if g.get("due_date") else ""
+            formatted += f"- \"{g['title']}\" [{category}, {progress}% complete{due}]\n"
+            checklist_raw = g.get("checklist") or "[]"
+            try:
+                checklist = json.loads(checklist_raw) if isinstance(checklist_raw, str) else checklist_raw
+            except (json.JSONDecodeError, TypeError):
+                checklist = []
+            pending_steps = [
+                c.get("text", "") for c in checklist
+                if isinstance(c, dict) and not c.get("done") and c.get("text")
+            ]
+            if pending_steps:
+                formatted += f"    Next action steps: {'; '.join(pending_steps[:3])}\n"
+        if completed_goal_count:
+            formatted += (
+                f"(The user has already completed {completed_goal_count} past goal(s) - "
+                "acknowledge this momentum when relevant.)\n"
+            )
+        formatted += "\n"
+
     if memories.get("pattern"):
         formatted += "Observed communication patterns & tendencies:\n"
         for m in memories["pattern"]:
