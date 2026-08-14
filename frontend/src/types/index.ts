@@ -26,6 +26,12 @@ export interface TaskProposal {
   actions?: string[];
 }
 
+export interface ResearchPlan {
+  title: string;
+  summary: string;
+  sub_queries: string[];
+}
+
 export interface Message {
   role: 'user' | 'ai';
   content: string;
@@ -33,6 +39,8 @@ export interface Message {
   task_proposal?: TaskProposal;
   task_status?: 'pending' | 'scheduled' | 'declined' | 'pending_checkin' | 'responded';
   action_bridge?: ActionBridgeProposal;
+  research_plan?: ResearchPlan;
+  research_query?: string;
 }
 
 export interface MemoryItem {
@@ -57,6 +65,8 @@ export interface StreamState {
   isNetworkDone?: boolean;
   task_proposal?: TaskProposal;
   action_bridge?: ActionBridgeProposal;
+  research_plan?: ResearchPlan;
+  research_query?: string;
 }
 
 export interface CognitiveProfileData {

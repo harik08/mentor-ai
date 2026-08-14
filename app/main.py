@@ -113,6 +113,13 @@ class ChatStreamRequest(BaseModel):
     message: str
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
     web_search: Optional[bool] = False
+    deep_search: Optional[bool] = False
+
+class ResearchExecuteRequest(BaseModel):
+    user_id: int = 12345
+    session_hash: str
+    query: str
+    plan: Dict[str, Any]
 
 class FeedbackRequest(BaseModel):
     user_id: int = 12345
@@ -279,6 +286,23 @@ async def chat_stream(req: ChatStreamRequest):
         # 2. Retrieve structured memories (profile style/adaptive notes)
         memory_context = format_memories_for_prompt(req.user_id, memory_manager)
         
+        # INTERCEPT: If Deep Search is enabled, generate a Research Plan instead of normal chat
+        if req.deep_search:
+            from app.services.research_service import generate_research_plan
+            plan = await generate_research_plan(req.message)
+            async def plan_generator():
+                yield f"[RESEARCH_PLAN] {json.dumps(plan)}\n"
+            return StreamingResponse(
+                plan_generator(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache, no-transform",
+                    "Connection": "keep-alive",
+                    "Content-Encoding": "identity",
+                    "X-Accel-Buffering": "no"
+                }
+            )
+        
         # 3. Retrieve Semantic Vector Memories (skip for temporary to isolate it)
         semantic_history = ""
         if not is_temporary:
@@ -436,6 +460,51 @@ async def chat_stream(req: ChatStreamRequest):
         logger.error(f"Error starting chat stream: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+
+# --- Deep Research Execution Endpoint ---
+
+@app.post("/api/chat/research_execute")
+async def execute_deep_research(req: ResearchExecuteRequest):
+    """Executes a previously approved deep research plan and streams the synthesized result."""
+    try:
+        from app.services.research_service import execute_research_stream
+        
+        async def research_generator():
+            accumulated_response = []
+            yield "[THOUGHT] Executing deep research plan...\n"
+            yield "[CONTENT] "
+            
+            try:
+                async for chunk in execute_research_stream(req.query, req.plan):
+                    accumulated_response.append(chunk)
+                    yield chunk
+            except Exception as stream_err:
+                logger.error(f"Deep Research stream error: {stream_err}")
+                yield "\n[Error executing research. Please try again later.]"
+                
+            full_reply = "".join(accumulated_response)
+            if full_reply and req.session_hash != "temporary":
+                memory_manager.add_chat_message(
+                    req.session_hash, "ai", full_reply,
+                    task_proposal=None,
+                    task_status=None,
+                    action_bridge=None
+                )
+                vector_memory.add_interaction(req.user_id, req.query, full_reply, session_hash=req.session_hash)
+
+        return StreamingResponse(
+            research_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "Content-Encoding": "identity",
+                "X-Accel-Buffering": "no"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error starting deep research stream: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 # --- Feedback Endpoints ---
 
