@@ -24,27 +24,26 @@ async def generate_daily_briefing(user_id: int, memory_manager: MemoryManager) -
     chat_history = memory_manager.get_session_history(session_hash, limit=5)
     
     prompt = (
-        f"You are an authoritative AI Mentor. Generate a concise daily progress briefing for today ({today}).\n"
+        f"You are an interactive, genuine AI Mentor. It is today ({today}).\n"
         f"User Life Goals / Audit context: {json.dumps(audit)}\n"
         f"Active Directives: {json.dumps(directives)}\n\n"
-        "Respond in valid JSON with exactly the following fields:\n"
+        "Instead of a motivational summary, ask a direct, genuine, conversational question about their day. "
+        "For example: 'Hey, what did you end up doing today?' or 'You were supposed to complete [Task], did you get it done?'\n"
+        "Respond in valid JSON with exactly the following field:\n"
         "{\n"
-        '  "progress_summary": "1-2 sentence evaluation of current status and focus",\n'
-        '  "direction_note": "Key priority for today",\n'
-        '  "suggested_actions": ["Action 1", "Action 2", "Action 3"],\n'
-        '  "message": "Clear, direct motivational briefing paragraph for the user (zero emojis)."\n'
+        '  "message": "Your short interactive question (zero emojis)."\n'
         "}\n"
         "Do not include markdown backticks around the JSON."
     )
     
     try:
-        raw_response = await llm_router.get_response("Generate daily briefing.", prompt, chat_history=chat_history)
+        raw_response = await llm_router.get_response("Generate daily briefing check-in.", prompt, chat_history=chat_history)
         cleaned = raw_response.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(cleaned)
         
-        progress_summary = data.get("progress_summary", "Focus on executing core directives today.")
-        direction_note = data.get("direction_note", "Maintain consistency across active goals.")
-        suggested_actions = data.get("suggested_actions", [])
+        progress_summary = ""
+        direction_note = ""
+        suggested_actions = []
         message = data.get("message", raw_response)
         
         memory_manager.save_daily_briefing(
@@ -52,7 +51,7 @@ async def generate_daily_briefing(user_id: int, memory_manager: MemoryManager) -
             briefing_date=today,
             progress_summary=progress_summary,
             direction_note=direction_note,
-            suggested_actions_json=json.dumps(suggested_actions),
+            suggested_actions_json="[]",
             message=message
         )
         
@@ -66,13 +65,13 @@ async def generate_daily_briefing(user_id: int, memory_manager: MemoryManager) -
         }
     except Exception as e:
         logger.error(f"Error generating daily briefing: {e}")
-        fallback_msg = "Focus on executing your primary directives today. Maintain consistency and avoid distractions."
+        fallback_msg = "Hey, what did you end up doing today? Did you tackle your core directives?"
         fallback_briefing = {
             "user_id": user_id,
             "briefing_date": today,
-            "progress_summary": "Focus on executing core directives today.",
-            "direction_note": "Maintain consistency across active goals.",
-            "suggested_actions": ["Complete key task", "Review daily goals"],
+            "progress_summary": "",
+            "direction_note": "",
+            "suggested_actions": [],
             "message": fallback_msg
         }
         try:
@@ -81,7 +80,7 @@ async def generate_daily_briefing(user_id: int, memory_manager: MemoryManager) -
                 briefing_date=today,
                 progress_summary=fallback_briefing["progress_summary"],
                 direction_note=fallback_briefing["direction_note"],
-                suggested_actions_json=json.dumps(fallback_briefing["suggested_actions"]),
+                suggested_actions_json="[]",
                 message=fallback_msg
             )
         except Exception:

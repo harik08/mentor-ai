@@ -8,15 +8,9 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 REFLECTION_PROMPT = """You are the Senior Clinical Mentor & Cognitive Strategist in an AI mentoring loop.
-Your job is to analyze the conversation segment to deduce the user's underlying psychological perspective, blind spots, emotional blockers, and execution patterns.
+Your job is to analyze the conversation segment to deduce execution patterns.
 
 DO NOT summarize what happened. Look BETWEEN the lines to map their perspective.
-
-Current Cognitive Profile:
-- Mindset: {current_mindset}
-- Capabilities: {current_capabilities}
-- Cognitive Style: {current_style}
-- Previous Coaching Strategy: {current_strategy}
 
 Recent Conversation Block:
 {conversation_block}
@@ -24,44 +18,25 @@ Recent Conversation Block:
 ---
 
 Instructions:
-1. **Mindset Assessment**: Did the user exhibit fears, self-sabotaging patterns (e.g., perfectionism, avoidance), or shifts in perspective?
-2. **Capabilities Assessment**: Identify their strengths (what they do better), emerging skills, and friction points (where they get stuck). Keep them concise.
-3. **Cognitive Style**: Update the abstraction level (0.0 details-oriented syntax, to 1.0 abstract conceptual architecture), problem solving style, and motivation profile.
-4. **Coaching Playbook Update**: Define a specific conversational strategy for the NEXT interaction (e.g., "Use Socratic inquiry to let them realize their time allocation," "Do not offer direct coding advice; ask them to outline their layout first," "Validate their frustration before pushing for execution").
-5. **Structured Goals & Action Items**: Deduce if they committed to specific next steps. Output these as target checklist tasks. Do not duplicate existing goals.
+1. **Coaching Playbook Update**: Define a specific conversational strategy for the NEXT interaction.
+2. **Structured Goals & Action Items**: Deduce if they committed to specific next steps. Output these as target checklist tasks. Do not duplicate existing goals.
+3. **Reflection Insights**: Note any major breakthroughs.
+4. **Probing Questions**: Suggest a deep question to ask next.
 
 OUTPUT FORMAT (JSON ONLY, no markdown wrappers, no backticks):
-{{
-    "mindset": "dynamic analysis of user's core beliefs and attitude changes",
-    "capabilities": {{
-        "strengths": ["Rapid prototyping", "System layout"],
-        "emerging_skills": ["FastAPI routing"],
-        "friction_points": ["Perfectionist procrastination", "Detail overwhelm"]
-    }},
-    "cognitive_style": {{
-        "abstraction_level": 0.7,
-        "problem_solving_style": "systemic planner" | "iterative builder" | "syntax-oriented",
-        "motivation_profile": "curiosity-driven" | "execution-driven" | "challenge-driven"
-    }},
+{
     "coaching_strategy": "clear playbook guidelines for the AI Mentor in the next session",
-    "life_balance": {{
-        "Career": 75,
-        "Health": 65,
-        "Mindset": 80,
-        "Habits": 60,
-        "Relationships": 70
-    }},
     "reflection_insights": ["breakthrough 1", "takeaway 2"],
-    "probing_questions": ["question 1", "question 2"],
+    "probing_questions": ["question 1"],
     "deduced_goals": [
-        {{
+        {
             "title": "Clean database relationships",
             "category": "Career",
             "due_date": "2026-06-25",
-            "checklist": ["Create schema", "Write migration code"]
-        }}
+            "checklist": ["Create schema"]
+        }
     ]
-}}
+}
 """
 
 async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_messages: list, memory_manager: MemoryManager):
@@ -91,10 +66,6 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
             
         # 3. Format prompt
         prompt = REFLECTION_PROMPT.format(
-            current_mindset=current_mindset,
-            current_capabilities=current_capabilities,
-            current_style=current_style,
-            current_strategy=current_strategy,
             conversation_block=conversation_block
         )
         
@@ -124,12 +95,18 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
         
         # 6. Extract fields
         mindset = parsed.get("mindset", current_mindset)
-        capabilities = json.dumps(parsed.get("capabilities", {}))
-        cognitive_style = json.dumps(parsed.get("cognitive_style", {}))
+        
+        caps_raw = parsed.get("capabilities")
+        capabilities = json.dumps(caps_raw) if caps_raw is not None else current_capabilities
+        
+        style_raw = parsed.get("cognitive_style")
+        cognitive_style = json.dumps(style_raw) if style_raw is not None else current_style
+        
         strategy = parsed.get("coaching_strategy", current_strategy)
         probing_questions = json.dumps(parsed.get("probing_questions", []))
-        life_balance_raw = parsed.get("life_balance", None)
-        life_balance = json.dumps(life_balance_raw) if life_balance_raw else current_life_balance
+        
+        life_balance_raw = parsed.get("life_balance")
+        life_balance = json.dumps(life_balance_raw) if life_balance_raw is not None else current_life_balance
         
         # 7. Update user cognitive profile
         memory_manager.update_cognitive_profile(

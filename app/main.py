@@ -366,10 +366,8 @@ async def chat_stream(req: ChatStreamRequest):
         async def event_generator():
             accumulated_response = []
             
-            # Send the cognitive thought first so frontend can display the AI's "thought process"
-            if "internal_thought" in cognitive_state:
-                thought = cognitive_state["internal_thought"]
-                yield f"[THOUGHT] {thought}\n"
+            # Send a static thought since we removed dynamic internal_thought to save output tokens
+            yield "[THOUGHT] Analyzing context...\n"
                 
             # Send the task proposal if exists
             if extracted_task and not is_temporary:
