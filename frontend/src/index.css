@@ -882,6 +882,7 @@ body {
   padding: 6px 0;
   max-height: 140px;
   min-height: 24px;
+  overflow-y: auto;
 }
 
 .chat-textarea::placeholder {
@@ -1542,126 +1543,184 @@ button:not(:disabled):active,
 }
 
 /* Recording Bar (replaces the input area during recording) */
-/* Voice Mode Overlay (ChatGPT Style) */
-.voice-mode-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background-color: rgba(15, 15, 15, 0.95);
-  backdrop-filter: blur(10px);
-  z-index: 9999;
+.recording-bar {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
   align-items: center;
-  animation: fade-in 0.3s ease-out;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 0;
+  animation: recording-bar-appear 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@keyframes recording-bar-appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.voice-mode-content {
+.recording-indicator {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 40px;
+  gap: 8px;
+  background: rgba(255, 71, 87, 0.1);
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 71, 87, 0.2);
+  flex: 1;
 }
 
-/* Glowing Orb */
-.voice-orb-container {
-  position: relative;
-  width: 200px;
-  height: 200px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.voice-orb {
-  position: absolute;
-  width: 150px;
-  height: 150px;
-  background: radial-gradient(circle, #fff 0%, #4f46e5 50%, #9333ea 100%);
+.recording-dot {
+  width: 8px;
+  height: 8px;
+  background-color: #ff4757;
   border-radius: 50%;
-  filter: blur(10px);
-  animation: orb-pulse 2s infinite ease-in-out;
+  animation: pulse-dot 1.5s infinite;
 }
 
-.voice-orb-glow {
-  position: absolute;
-  width: 160px;
-  height: 160px;
-  background: radial-gradient(circle, #fff 0%, rgba(79, 70, 229, 0.8) 40%, rgba(147, 51, 234, 0.5) 80%, transparent 100%);
-  border-radius: 50%;
-  filter: blur(25px);
-  animation: orb-pulse-glow 3s infinite ease-in-out alternate;
+@keyframes pulse-dot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 71, 87, 0.4);
+  }
+
+  70% {
+    box-shadow: 0 0 0 6px rgba(255, 71, 87, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 71, 87, 0);
+  }
 }
 
-@keyframes orb-pulse {
-  0% { transform: scale(0.9); opacity: 0.9; }
-  50% { transform: scale(1.1); opacity: 1; border-radius: 40% 60% 70% 30% / 40% 50% 60% 50%; }
-  100% { transform: scale(0.9); opacity: 0.9; }
-}
-
-@keyframes orb-pulse-glow {
-  0% { transform: scale(0.8) rotate(0deg); opacity: 0.6; }
-  50% { transform: scale(1.2) rotate(180deg); opacity: 0.9; }
-  100% { transform: scale(0.8) rotate(360deg); opacity: 0.6; }
-}
-
-.voice-status {
-  font-family: 'Inter', sans-serif;
-  color: #fff;
-  font-size: 1.1rem;
+.recording-label {
+  font-size: 0.88rem;
   font-weight: 500;
-  letter-spacing: 0.5px;
-}
-
-.voice-controls {
-  display: flex;
-  gap: 30px;
-  margin-top: 20px;
-}
-
-.voice-icon-btn {
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  border: none;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background-color: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
-
-.voice-icon-btn:hover {
-  background-color: rgba(255, 255, 255, 0.2);
-  transform: scale(1.05);
-}
-
-.voice-icon-btn.cancel {
-  background-color: rgba(255, 71, 87, 0.2);
   color: #ff4757;
+  letter-spacing: 0.01em;
 }
 
-.voice-icon-btn.cancel:hover {
-  background-color: rgba(255, 71, 87, 0.4);
+.recording-timer {
+  font-family: 'Inter', monospace;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.voice-icon-btn.pause {
-  background-color: #fff;
-  color: #000;
+/* Waveform Visualizer Bars */
+.recording-waveform {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  flex-shrink: 0;
 }
 
-.voice-icon-btn.pause:hover {
-  background-color: #e0e0e0;
+.waveform-bar {
+  width: 3px;
+  background: linear-gradient(180deg, #ff4757 0%, #ff6b81 100%);
+  border-radius: 2px;
+  animation: waveform-bounce 0.8s ease-in-out infinite;
+}
+
+.waveform-bar:nth-child(1) {
+  height: 8px;
+  animation-delay: 0.0s;
+}
+
+.waveform-bar:nth-child(2) {
+  height: 16px;
+  animation-delay: 0.1s;
+}
+
+.waveform-bar:nth-child(3) {
+  height: 10px;
+  animation-delay: 0.2s;
+}
+
+.waveform-bar:nth-child(4) {
+  height: 20px;
+  animation-delay: 0.3s;
+}
+
+.waveform-bar:nth-child(5) {
+  height: 12px;
+  animation-delay: 0.15s;
+}
+
+.waveform-bar:nth-child(6) {
+  height: 18px;
+  animation-delay: 0.25s;
+}
+
+.waveform-bar:nth-child(7) {
+  height: 8px;
+  animation-delay: 0.35s;
+}
+
+@keyframes waveform-bounce {
+
+  0%,
+  100% {
+    transform: scaleY(0.4);
+  }
+
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Cancel Recording Button */
+.recording-cancel-btn {
+  background: rgba(255, 71, 87, 0.1);
+  border: 1px solid rgba(255, 71, 87, 0.2);
+  color: #ff4757;
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
+  flex-shrink: 0;
+}
+
+.recording-cancel-btn:hover {
+  background: rgba(255, 71, 87, 0.2);
+  border-color: rgba(255, 71, 87, 0.4);
+}
+
+/* Stop & Transcribe Button */
+.recording-stop-btn {
+  background: linear-gradient(135deg, #ff4757 0%, #ff6b81 100%);
+  border: none;
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  transition: opacity 0.2s, transform 0.1s;
+  flex-shrink: 0;
+}
+
+.recording-stop-btn:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.recording-stop-btn:active {
+  transform: translateY(0);
 }
 
 /* Transcribing Indicator (inside input bar) */

@@ -60,36 +60,25 @@ const ChatInput: React.FC<ChatInputProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    onInputChange(e);
+    e.target.style.height = 'auto';
+    e.target.style.height = `${e.target.scrollHeight}px`;
+  };
+
+  useEffect(() => {
+    if (textareaRef.current) {
+      if (inputValue === '') {
+        textareaRef.current.style.height = 'auto';
+      } else {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+      }
+    }
+  }, [inputValue, textareaRef]);
+
   return (
     <div className="chat-input-container">
-      {isRecording && (
-        <div className="voice-mode-overlay">
-          <div className="voice-mode-content">
-            <div className="voice-orb-container">
-              <div className="voice-orb"></div>
-              <div className="voice-orb-glow"></div>
-            </div>
-            <div className="voice-status">
-              Listening... {formatRecordingTime(recordingTime)}
-            </div>
-            <div className="voice-controls">
-              <button className="voice-icon-btn cancel" onClick={onCancelRecording} title="Cancel">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="18" y1="6" x2="6" y2="18"/>
-                  <line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-              </button>
-              <button className="voice-icon-btn pause" onClick={onStopAndTranscribe} title="Pause & Transcribe">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="6" y="4" width="4" height="16" rx="1"/>
-                  <rect x="14" y="4" width="4" height="16" rx="1"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      
       {/* Visual Indicator for Active Search Modes */}
       {(webSearchEnabled || deepSearchEnabled) && (
         <div className="search-indicators" style={{ display: 'flex', gap: '8px', padding: '0 16px 8px', maxWidth: '800px', margin: '0 auto' }}>
@@ -109,7 +98,37 @@ const ChatInput: React.FC<ChatInputProps> = ({
       )}
 
       <div className="chat-input-wrapper">
-        {isTranscribing ? (
+        {isRecording ? (
+          /* ── Active Recording Bar ── */
+          <div className="recording-bar">
+            <div className="recording-indicator">
+              <div className="recording-dot" />
+              <span className="recording-label">Recording</span>
+              <span className="recording-timer">{formatRecordingTime(recordingTime)}</span>
+            </div>
+            <div className="recording-waveform">
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+              <div className="waveform-bar" />
+            </div>
+            <button className="recording-cancel-btn" onClick={onCancelRecording} title="Cancel Recording">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+              </svg>
+            </button>
+            <button className="recording-stop-btn" onClick={onStopAndTranscribe} title="Stop & Transcribe">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              Send
+            </button>
+          </div>
+        ) : isTranscribing ? (
           /* ── Transcribing Loading State ── */
           <div className="transcribing-bar">
             <div className="transcribing-spinner" />
@@ -171,7 +190,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
               placeholder={currentSessionHash === 'temporary' ? "Type a message in temporary chat..." : "Send a message..."}
               rows={1}
               value={inputValue}
-              onChange={onInputChange}
+              onChange={handleInputChange}
               onKeyDown={onKeyDown}
               disabled={isStreaming}
             />
