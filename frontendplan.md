@@ -8,7 +8,7 @@
 
 ## 0. Progress Tracker
 
-**Overall:** `[█████████░░░░░░░░░░░]` **6 / 14 phases — 43%**
+**Overall:** `[██████████░░░░░░░░░░]` **7 / 14 phases — 50%**
 
 | # | Phase | Status | Est. files touched | Depends on | Done on |
 |---|---|---|---|---|---|
@@ -18,7 +18,7 @@
 | F3 | Purge inline `style={{}}` → classes | ☑ Done | 10 | F2 | 2026-08-25 |
 | **F4** | **Streaming perf fix — the "smoothness" phase** | ☑ Done | 7 | F0 | 2026-08-25 |
 | F5 | App shell: persistent sidebar, header, centered column | ☑ Done | 6 | F3 | 2026-08-25 |
-| F6 | Sidebar v2: date groups, row menu, search | ☐ Not started | 3 | F5 | — |
+| F6 | Sidebar v2: date groups, row menu, search | ☑ Done | 6 | F5 | 2026-08-25 |
 | F7 | Message v2: real markdown, code blocks, hover actions | ☐ Not started | 6 | F5 | — |
 | F8 | Composer v2: ChatGPT pill, tools menu, morphing send | ☐ Not started | 3 | F5 | — |
 | **F9** | **Unified Settings dialog (all controls consolidated)** | ☐ Not started | 12 | F5 | — |

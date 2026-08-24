@@ -1294,6 +1294,7 @@ export default function App() {
             isSidebarOpen={isMobileDrawerOpen}
             routinesUpdateTick={routinesUpdateTick}
             userId={userId}
+            userName={userName}
             onCloseSidebar={() => setIsMobileDrawerOpen(false)}
             onToggleSidebar={handleToggleSidebar}
             onSwitchSession={(hash) => {
@@ -1309,6 +1310,15 @@ export default function App() {
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onDeleteSession={handleDeleteSession}
+            onRenameSession={(hash, title) => {
+              setRenameTargetSession({ hash, title });
+              setEditTitleValue(title);
+              setShowRenameModal(true);
+            }}
+            onDuplicateSessionTitle={(title) => {
+              setInputValue(`Continuing from discussion on "${title}":\n\n`);
+              if (textareaRef.current) textareaRef.current.focus();
+            }}
             onOpenMemoryPanel={() => {
               openMemoryPanel();
               if (isMobile) setIsMobileDrawerOpen(false);
@@ -1320,6 +1330,9 @@ export default function App() {
             onToggleCalendar={() => {
               setShowCalendar((prev) => !prev);
               if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onOpenPasscodeModal={() => {
+              setIsAuthenticated(false);
             }}
             onTriggerRoutine={(hash, session) => {
               handleTriggerRoutine(hash, session);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config';
 import type { ChatSession } from '../types';
 
@@ -22,26 +22,32 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const fetchRoutines = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        // Only show enabled routines in launcher
-        const enabled = (data.routines || []).filter((r: Routine) => r.is_enabled === 1);
-        setRoutines(enabled);
-      }
-    } catch (err) {
-      console.error("Error fetching launcher routines:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [userId]);
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchRoutines();
-  }, [fetchRoutines, updateTick]);
+    let isMounted = true;
+    const fetchRoutines = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          const enabled = (data.routines || []).filter((r: Routine) => r.is_enabled === 1);
+          setRoutines(enabled);
+        }
+      } catch (err) {
+        if (isMounted) {
+          console.error("Error fetching launcher routines:", err);
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void fetchRoutines();
+    return () => {
+      isMounted = false;
+    };
+  }, [userId, updateTick]);
 
   const handleLaunch = async (id: number) => {
     try {
