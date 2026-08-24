@@ -1273,6 +1273,17 @@ export default function App() {
   // RENDER
   // ════════════════════════════════════════════════════════════
 
+  const handleRegenerateMessage = useCallback((assistantIndex: number) => {
+    if (isCurrentSessionStreaming) return;
+    const msgs = currentSessionHash === 'temporary' ? tempHistory : history;
+    for (let i = assistantIndex - 1; i >= 0; i--) {
+      if (msgs[i] && msgs[i].role === 'user') {
+        handleSendMessage(msgs[i].content);
+        return;
+      }
+    }
+  }, [isCurrentSessionStreaming, currentSessionHash, tempHistory, history, handleSendMessage]);
+
   if (!isAuthenticated) {
     return <PasscodeGate onSuccess={() => setIsAuthenticated(true)} />;
   }
@@ -1427,6 +1438,7 @@ export default function App() {
                     currentSessionHash={currentSessionHash}
                     rating={ratedMessages[`${currentSessionHash}-${index}`]}
                     isThoughtOpen={!!openThoughtIds[index]}
+                    isStreaming={isCurrentSessionStreaming}
                     onToggleThought={toggleThought}
                     onFeedback={handleFeedback}
                     isSpeaking={currentlySpeakingIndex === index}
@@ -1435,6 +1447,11 @@ export default function App() {
                     onDeclineTask={handleDeclineTask}
                     onApproveActionBridge={handleApproveActionBridge}
                     onDeclineActionBridge={handleDeclineActionBridge}
+                    onRegenerate={handleRegenerateMessage}
+                    onEditUserMessage={(content) => {
+                      setInputValue(content);
+                      if (textareaRef.current) textareaRef.current.focus();
+                    }}
                     onActionClick={(action, msgIndex) => {
                       handleSendMessage(`[Check-in Response] ${action}`);
                       const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;

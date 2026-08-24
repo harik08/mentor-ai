@@ -1,12 +1,10 @@
 /* @section Message Items, Bubbles, Thought Logs, Feedback Buttons */
-/* @section Message Items, Bubbles, Thought Logs, Feedback Buttons */
-/* @section Message Items, Bubbles, Thought Logs, Feedback Buttons */
 
 .message-row {
   display: flex;
   width: 100%;
-  content-visibility: auto;
-  contain-intrinsic-size: 0 220px;
+  padding: 8px 0;
+  position: relative;
 }
 
 .message-row.user {
@@ -17,220 +15,208 @@
   justify-content: flex-start;
 }
 
-.message-bubble {
-  max-width: 75%;
-  padding: 14px 18px;
-  border-radius: 16px;
-  font-size: 0.95rem;
-  line-height: 1.5;
-  word-break: break-word;
-  animation: message-appear 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+/* ── User Bubble ── */
+.message-row.user .user-message-container {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 70%;
 }
 
 .message-row.user .message-bubble {
   background: var(--bg-bubble-user);
-  border: none;
+  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  border-radius: 20px;
-  box-shadow: none;
+  border-radius: 18px;
+  padding: 10px 16px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-sm);
+}
+
+.user-action-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.message-row.user:hover .user-action-row,
+.message-row.user:focus-within .user-action-row {
+  opacity: 1;
+}
+
+/* ── Assistant Bubble & Content ── */
+.message-row.ai .ai-message-container {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }
 
 .message-row.ai .message-bubble {
-  background-color: var(--bg-bubble-ai);
+  background: transparent;
   border: none;
   color: var(--text-primary);
-  padding-left: 0;
-  border-radius: 0;
+  padding: 4px 0;
+  width: 100%;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-/* Monologue/Thought Logs Panel */
+/* ── Assistant Message Action Row (Hover / Focus / Touch) ── */
+.message-action-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
 
-.thought-log-container {
-  margin-bottom: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 10px;
+.message-row.ai:hover .message-action-row,
+.message-row.ai:focus-within .message-action-row {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .message-action-row,
+  .user-action-row {
+    opacity: 1;
+  }
+}
+
+.message-action-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.message-action-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.message-action-btn.is-active {
+  color: var(--primary);
+  background: var(--bg-surface);
+}
+
+.message-action-btn.is-active.is-positive {
+  color: var(--green-500, #22c55e);
+}
+
+.message-action-btn.is-active.is-negative {
+  color: var(--red-500, #ef4444);
+}
+
+.message-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── Reasoning / Internal Monologue Disclosure (ChatGPT parity) ── */
+.thought-disclosure-container {
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.thought-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  padding: 4px 0;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.thought-toggle-btn:hover {
+  color: var(--text-secondary);
+}
+
+.thought-toggle-chevron {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.thought-toggle-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.thought-animated-wrapper {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-normal) var(--ease-out);
+}
+
+.thought-animated-wrapper.is-open {
+  grid-template-rows: 1fr;
+}
+
+.thought-animated-inner {
   overflow: hidden;
 }
 
-.thought-log-header {
-  padding: 8px 14px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  transition: background-color 0.2s;
-}
-
-.thought-log-header:hover {
-  background-color: rgba(255, 255, 255, 0.04);
-}
-
-.thought-log-arrow {
-  margin-left: auto;
-  transition: transform 0.2s;
-}
-
-.thought-log-arrow.open {
-  transform: rotate(180deg);
-}
-
-.thought-log-body {
-  padding: 12px 14px;
-  font-size: 0.85rem;
-  line-height: 1.45;
-  color: var(--text-secondary);
-  border-top: 1px solid var(--border-color);
-  background: rgba(0, 0, 0, 0.4);
+.thought-body-box {
+  padding: 8px 12px;
+  margin-top: 4px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
   font-style: italic;
 }
 
-/* Typing cursor animation */
-
-.typing-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 15px;
-  background-color: var(--accent-color);
-  margin-left: 4px;
-  animation: blink 0.8s infinite;
-  vertical-align: middle;
+/* ── Task Proposal, Action Bridge, Research Plan Restyled ── */
+.task-proposal-card,
+.action-bridge-card,
+.research-plan-card {
+  margin: 10px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
-/* Thinking Indicator Animation */
-
-.thinking-indicator {
+.task-proposal-header,
+.action-bridge-header,
+.research-plan-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  color: var(--text-secondary);
-  font-size: 0.82rem;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.task-proposal-title,
+.action-bridge-title,
+.research-plan-title {
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  margin: 0;
 }
 
-.thinking-brain {
-  animation: thinking-pulse 2s ease-in-out infinite;
-  color: var(--text-secondary);
-}
-
-.thinking-text {
-  color: var(--text-secondary);
-}
-
-.thinking-dots {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.thinking-dots span {
-  animation: dot-bounce 1.4s ease-in-out infinite;
-  display: inline-block;
-  color: var(--text-secondary);
-}
-
-.thinking-dots span:nth-child(1) {
-  animation-delay: 0s;
-}
-
-.thinking-dots span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.thinking-dots span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-/* ═══════════════════════════════════════
-   Thumbs Up / Thumbs Down Feedback
-   ═══════════════════════════════════════ */
-
-.feedback-row {
+.task-proposal-actions,
+.action-bridge-actions {
   display: flex;
-  gap: 4px;
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
-}
-
-.feedback-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-muted);
-  padding: 4px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-  opacity: 0.5;
-}
-
-.feedback-btn:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.feedback-btn.up:hover {
-  color: #2ecc71;
-  background: rgba(46, 204, 113, 0.08);
-  border-color: rgba(46, 204, 113, 0.2);
-}
-
-.feedback-btn.down:hover {
-  color: #e74c3c;
-  background: rgba(231, 76, 60, 0.08);
-  border-color: rgba(231, 76, 60, 0.2);
-}
-
-.feedback-btn.up.active {
-  opacity: 1;
-  color: #2ecc71;
-  background: rgba(46, 204, 113, 0.15);
-  border-color: rgba(46, 204, 113, 0.3);
-}
-
-.feedback-btn.down.active {
-  opacity: 1;
-  color: #e74c3c;
-  background: rgba(231, 76, 60, 0.15);
-  border-color: rgba(231, 76, 60, 0.3);
-}
-
-.feedback-btn.active svg {
-  animation: feedback-pop 0.3s ease;
-}
-
-/* ═══════════════════════════════════════
-   Text to Speech & Voice Configurations
-   ═══════════════════════════════════════ */
-
-.feedback-btn.speak:hover {
-  color: #a855f7;
-  /* violet-500 */
-  background: rgba(168, 85, 247, 0.08);
-  border-color: rgba(168, 85, 247, 0.2);
-}
-
-.feedback-btn.speak.active-speech {
-  opacity: 1;
-  color: #a855f7;
-  background: rgba(168, 85, 247, 0.15);
-  border-color: rgba(168, 85, 247, 0.3);
-}
-
-/* Speaking Animation Icon */
-
-.speaking-wave-icon {
-  animation: speech-pulse 1.2s infinite ease-in-out;
+  gap: 8px;
+  margin-top: 10px;
 }
