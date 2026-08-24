@@ -2,6 +2,8 @@ import type { ReactElement, ReactNode, ComponentType } from 'react'
 import { render } from '@testing-library/react'
 import type { RenderOptions } from '@testing-library/react'
 
+import { StreamProvider } from '../../context/StreamContext'
+
 interface CustomRenderOptions extends Omit<RenderOptions, 'wrapper'> {
   wrapper?: ComponentType<{ children: ReactNode }>
 }
@@ -10,7 +12,13 @@ export function renderWithProviders(
   ui: ReactElement,
   options?: CustomRenderOptions
 ) {
-  const Wrapper = options?.wrapper || (({ children }: { children: React.ReactNode }) => <>{children}</>)
+  const UserWrapper = options?.wrapper
 
-  return render(ui, { wrapper: Wrapper, ...options })
+  const DefaultWrapper = ({ children }: { children: ReactNode }) => (
+    <StreamProvider>
+      {UserWrapper ? <UserWrapper>{children}</UserWrapper> : children}
+    </StreamProvider>
+  )
+
+  return render(ui, { wrapper: DefaultWrapper, ...options })
 }

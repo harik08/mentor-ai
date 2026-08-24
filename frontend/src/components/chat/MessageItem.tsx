@@ -19,7 +19,7 @@ interface MessageItemProps {
   onActionClick?: (action: string, msgIndex: number) => void;
 }
 
-const MessageItem = React.memo(function MessageItem({
+const MessageItem = function MessageItem({
   msg,
   index,
   currentSessionHash,
@@ -240,6 +240,17 @@ const MessageItem = React.memo(function MessageItem({
       </div>
     </div>
   );
-});
+};
 
-export default MessageItem;
+export default React.memo(MessageItem, (prevProps, nextProps) => {
+  return (
+    prevProps.msg.content === nextProps.msg.content &&
+    prevProps.msg.task_status === nextProps.msg.task_status &&
+    prevProps.msg.action_bridge?.status === nextProps.msg.action_bridge?.status &&
+    prevProps.rating === nextProps.rating &&
+    prevProps.isThoughtOpen === nextProps.isThoughtOpen &&
+    prevProps.isSpeaking === nextProps.isSpeaking &&
+    prevProps.currentSessionHash === nextProps.currentSessionHash &&
+    prevProps.index === nextProps.index
+  );
+});

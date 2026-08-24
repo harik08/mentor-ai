@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
+import { renderWithProviders } from './utils/renderWithProviders'
 import App from '../App'
 
 describe('App Smoke Test', () => {
@@ -22,7 +23,7 @@ describe('App Smoke Test', () => {
   })
 
   it('renders composer textarea and sidebar new chat button', async () => {
-    render(<App />)
+    renderWithProviders(<App />)
 
     // Check that the composer input area is rendered
     const textarea = await screen.findByPlaceholderText(/message/i)

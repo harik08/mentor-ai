@@ -394,6 +394,8 @@ body {
 .message-row {
   display: flex;
   width: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 220px;
 }
 
 .message-row.user {
