@@ -95,15 +95,15 @@ export const CalendarView: React.FC = () => {
 
       <div className="task-list">
         {tasks.length === 0 ? (
-          <div className="no-tasks-card" style={{ padding: '24px', textAlign: 'center', background: 'rgba(255,255,255,0.02)', borderRadius: '12px', border: '1px dashed rgba(255,255,255,0.1)' }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ margin: '0 auto 12px', color: 'rgba(255,255,255,0.4)' }}>
+          <div className="no-tasks-card">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="no-tasks-icon">
               <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
               <line x1="16" y1="2" x2="16" y2="6" />
               <line x1="8" y1="2" x2="8" y2="6" />
               <line x1="3" y1="10" x2="21" y2="10" />
             </svg>
-            <h4 style={{ margin: '0 0 6px', fontSize: '15px', color: '#fff' }}>No upcoming check-ins scheduled</h4>
-            <p className="no-tasks" style={{ margin: 0, fontSize: '13px', color: 'rgba(255,255,255,0.6)' }}>
+            <h4 className="no-tasks-heading">No upcoming check-ins scheduled</h4>
+            <p className="no-tasks no-tasks-desc">
               Ask your AI Mentor in chat to set reminders (e.g. "Remind me to review my goals at 8 PM") to automatically schedule proactive pings.
             </p>
           </div>

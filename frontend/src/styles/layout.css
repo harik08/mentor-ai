@@ -1,18 +1,14 @@
 /* @section App Layout, Chat Shell, Welcome Screen */
-
-/* @section App Layout, Chat Shell, Welcome Screen */
-/* @section App Layout, Chat Shell, Welcome Screen */
 /* ── Welcome Starter Chips Animations ── */
 
 .welcome-chip:hover {
-  background: rgba(99, 102, 241, 0.15) !important;
-  border-color: rgba(99, 102, 241, 0.35) !important;
+  background: var(--bg-surface-hover);
+  border-color: var(--border-focus);
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
-/* Layout containers: app shell, chat column, main area */
-/* Main Container Layout */
+/* ── Main Container Layout ── */
 
 .app-container {
   display: flex;
@@ -25,7 +21,7 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Chat Space Area */
+/* ── Chat Space Area ── */
 
 .chat-space {
   flex: 1;
@@ -74,8 +70,7 @@
   background-color: rgba(60, 60, 60, 0.95);
 }
 
-/* Message rows, user/AI message bubbles, feedback, speaking actions */
-/* Messages Area styling */
+/* ── Messages Container ── */
 
 .messages-container {
   flex: 1;
@@ -112,4 +107,29 @@
   font-size: 1rem;
   max-width: 400px;
   line-height: 1.5;
+}
+
+/* ── Welcome Screen Starter Chips ── */
+
+.welcome-starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 20px;
+  max-width: 560px;
+}
+
+.welcome-chip {
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all var(--dur-fast) var(--ease-out);
 }

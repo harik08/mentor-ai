@@ -1056,13 +1056,14 @@ export default function App() {
               </div>
               <div className="card-body">
                 {Object.entries(profile.life_balance).map(([dim, score]) => (
-                  <div key={dim} style={{ marginBottom: '10px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '4px', fontWeight: 500 }}>
+                  <div key={dim} className="life-balance-row">
+                    <div className="score-header">
                       <span>{dim}</span>
-                      <span style={{ color: score >= 75 ? '#10b981' : score >= 60 ? '#6366f1' : '#f59e0b' }}>{score}%</span>
+                      <span className={`score-val ${score >= 75 ? 'score-val--high' : score >= 60 ? 'score-val--mid' : 'score-val--low'}`}>{score}%</span>
                     </div>
-                    <div style={{ background: 'rgba(255,255,255,0.06)', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${score}%`, background: score >= 75 ? 'linear-gradient(90deg, #10b981, #34d399)' : score >= 60 ? 'linear-gradient(90deg, #6366f1, #818cf8)' : 'linear-gradient(90deg, #f59e0b, #fbbf24)', height: '100%', borderRadius: '4px', transition: 'width 0.5s ease' }} />
+                    <div className="score-progress-track">
+                      {/* Allowed exception: dynamic percentage width */}
+                      <div className={`score-progress-bar ${score >= 75 ? 'score-progress-bar--high' : score >= 60 ? 'score-progress-bar--mid' : 'score-progress-bar--low'}`} style={{ width: `${score}%` }} />
                     </div>
                   </div>
                 ))}
@@ -1080,13 +1081,13 @@ export default function App() {
               <div className="card-body">
                 <div className="matrix-section"><span className="matrix-label strengths">Inferred Strengths (Where you are better)</span>{profile.capabilities.strengths.length === 0 ? (<div className="empty-badge-text">Share your work patterns to map strengths</div>) : (<div className="badge-grid">{profile.capabilities.strengths.map((str, idx) => (<span key={idx} className="strength-badge">✓ {str}</span>))}</div>)}</div>
                 <div className="matrix-section"><span className="matrix-label emerging">Emerging Capabilities (What you can do)</span>{profile.capabilities.emerging_skills.length === 0 ? (<div className="empty-badge-text">Developing skills will appear here</div>) : (<div className="badge-grid">{profile.capabilities.emerging_skills.map((skill, idx) => (<span key={idx} className="skill-badge">● {skill}</span>))}</div>)}</div>
-                <div className="matrix-section"><span className="matrix-label friction">Friction points (Growth barriers)</span>{profile.capabilities.friction_points.length === 0 ? (<div className="empty-badge-text">Friction points & blockers analyzed by AI</div>) : (<div className="badge-grid">{profile.capabilities.friction_points.map((fric, idx) => (<span key={idx} className="friction-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '4px', verticalAlign: '-1px' }}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>{fric}</span>))}</div>)}</div>
+                <div className="matrix-section"><span className="matrix-label friction">Friction points (Growth barriers)</span>{profile.capabilities.friction_points.length === 0 ? (<div className="empty-badge-text">Friction points & blockers analyzed by AI</div>) : (<div className="badge-grid">{profile.capabilities.friction_points.map((fric, idx) => (<span key={idx} className="friction-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="icon--mr-1 icon--valign-1"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>{fric}</span>))}</div>)}</div>
               </div>
             </div>
             <div className="dashboard-card cognitive-styles-card">
               <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg></span><h3>Mental Processing & Cognitive Styles</h3></div>
               <div className="card-body">
-                <div className="style-gauge-group"><div className="gauge-label-row"><span>Abstraction Level</span><span className="gauge-val-text">{profile.cognitive_style.abstraction_level > 0.7 ? 'Conceptual / Systems' : profile.cognitive_style.abstraction_level < 0.3 ? 'Detail / Syntax' : 'Balanced'}</span></div><div className="slider-track"><div className="slider-pointer abstraction" style={{ left: `${(profile.cognitive_style.abstraction_level ?? 0.5) * 100}%` }} /><div className="slider-labels"><span>Concrete Syntax</span><span>System Architecture</span></div></div></div>
+                <div className="style-gauge-group"><div className="gauge-label-row"><span>Abstraction Level</span><span className="gauge-val-text">{profile.cognitive_style.abstraction_level > 0.7 ? 'Conceptual / Systems' : profile.cognitive_style.abstraction_level < 0.3 ? 'Detail / Syntax' : 'Balanced'}</span></div><div className="slider-track">{/* Allowed exception: dynamic pointer position */}<div className="slider-pointer abstraction" style={{ left: `${(profile.cognitive_style.abstraction_level ?? 0.5) * 100}%` }} /><div className="slider-labels"><span>Concrete Syntax</span><span>System Architecture</span></div></div></div>
                 <div className="style-meta-row"><div className="meta-item"><span className="meta-label">Problem-Solving Style</span><span className="meta-val capitalize">{profile.cognitive_style.problem_solving_style || 'Analyzing'}</span></div><div className="meta-item"><span className="meta-label">Motivation Profile</span><span className="meta-val capitalize">{profile.cognitive_style.motivation_profile || 'Analyzing'}</span></div></div>
               </div>
             </div>
@@ -1102,8 +1103,8 @@ export default function App() {
                 {goals.length === 0 ? (<div className="empty-state"><p>No active goals yet. Add one manually or chat with the AI Mentor to auto-extract action goals.</p></div>) : (
                   goals.map((goal) => (
                     <div key={goal.id} className={`goal-card-item ${goal.status}`}>
-                      <div className="goal-card-top"><div className="goal-title-wrapper"><input type="checkbox" checked={goal.status === 'completed'} onChange={() => handleToggleGoalStatus(goal.id)} className="goal-main-checkbox" /><div><h4 className="goal-item-title">{goal.title}</h4><span className={`goal-cat-tag ${goal.category.toLowerCase()}`}>{goal.category}</span>{goal.due_date && (<span className="goal-due-date"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '4px', verticalAlign: '-1px' }}><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>Due: {goal.due_date}</span>)}</div></div><button className="delete-goal-btn" onClick={() => handleDeleteGoal(goal.id)} title="Delete Goal"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
-                      <div className="goal-progress-section"><div className="goal-progress-bar-container"><div className="goal-progress-bar-fill" style={{ width: `${goal.progress * 100}%` }} /></div><span className="goal-progress-percent">{Math.round(goal.progress * 100)}%</span></div>
+                      <div className="goal-card-top"><div className="goal-title-wrapper"><input type="checkbox" checked={goal.status === 'completed'} onChange={() => handleToggleGoalStatus(goal.id)} className="goal-main-checkbox" /><div><h4 className="goal-item-title">{goal.title}</h4><span className={`goal-cat-tag ${goal.category.toLowerCase()}`}>{goal.category}</span>{goal.due_date && (<span className="goal-due-date"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-1 icon--valign-1"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>Due: {goal.due_date}</span>)}</div></div><button className="delete-goal-btn" onClick={() => handleDeleteGoal(goal.id)} title="Delete Goal"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
+                      <div className="goal-progress-section"><div className="goal-progress-bar-container">{/* Allowed exception: dynamic goal progress */}<div className="goal-progress-bar-fill" style={{ width: `${goal.progress * 100}%` }} /></div><span className="goal-progress-percent">{Math.round(goal.progress * 100)}%</span></div>
                       {goal.checklist && goal.checklist.length > 0 && (<div className="goal-checklist-items">{goal.checklist.map((sub, sIdx) => (<label key={sIdx} className="subtask-checkbox-label"><input type="checkbox" checked={sub.done} onChange={() => handleToggleSubtask(goal.id, sIdx)} /><span className={sub.done ? 'completed-text' : ''}>{sub.text}</span></label>))}</div>)}
                     </div>
                   ))
@@ -1120,7 +1121,7 @@ export default function App() {
               <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg></span><h3>Mentor Reflection Logs & Timeline</h3></div>
               <div className="card-body scrollable-reflections">
                 {reflections.length === 0 ? (<div className="empty-state"><p>Milestones and breakthroughs analyzed during your idle periods will be logged here.</p></div>) : (
-                  <div className="timeline-container">{reflections.map((ref) => (<div key={ref.id} className="timeline-node"><div className="timeline-dot" /><div className="timeline-content-box"><span className="timeline-date">{new Date(ref.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><h4 className="timeline-insights-title">Session Key Takeaways & Milestones</h4><div className="timeline-body-text">{ref.key_insights.split('\n').map((line, lIdx) => (<p key={lIdx} style={{ margin: '4px 0' }}>{line}</p>))}</div></div></div>))}</div>
+                  <div className="timeline-container">{reflections.map((ref) => (<div key={ref.id} className="timeline-node"><div className="timeline-dot" /><div className="timeline-content-box"><span className="timeline-date">{new Date(ref.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><h4 className="timeline-insights-title">Session Key Takeaways & Milestones</h4><div className="timeline-body-text">{ref.key_insights.split('\n').map((line, lIdx) => (<p key={lIdx} className="timeline-insight-p">{line}</p>))}</div></div></div>))}</div>
                 )}
               </div>
             </div>
@@ -1303,15 +1304,15 @@ export default function App() {
 
           <div className="settings-tab-bar">
             <button className={`settings-tab-btn ${settingsTab === 'memory' ? 'active' : ''}`} onClick={() => setSettingsTab('memory')}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>
               Memory & Voice
             </button>
             <button className={`settings-tab-btn ${settingsTab === 'mirror' ? 'active' : ''}`} onClick={() => { setSettingsTab('mirror'); fetchCognitiveProfile(); fetchReflections(); fetchGoals(); }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20" /></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20" /></svg>
               Cognitive Mirror
             </button>
             <button className={`settings-tab-btn ${settingsTab === 'routines' ? 'active' : ''}`} onClick={() => setSettingsTab('routines')}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M21 12H3M12 3v18" /></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M21 12H3M12 3v18" /></svg>
               Custom Features
             </button>
           </div>
@@ -1344,19 +1345,19 @@ export default function App() {
                     <label className="memory-meta-label">Push Notifications</label>
                     <p className="memory-meta-desc">Enable scheduled check-ins and mentor notifications on your device.</p>
                   </div>
-                  <div className="push-status-wrapper" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                  <div className="push-status-wrapper">
                     {pushPermission === 'granted' ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span className="status-chip active" style={{ padding: '4px 10px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontSize: '12px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <div className="push-status-row">
+                        <span className="status-chip active status-chip--active">
                           ✓ Notifications Active
                         </span>
-                        <button className="btn-enable-push" onClick={handleEnablePush} style={{ padding: '4px 8px', fontSize: '11px', background: 'rgba(255, 255, 255, 0.08)', border: '1px solid rgba(255, 255, 255, 0.15)' }} title="Re-send subscription to server">
+                        <button className="btn-enable-push btn-enable-push--resync" onClick={handleEnablePush} title="Re-send subscription to server">
                           Re-sync
                         </button>
                       </div>
                     ) : (
                       <button className="btn-enable-push" onClick={handleEnablePush}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '6px', verticalAlign: '-2px' }}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2">
                           <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" />
                         </svg>
                         {pushPermission === 'denied' ? 'Permission Denied' : 'Enable Notifications'}
@@ -1365,12 +1366,12 @@ export default function App() {
                   </div>
                 </div>
                 {pushMessage && (
-                  <div className="push-message-banner" style={{ padding: '8px 12px', borderRadius: '8px', background: pushPermission === 'granted' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: pushPermission === 'granted' ? '#10b981' : '#f87171', fontSize: '12px', marginTop: '6px' }}>
+                  <div className={`push-message-banner ${pushPermission === 'granted' ? 'push-message-banner--granted' : 'push-message-banner--denied'}`}>
                     {pushMessage}
                   </div>
                 )}
                 {pushPermission === 'denied' && (
-                  <div className="push-hint-box" style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '12px', color: 'rgba(255,255,255,0.7)', marginTop: '8px', lineHeight: 1.4 }}>
+                  <div className="push-hint-box">
                     💡 <strong>iPhone / iOS Notice:</strong> Notifications are blocked in your browser settings. To enable proactive check-ins, open iOS <em>Settings &gt; Notifications &gt; Mentor AI</em> and select <em>Allow Notifications</em>.
                   </div>
                 )}
@@ -1404,7 +1405,7 @@ export default function App() {
           <div className="memory-panel" onClick={(e) => e.stopPropagation()}>
             <div className="memory-panel-header">
               <h2 className="memory-panel-title">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '8px', verticalAlign: '-3px' }}><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-3 icon--valign-3"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
                 Scheduled Check-ins
               </h2>
               <button className="memory-close-btn" onClick={() => setShowCalendar(false)}>
@@ -1489,7 +1490,7 @@ export default function App() {
           {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
             <div className="welcome-screen">
               <div className="welcome-logo">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
                   <path d="M12 16v-4" /><path d="M12 8h.01" />
                 </svg>
@@ -1503,17 +1504,17 @@ export default function App() {
                   : "What's on your mind today? Ask questions, brainstorm ideas, or review your focus goals."}
               </p>
               {currentSessionHash !== 'temporary' && (
-                <div className="welcome-starter-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', justifyContent: 'center', marginTop: '20px', maxWidth: '560px' }}>
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                <div className="welcome-starter-chips">
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--purple"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
                     Structure today's focus
                   </button>
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--green"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
                     Review focus goals
                   </button>
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")} style={{ padding: '8px 14px', borderRadius: '20px', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#e2e8f0', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', transition: 'all 0.2s ease' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
+                  <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--amber"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
                     Set evening check-in
                   </button>
                 </div>

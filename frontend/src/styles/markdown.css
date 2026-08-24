@@ -1,5 +1,4 @@
 /* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
-
 /* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
 /* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
 /* Markdown rendering, code snippets, inline code, tables */
@@ -50,11 +49,23 @@
   margin-bottom: 0;
 }
 
+.text-paragraph p {
+  margin-bottom: 10px;
+}
+
+.text-paragraph p:last-child {
+  margin-bottom: 0;
+}
+
 .text-paragraph li {
   margin-left: 20px;
   margin-bottom: 6px;
 }
 
 .text-paragraph li::marker {
-  color: var(--accent-color);
+  color: var(--accent);
+}
+
+.paragraph-spacer {
+  height: var(--space-2);
 }

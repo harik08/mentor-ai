@@ -125,10 +125,10 @@ const MessageItem = function MessageItem({
             <div className="task-proposal-body">
               <strong>Did you complete this task?</strong>
             </div>
-            <div className="task-proposal-actions" style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <div className="task-proposal-actions task-proposal-actions--wrap">
               {msg.task_proposal.actions ? (
                 msg.task_proposal.actions.map((action, actionIdx) => (
-                  <button key={actionIdx} className="btn-approve" onClick={() => onActionClick && onActionClick(action, index)} style={{ padding: '6px 12px', fontSize: '12px' }}>
+                  <button key={actionIdx} className="btn-approve btn-approve--compact" onClick={() => onActionClick && onActionClick(action, index)}>
                     {action}
                   </button>
                 ))
@@ -136,7 +136,7 @@ const MessageItem = function MessageItem({
                 <>
                   <button className="btn-approve" onClick={() => onApproveTask(index)}>Yes</button>
                   <button className="btn-decline" onClick={() => onDeclineTask(index)}>No</button>
-                  <button className="btn-postpone" onClick={() => onDeclineTask(index)} style={{background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)'}}>Postpone</button>
+                  <button className="btn-postpone" onClick={() => onDeclineTask(index)}>Postpone</button>
                 </>
               )}
             </div>
@@ -145,7 +145,7 @@ const MessageItem = function MessageItem({
 
         {msg.role === 'ai' && msg.task_status === 'scheduled' && (
           <div className="task-proposal-card scheduled-status">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="status-icon--green">
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
             <span>
@@ -159,7 +159,7 @@ const MessageItem = function MessageItem({
         {msg.role === 'ai' && msg.action_bridge && msg.action_bridge.status === 'pending' && (
           <div className="action-bridge-card">
             <div className="action-bridge-header">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2.5">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="status-icon--purple">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
               <span>Action Breakthrough Discovered</span>
@@ -183,7 +183,7 @@ const MessageItem = function MessageItem({
 
         {msg.role === 'ai' && msg.action_bridge && msg.action_bridge.status === 'added' && (
           <div className="action-bridge-card added-status">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="3">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="status-icon--green">
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
             <span>Added "{msg.action_bridge.suggested_goal_title}" to Action Plan Goals!</span>

@@ -182,12 +182,13 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
         </div>
 
         <div className="audit-wizard-progress-bar">
+          {/* Allowed exception: dynamic progress percentage calculation */}
           <div className="audit-progress-fill" style={{ width: `${(step / 5) * 100}%` }} />
         </div>
 
         <div className="audit-wizard-body">
           {loadingProfile ? (
-            <div className="audit-loading-pane" style={{ padding: '40px', textAlign: 'center', color: 'rgba(255,255,255,0.6)' }}>
+            <div className="audit-loading-pane">
               Loading profile data...
             </div>
           ) : (
@@ -198,39 +199,40 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                   <h3>1. Daily Schedule & Sleep Rhythm</h3>
                   <p className="step-desc">Protecting your sleep and wake schedule builds consistent energy.</p>
                   
-                  <div className="audit-form-group">
-                    <label>Typical Bedtime (Optional)</label>
-                    <input 
-                      type="time" 
-                      value={bedtime} 
-                      onChange={(e) => setBedtime(e.target.value)} 
-                      className="audit-input"
-                    />
-                  </div>
-
-                  <div className="audit-form-group">
-                    <label>Typical Wake Time (Optional)</label>
-                    <input 
-                      type="time" 
-                      value={waketime} 
-                      onChange={(e) => setWaketime(e.target.value)} 
-                      className="audit-input"
-                    />
+                  <div className="audit-time-row">
+                    <div className="time-field">
+                      <label>Target Bedtime</label>
+                      <input 
+                        type="time" 
+                        value={bedtime} 
+                        onChange={(e) => setBedtime(e.target.value)}
+                        className="audit-input"
+                      />
+                    </div>
+                    <div className="time-field">
+                      <label>Target Wake Time</label>
+                      <input 
+                        type="time" 
+                        value={waketime} 
+                        onChange={(e) => setWaketime(e.target.value)}
+                        className="audit-input"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* STEP 2: Time Wasters & Distractions */}
+              {/* STEP 2: Time Sink / Distractions */}
               {step === 2 && (
                 <div className="audit-step-pane">
-                  <h3>2. Focus Barriers & Distractions</h3>
-                  <p className="step-desc">Select elements that tend to pull your attention away during the day.</p>
-                  
+                  <h3>2. Friction & Time Drains</h3>
+                  <p className="step-desc">Select the primary distractions that steal your focus during the day:</p>
+
                   <div className="audit-options-grid">
-                    {distractionOptions.map((opt) => (
+                    {distractionOptions.map(opt => (
                       <button
-                        key={opt}
                         type="button"
+                        key={opt}
                         className={`audit-chip ${distractions.includes(opt) ? 'selected' : ''}`}
                         onClick={() => toggleDistraction(opt)}
                       >
@@ -239,25 +241,24 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                     ))}
                   </div>
 
-                  <div className="audit-form-group custom-input-group">
+                  <div className="custom-input-group">
                     <input
                       type="text"
                       placeholder="Add custom distraction..."
                       value={customDistraction}
                       onChange={(e) => setCustomDistraction(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomDistraction(); } }}
                       className="audit-input"
                     />
-                    <button type="button" onClick={addCustomDistraction} className="audit-add-btn">
-                      Add
-                    </button>
+                    <button type="button" onClick={addCustomDistraction} className="audit-add-btn">Add</button>
                   </div>
 
-                  <div className="audit-form-group">
-                    <label>Estimated Hours Lost Daily: {hoursLost} hrs</label>
+                  <div className="hours-lost-slider">
+                    <label>Estimated hours lost to friction daily: <strong>{hoursLost}h</strong></label>
                     <input
                       type="range"
                       min="0.5"
-                      max="10"
+                      max="8"
                       step="0.5"
                       value={hoursLost}
                       onChange={(e) => setHoursLost(parseFloat(e.target.value))}
@@ -267,65 +268,63 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                 </div>
               )}
 
-              {/* STEP 3: Core 90-Day Goals */}
+              {/* STEP 3: Core 3 Goals */}
               {step === 3 && (
                 <div className="audit-step-pane">
-                  <h3>3. Primary Focus Goals</h3>
-                  <p className="step-desc">Define 1 to 3 key objectives you want to achieve over the next 90 days (All Optional).</p>
+                  <h3>3. Top 3 Priority Goals</h3>
+                  <p className="step-desc">What 3 major outcomes are you striving towards over the next 90 days?</p>
 
-                  <div className="audit-form-group">
-                    <label>Primary Goal (Optional)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Build habit of 3 hours deep work daily"
-                      value={goal1}
-                      onChange={(e) => setGoal1(e.target.value)}
-                      className="audit-input"
-                    />
-                  </div>
-
-                  <div className="audit-form-group">
-                    <label>Goal 2 (Optional)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Complete core web application project"
-                      value={goal2}
-                      onChange={(e) => setGoal2(e.target.value)}
-                      className="audit-input"
-                    />
-                  </div>
-
-                  <div className="audit-form-group">
-                    <label>Goal 3 (Optional)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Exercise 4 days per week"
-                      value={goal3}
-                      onChange={(e) => setGoal3(e.target.value)}
-                      className="audit-input"
-                    />
+                  <div className="goals-inputs">
+                    <div className="goal-input-field">
+                      <label>Priority 1</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Complete React Frontend Migration"
+                        value={goal1}
+                        onChange={(e) => setGoal1(e.target.value)}
+                        className="audit-input"
+                      />
+                    </div>
+                    <div className="goal-input-field">
+                      <label>Priority 2</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Exercise 4x weekly & sleep 8h"
+                        value={goal2}
+                        onChange={(e) => setGoal2(e.target.value)}
+                        className="audit-input"
+                      />
+                    </div>
+                    <div className="goal-input-field">
+                      <label>Priority 3</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Read 2 books per month"
+                        value={goal3}
+                        onChange={(e) => setGoal3(e.target.value)}
+                        className="audit-input"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* STEP 4: Primary Friction Pattern */}
+              {/* STEP 4: Behavioral Friction Pattern */}
               {step === 4 && (
                 <div className="audit-step-pane">
-                  <h3>4. Momentum Challenges</h3>
-                  <p className="step-desc">What barrier usually disrupts your consistency or focus?</p>
+                  <h3>4. Main Behavioral Bottleneck</h3>
+                  <p className="step-desc">Identify the recurring friction pattern that most often derails your progress:</p>
 
-                  <div className="audit-radio-group">
-                    {frictionOptions.map((fOpt) => (
-                      <label key={fOpt} className={`audit-radio-card ${frictionPattern === fOpt ? 'selected' : ''}`}>
-                        <input
-                          type="radio"
-                          name="friction"
-                          value={fOpt}
-                          checked={frictionPattern === fOpt}
-                          onChange={() => setFrictionPattern(fOpt)}
-                        />
-                        <span>{fOpt}</span>
-                      </label>
+                  <div className="friction-options-list">
+                    {frictionOptions.map(opt => (
+                      <div
+                        key={opt}
+                        className={`friction-option-item ${frictionPattern === opt ? 'selected' : ''}`}
+                        onClick={() => setFrictionPattern(opt)}
+                      >
+                        <span className="friction-radio-dot" />
+                        <span>{opt}</span>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -337,23 +336,15 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                   <h3>5. Coaching Style Preference</h3>
                   <p className="step-desc">How would you like your AI Mentor to communicate and guide you?</p>
 
-                  <div className="coaching-style-selector" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '16px' }}>
+                  <div className="coaching-style-selector">
                     <div 
                       className={`coaching-style-card ${coachingStyle === 'encouraging' ? 'selected' : ''}`}
                       onClick={() => setCoachingStyle('encouraging')}
-                      style={{
-                        padding: '16px',
-                        borderRadius: '12px',
-                        border: coachingStyle === 'encouraging' ? '2px solid #a855f7' : '1px solid rgba(255,255,255,0.1)',
-                        background: coachingStyle === 'encouraging' ? 'rgba(168, 85, 247, 0.12)' : 'rgba(255,255,255,0.03)',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s ease'
-                      }}
                     >
-                      <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '6px', color: '#fff' }}>
+                      <div className="coaching-style-title">
                         🌱 Supportive & Encouraging
                       </div>
-                      <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', margin: 0, lineHeight: 1.4 }}>
+                      <p className="coaching-style-desc">
                         Gentle prompts, reflective questioning, positive reinforcement, and stress-free pacing.
                       </p>
                     </div>
@@ -361,19 +352,11 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                     <div 
                       className={`coaching-style-card ${coachingStyle === 'accountable' ? 'selected' : ''}`}
                       onClick={() => setCoachingStyle('accountable')}
-                      style={{
-                        padding: '16px',
-                        borderRadius: '12px',
-                        border: coachingStyle === 'accountable' ? '2px solid #a855f7' : '1px solid rgba(255,255,255,0.1)',
-                        background: coachingStyle === 'accountable' ? 'rgba(168, 85, 247, 0.12)' : 'rgba(255,255,255,0.03)',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s ease'
-                      }}
                     >
-                      <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '6px', color: '#fff' }}>
+                      <div className="coaching-style-title">
                         ⚡ Direct & High-Accountability
                       </div>
-                      <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.7)', margin: 0, lineHeight: 1.4 }}>
+                      <p className="coaching-style-desc">
                         Clear action items, direct feedback, daily goal tracking, and high standards.
                       </p>
                     </div>

@@ -81,15 +81,15 @@ const ChatInput: React.FC<ChatInputProps> = ({
     <div className="chat-input-container">
       {/* Visual Indicator for Active Search Modes */}
       {(webSearchEnabled || deepSearchEnabled) && (
-        <div className="search-indicators" style={{ display: 'flex', gap: '8px', padding: '0 16px 8px', maxWidth: '800px', margin: '0 auto' }}>
+        <div className="search-indicators">
           {webSearchEnabled && (
-            <span style={{ fontSize: '0.75rem', color: '#10a37f', display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(16, 163, 127, 0.1)', padding: '4px 8px', borderRadius: '12px' }}>
+            <span className="search-chip search-chip--web">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
               Web Search
             </span>
           )}
           {deepSearchEnabled && (
-            <span style={{ fontSize: '0.75rem', color: '#818cf8', display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(129, 140, 248, 0.1)', padding: '4px 8px', borderRadius: '12px' }}>
+            <span className="search-chip search-chip--deep">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
               Deep Research
             </span>
@@ -137,7 +137,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
         ) : (
           /* ── Normal Text Input ── */
           <>
-            <div className="input-menu-container" ref={menuRef} style={{ position: 'relative' }}>
+            <div className="input-menu-container" ref={menuRef}>
               <button
                 className={`plus-btn ${(webSearchEnabled || deepSearchEnabled) ? 'active' : ''}`}
                 title="More options"
@@ -151,34 +151,30 @@ const ChatInput: React.FC<ChatInputProps> = ({
               </button>
 
               {isMenuOpen && (
-                <div className="input-popover-menu" style={{ position: 'absolute', bottom: '100%', left: '0', marginBottom: '8px', background: '#2f2f2f', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '180px', boxShadow: '0 4px 20px rgba(0,0,0,0.5)', zIndex: 100 }}>
+                <div className="input-popover-menu">
                   <button 
+                    className="input-popover-item"
                     onClick={() => { onToggleWebSearch(); setIsMenuOpen(false); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', background: 'transparent', border: 'none', color: '#ececec', borderRadius: '8px', cursor: 'pointer', textAlign: 'left', width: '100%' }}
-                    onMouseOver={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
-                    onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={webSearchEnabled ? '#10a37f' : 'currentColor'} strokeWidth="2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <circle cx="12" cy="12" r="10" />
                       <line x1="2" y1="12" x2="22" y2="12" />
                       <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                     </svg>
                     Web Search
-                    {webSearchEnabled && <span style={{ marginLeft: 'auto', color: '#10a37f' }}>✓</span>}
+                    {webSearchEnabled && <span className="input-popover-check input-popover-check--web">✓</span>}
                   </button>
                   <button 
+                    className="input-popover-item"
                     onClick={() => { onToggleDeepSearch(); setIsMenuOpen(false); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', background: 'transparent', border: 'none', color: '#ececec', borderRadius: '8px', cursor: 'pointer', textAlign: 'left', width: '100%' }}
-                    onMouseOver={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
-                    onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={deepSearchEnabled ? '#818cf8' : 'currentColor'} strokeWidth="2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
                       <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
                       <line x1="12" y1="22.08" x2="12" y2="12"/>
                     </svg>
                     Deep Research
-                    {deepSearchEnabled && <span style={{ marginLeft: 'auto', color: '#818cf8' }}>✓</span>}
+                    {deepSearchEnabled && <span className="input-popover-check input-popover-check--deep">✓</span>}
                   </button>
                 </div>
               )}

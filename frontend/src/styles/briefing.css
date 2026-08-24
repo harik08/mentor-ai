@@ -1,0 +1,208 @@
+/* @section Daily Briefing Card */
+/* @section Banners: Mentor Directives, Daily Briefing, Life Audit Prompt */
+/* @section Banners: Mentor Directives, Daily Briefing, Life Audit Prompt */
+/* @section Banners: Mentor Directives, Daily Briefing, Life Audit Prompt */
+/* Banners: mentor directives, daily briefing, life audit prompt */
+/* Tactile press feedback for a native app-like feel */
+
+button:not(:disabled):active,
+.session-item:active,
+.temp-chat-btn:active,
+.routine-launcher-item:active,
+.welcome-chip:active,
+.directive-card:active,
+.goal-card-item:active,
+.metric-card:active {
+  transform: scale(0.97);
+  transition: transform 0.08s ease;
+}
+
+/* ═══════════════════════════════════════
+   Mentor Directives Banner
+   ═══════════════════════════════════════ */
+
+.directive-btn.fail-btn:hover {
+  background: rgba(231, 76, 60, 0.2);
+  color: #e74c3c;
+}
+
+/* ============================================================
+   Daily Briefing Card (top of chat workspace)
+   ============================================================ */
+
+.daily-briefing-card {
+  margin: 12px 16px 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(168, 85, 247, 0.22);
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.08), rgba(168, 85, 247, 0.02));
+  border-radius: 14px;
+  animation: page-slide-in 0.3s ease;
+}
+
+.briefing-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.briefing-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.briefing-icon {
+  display: inline-flex;
+  color: #c084fc;
+}
+
+.briefing-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.briefing-refresh:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.briefing-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.briefing-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.briefing-dismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.briefing-message {
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.briefing-toggle {
+  margin-top: 10px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: #c084fc;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.briefing-toggle:hover {
+  text-decoration: underline;
+}
+
+.briefing-details {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.briefing-block-label {
+  display: block;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.briefing-block p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.briefing-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.briefing-action-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.briefing-action-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.briefing-action-title {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.briefing-action-why {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.briefing-action-add {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  color: #d8b4fe;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.briefing-action-add:hover {
+  background: rgba(168, 85, 247, 0.28);
+  color: #fff;
+}
+
+.briefing-action-added {
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #34d399;
+  white-space: nowrap;
+}

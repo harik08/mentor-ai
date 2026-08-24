@@ -1,5 +1,4 @@
 /* @section Settings Pages, Voice Settings, Push Notifications */
-
 /* Voice configuration styling in Settings Modal */
 
 .voice-settings-section {
@@ -242,6 +241,35 @@
   background-color: rgba(168, 85, 247, 0.12);
   box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
 }
+.auto-speak-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+}
+
+.auto-speak-btn:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.auto-speak-btn.active {
+  color: #a855f7;
+  background-color: rgba(168, 85, 247, 0.08);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.15);
+}
+
+.auto-speak-btn.active:hover {
+  color: #c084fc;
+  background-color: rgba(168, 85, 247, 0.12);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+}
 
 .auto-speak-btn:active {
   transform: scale(0.95);
@@ -260,11 +288,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-}
-
-.auto-speak-left {
-  flex: 1;
-  min-width: 0;
 }
 
 .btn-enable-push {
@@ -287,11 +310,6 @@
 .btn-enable-push:hover {
   background: rgba(255, 255, 255, 0.09);
   border-color: var(--border-focus);
-}
-
-.score-icon {
-  color: var(--text-secondary);
-  flex-shrink: 0;
 }
 
 .score-details {

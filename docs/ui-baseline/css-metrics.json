@@ -1,6 +1,10 @@
 {
-  "index_css_lines": 5374,
-  "app_tsx_lines": 1714,
-  "inline_style_count": 23,
+  "index_css_lines_before": 5374,
+  "app_tsx_lines_before": 1714,
+  "inline_style_count_before": 66,
+  "inline_style_count_after": 6,
+  "hex_literal_count_after": 0,
+  "partials_count": 24,
+  "max_partial_lines": 513,
   "recorded": "2026-08-25"
 }

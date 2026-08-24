@@ -1,5 +1,4 @@
 /* @section Cognitive Mirror, Reflections Timeline, Mindset & Metrics */
-
 /* @section Cognitive Mirror, Reflections Timeline, Mindset & Metrics */
 /* --- Settings Mirror Container (wraps mirror dashboard inside settings modal) --- */
 
@@ -348,17 +347,4 @@
   font-size: 0.72rem;
   color: var(--text-muted);
   font-weight: 600;
-}
-
-.timeline-insights-title {
-  font-size: 0.92rem;
-  font-weight: 600;
-  color: #fff;
-  margin: 6px 0 8px;
-}
-
-.timeline-body-text {
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
 }

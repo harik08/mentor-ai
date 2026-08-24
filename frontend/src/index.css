@@ -31,6 +31,7 @@
 
 /* ── 5. Banners & Cards ── */
 @import './styles/banners.css';
+@import './styles/briefing.css';
 @import './styles/cards.css';
 @import './styles/passcode.css';
 @import './styles/toast.css';

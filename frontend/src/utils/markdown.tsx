@@ -56,7 +56,7 @@ export const parseMarkdown = (text: string): React.ReactNode[] | null => {
           if (line.trim().startsWith('* ')) {
             return <li key={lIdx}>{renderInline(line.trim().substring(2))}</li>;
           }
-          if (!line.trim()) return <div key={lIdx} style={{ height: '8px' }} />;
+          if (!line.trim()) return <div key={lIdx} className="paragraph-spacer" />;
           return <p key={lIdx}>{renderInline(line)}</p>;
         })}
       </div>

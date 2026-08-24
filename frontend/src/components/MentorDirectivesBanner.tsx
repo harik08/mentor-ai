@@ -100,15 +100,15 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
   return (
     <div className={`mentor-directives-banner ${currentProtocol.className}`}>
       {!hasSeenIntro && (
-        <div className="banner-info-popover glass-panel" style={{ marginBottom: '12px', border: '1px solid var(--accent-color)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div className="banner-info-popover glass-panel banner-intro-box">
+          <div className="banner-intro-row">
             <div>
-              <strong style={{ display: 'block', marginBottom: '4px', color: 'var(--accent-color)' }}>{currentProtocol.label}</strong>
-              <p style={{ fontSize: '13px', margin: 0, color: 'var(--text-secondary)' }}>
+              <strong className="banner-intro-title">{currentProtocol.label}</strong>
+              <p className="banner-intro-text">
                 Your AI mentor is actively helping you stay accountable by tracking goals, habits, reminders, and follow-ups.
               </p>
             </div>
-            <button onClick={handleDismissIntro} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <button onClick={handleDismissIntro} className="banner-intro-close-btn">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
             </button>
           </div>
@@ -124,7 +124,7 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div className="banner-header-right">
           <div className="mentor-compliance-score" onClick={() => setShowInfo(!showInfo)} title="Click for score details">
             <div className="score-details">
               <span className="score-label">CONSISTENCY</span>
@@ -135,7 +135,7 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
               <polyline points="22 4 12 14.01 9 11.01" />
             </svg>
           </div>
-          <button onClick={handleDismissBanner} title="Dismiss coaching banner" style={{ background: 'rgba(255,255,255,0.05)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+          <button onClick={handleDismissBanner} title="Dismiss coaching banner" className="banner-dismiss-btn">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
           </button>
         </div>

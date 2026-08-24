@@ -124,6 +124,7 @@
 }
 
 /* ── Accent Swatches ── */
+
 [data-accent='green'] {
   --accent: var(--green-500);
   --accent-hover: var(--green-600);
@@ -169,6 +170,7 @@
 /* ════════════════════════════════════════════════════════════════════════
    DARK THEME (Default) — Exact match to legacy baseline palette
    ════════════════════════════════════════════════════════════════════════ */
+
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
@@ -223,6 +225,7 @@
 /* ════════════════════════════════════════════════════════════════════════
    LIGHT THEME — Clean ChatGPT Light Style
    ════════════════════════════════════════════════════════════════════════ */
+
 [data-theme='light'] {
   color-scheme: light;
 
