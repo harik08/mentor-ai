@@ -1,0 +1,274 @@
+/**
+ * ChatGPT-Parity Design Tokens & Color Palettes
+ * Source of Truth: All color primitives, semantic tokens, and scales.
+ */
+
+:root {
+  /* ── Typography ── */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Roboto Mono', Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 0.75rem;     /* 12px */
+  --text-sm: 0.8125rem;   /* 13px */
+  --text-base: 0.9375rem; /* 15px */
+  --text-md: 1rem;        /* 16px */
+  --text-lg: 1.125rem;    /* 18px */
+  --text-xl: 1.25rem;     /* 20px */
+  --text-2xl: 1.5rem;     /* 24px */
+  --text-3xl: 1.875rem;   /* 30px */
+
+  --leading-none: 1;
+  --leading-tight: 1.25;
+  --leading-snug: 1.375;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.625;
+
+  /* ── Spacing Scale (4px grid) ── */
+  --space-1: 0.25rem;  /* 4px */
+  --space-2: 0.5rem;   /* 8px */
+  --space-3: 0.75rem;  /* 12px */
+  --space-4: 1rem;     /* 16px */
+  --space-5: 1.25rem;  /* 20px */
+  --space-6: 1.5rem;   /* 24px */
+  --space-7: 1.75rem;  /* 28px */
+  --space-8: 2rem;     /* 32px */
+  --space-9: 2.25rem;  /* 36px */
+  --space-10: 2.5rem;  /* 40px */
+  --space-12: 3rem;    /* 48px */
+  --space-16: 4rem;    /* 64px */
+
+  /* ── Radii ── */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 24px;
+  --radius-full: 9999px;
+
+  /* ── Layout Dimensions ── */
+  --sidebar-width: 260px;
+  --header-height: 56px;
+  --composer-max-width: 768px;
+  --chat-column-max-width: 768px;
+
+  /* ── Z-Index Scale ── */
+  --z-base: 0;
+  --z-elevated: 10;
+  --z-sticky: 100;
+  --z-drawer: 300;
+  --z-backdrop: 400;
+  --z-modal: 500;
+  --z-popover: 600;
+  --z-dropdown: 700;
+  --z-toast: 1000;
+  --z-tooltip: 1100;
+
+  /* ── Transition Timings ── */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 300ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── Palette Primitives: Gray (Slate / Zinc Neutral) ── */
+  --gray-50: #f9fafb;
+  --gray-100: #f3f4f6;
+  --gray-200: #e5e7eb;
+  --gray-300: #d1d5db;
+  --gray-400: #9ca3af;
+  --gray-500: #6b7280;
+  --gray-600: #4b5563;
+  --gray-700: #374151;
+  --gray-750: #2b2f36;
+  --gray-800: #1f2937;
+  --gray-850: #171f2c;
+  --gray-900: #111827;
+  --gray-950: #0b0f17;
+
+  /* ── Palette Primitives: Accents & Status ── */
+  --green-400: #34d399;
+  --green-500: #10a37f;
+  --green-600: #059669;
+  --green-700: #047857;
+
+  --blue-400: #60a5fa;
+  --blue-500: #2563eb;
+  --blue-600: #1d4ed8;
+
+  --purple-400: #a78bfa;
+  --purple-500: #7c3aed;
+  --purple-600: #6d28d9;
+
+  --amber-400: #fbbf24;
+  --amber-500: #d97706;
+  --amber-600: #b45309;
+
+  --rose-400: #f43f5e;
+  --rose-500: #e11d48;
+  --rose-600: #be123c;
+
+  --slate-400: #94a3b8;
+  --slate-500: #64748b;
+  --slate-600: #475569;
+
+  --red-500: #ef4444;
+  --red-600: #dc2626;
+
+  /* Default Active Accent: ChatGPT Green */
+  --accent: var(--green-500);
+  --accent-hover: var(--green-600);
+  --accent-subtle: rgba(16, 163, 127, 0.15);
+  --accent-border: rgba(16, 163, 127, 0.3);
+}
+
+/* ── Accent Swatches ── */
+[data-accent='green'] {
+  --accent: var(--green-500);
+  --accent-hover: var(--green-600);
+  --accent-subtle: rgba(16, 163, 127, 0.15);
+  --accent-border: rgba(16, 163, 127, 0.3);
+}
+
+[data-accent='blue'] {
+  --accent: var(--blue-500);
+  --accent-hover: var(--blue-600);
+  --accent-subtle: rgba(37, 99, 235, 0.15);
+  --accent-border: rgba(37, 99, 235, 0.3);
+}
+
+[data-accent='purple'] {
+  --accent: var(--purple-500);
+  --accent-hover: var(--purple-600);
+  --accent-subtle: rgba(124, 58, 237, 0.15);
+  --accent-border: rgba(124, 58, 237, 0.3);
+}
+
+[data-accent='amber'] {
+  --accent: var(--amber-500);
+  --accent-hover: var(--amber-600);
+  --accent-subtle: rgba(217, 119, 6, 0.15);
+  --accent-border: rgba(217, 119, 6, 0.3);
+}
+
+[data-accent='rose'] {
+  --accent: var(--rose-500);
+  --accent-hover: var(--rose-600);
+  --accent-subtle: rgba(225, 29, 72, 0.15);
+  --accent-border: rgba(225, 29, 72, 0.3);
+}
+
+[data-accent='slate'] {
+  --accent: var(--slate-500);
+  --accent-hover: var(--slate-600);
+  --accent-subtle: rgba(100, 116, 139, 0.15);
+  --accent-border: rgba(100, 116, 139, 0.3);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   DARK THEME (Default) — Exact match to legacy baseline palette
+   ════════════════════════════════════════════════════════════════════════ */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces & Backgrounds */
+  --bg-app: #212121;
+  --bg-sidebar: #171717;
+  --bg-sidebar-hover: #212121;
+  --bg-sidebar-active: #2f2f2f;
+  --bg-elevated: #2f2f2f;
+  --bg-surface: #2f2f2f;
+  --bg-surface-hover: #383838;
+  --bg-surface-active: #424242;
+  --bg-input: #2f2f2f;
+  --bg-bubble-user: #2f2f2f;
+  --bg-bubble-ai: transparent;
+  --bg-modal: #212121;
+  --bg-card: rgba(255, 255, 255, 0.04);
+  --bg-tooltip: #000000;
+
+  /* Typography Colors */
+  --text-primary: #ececec;
+  --text-secondary: #b4b4b4;
+  --text-muted: #8e8e8e;
+  --text-inverse: #0d0d0d;
+  --text-link: #60a5fa;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-medium: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.25);
+  --border-focus: rgba(255, 255, 255, 0.2);
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.6);
+
+  /* Scrollbars */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.2);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.35);
+
+  /* ── Legacy Backward-Compatible Aliases ── */
+  --bg-obsidian: var(--bg-app);
+  --bg-chat: var(--bg-app);
+  --border-color: var(--border-subtle);
+  --accent-color: var(--accent);
+  --accent-gradient: var(--accent);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   LIGHT THEME — Clean ChatGPT Light Style
+   ════════════════════════════════════════════════════════════════════════ */
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surfaces & Backgrounds */
+  --bg-app: #ffffff;
+  --bg-sidebar: #f9f9f9;
+  --bg-sidebar-hover: #ececec;
+  --bg-sidebar-active: #e3e3e3;
+  --bg-elevated: #ffffff;
+  --bg-surface: #f4f4f4;
+  --bg-surface-hover: #eaeaea;
+  --bg-surface-active: #dfdfdf;
+  --bg-input: #f4f4f4;
+  --bg-bubble-user: #f4f4f4;
+  --bg-bubble-ai: transparent;
+  --bg-modal: #ffffff;
+  --bg-card: rgba(0, 0, 0, 0.03);
+  --bg-tooltip: #1f2937;
+
+  /* Typography Colors */
+  --text-primary: #0d0d0d;
+  --text-secondary: #5d5d5d;
+  --text-muted: #8f8f8f;
+  --text-inverse: #ffffff;
+  --text-link: #2563eb;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(0, 0, 0, 0.1);
+  --border-medium: rgba(0, 0, 0, 0.15);
+  --border-strong: rgba(0, 0, 0, 0.25);
+  --border-focus: rgba(0, 0, 0, 0.2);
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.15);
+
+  /* Scrollbars */
+  --scrollbar-thumb: rgba(0, 0, 0, 0.2);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.35);
+
+  /* ── Legacy Backward-Compatible Aliases ── */
+  --bg-obsidian: var(--bg-app);
+  --bg-chat: var(--bg-app);
+  --border-color: var(--border-subtle);
+  --accent-color: var(--accent);
+  --accent-gradient: var(--accent);
+}

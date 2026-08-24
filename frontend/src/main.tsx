@@ -4,13 +4,16 @@ import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { StreamProvider } from './context/StreamContext'
+import { ThemeProvider } from './context/ThemeContext'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <StreamProvider>
-        <App />
-      </StreamProvider>
+      <ThemeProvider>
+        <StreamProvider>
+          <App />
+        </StreamProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   </StrictMode>,
 )

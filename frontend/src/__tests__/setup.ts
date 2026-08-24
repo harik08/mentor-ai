@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest'
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({
-    matches: false,
+    matches: query.includes('prefers-color-scheme: dark'),
     media: query,
     onchange: null,
     addListener: () => {},
