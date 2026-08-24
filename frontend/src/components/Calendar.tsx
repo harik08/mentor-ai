@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '../config';
 import { fetchJsonWithRetry, getErrorMessage } from '../utils/apiClient';
-import './Calendar.css';
 
 interface Task {
   id: number;

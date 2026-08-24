@@ -1,0 +1,288 @@
+/* @section Form Elements: Switches, Sliders, Inputs, Selects */
+
+/* @section Form Elements: Switches, Sliders, Inputs, Selects */
+/* @section Form Elements: Switches, Sliders, Inputs, Selects */
+
+.form-group input[type="text"],
+.form-group input[type="date"],
+.form-group select,
+.form-group textarea {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  outline: none;
+  width: 100%;
+}
+
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+  border-color: var(--border-focus);
+}
+
+.menu-toggle-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 1.5rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 6px;
+  transition: background-color 0.2s;
+}
+
+.menu-toggle-btn:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.rename-toggle-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.rename-toggle-btn:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.slider-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  position: relative;
+  margin: 12px 0 24px;
+}
+
+.slider-pointer {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.slider-pointer.abstraction {
+  background: #a855f7;
+  box-shadow: 0 0 10px #c084fc;
+}
+
+.slider-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+/* iOS-style toggle switch (used in Settings & Routines) */
+
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+
+.slider::before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  top: 2px;
+  left: 3px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  transition: transform 0.25s ease;
+}
+
+.switch input:checked+.slider {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.switch input:checked+.slider::before {
+  transform: translateX(18px);
+}
+
+.switch input:focus-visible+.slider {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.slider.round {
+  border-radius: 24px;
+}
+
+.slider.round::before {
+  border-radius: 50%;
+}
+
+.contract-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.rename-toggle-btn.secondary {
+  opacity: 0.5;
+  padding: 6px;
+}
+
+.rename-toggle-btn.secondary:hover {
+  opacity: 1;
+}
+
+.waveform-bar {
+  width: 3px;
+  background: linear-gradient(180deg, #ff4757 0%, #ff6b81 100%);
+  border-radius: 2px;
+  animation: waveform-bounce 0.8s ease-in-out infinite;
+}
+
+.waveform-bar:nth-child(1) {
+  height: 8px;
+  animation-delay: 0.0s;
+}
+
+.waveform-bar:nth-child(2) {
+  height: 16px;
+  animation-delay: 0.1s;
+}
+
+.waveform-bar:nth-child(3) {
+  height: 10px;
+  animation-delay: 0.2s;
+}
+
+.waveform-bar:nth-child(4) {
+  height: 20px;
+  animation-delay: 0.3s;
+}
+
+.waveform-bar:nth-child(5) {
+  height: 12px;
+  animation-delay: 0.15s;
+}
+
+.waveform-bar:nth-child(6) {
+  height: 18px;
+  animation-delay: 0.25s;
+}
+
+.waveform-bar:nth-child(7) {
+  height: 8px;
+  animation-delay: 0.35s;
+}
+
+.form-group {
+  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-group label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+/* @section Settings Pages, Memory & Voice Panel, Cognitive Mirror, Push Status */
+
+.goal-main-checkbox {
+  margin-top: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+/* @section Sidebar Rail/Drawer, Session History, Session Items */
+/* Form elements: switches, sliders, inputs, selects */
+/* Mobile Sidebar Toggle (hamburger) */
+
+.mobile-sidebar-toggle {
+  display: none;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s;
+}
+
+.mobile-sidebar-toggle:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.custom-input-group {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+
+.toggle-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle-label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.field-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: -2px;
+  display: block;
+}

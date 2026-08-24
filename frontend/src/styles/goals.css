@@ -1,0 +1,310 @@
+/* @section Goal Cards & Checklist */
+
+/* @section Utility Classes & Helpers */
+/* @section Utility Classes & Helpers */
+
+.add-goal-btn-header {
+  display: flex;
+  align-items: center;
+  padding: 10px 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.add-goal-btn-header:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-focus);
+}
+
+.goal-card-item {
+  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 12px;
+  transition: all 0.2s ease;
+}
+
+.goal-card-item:hover {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.goal-card-item.completed {
+  opacity: 0.7;
+}
+
+.goal-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.goal-title-wrapper {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.goal-item-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1.3;
+}
+
+.goal-card-item.completed .goal-item-title {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.goal-cat-tag {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 6px;
+  margin-right: 8px;
+}
+
+.goal-cat-tag.learning {
+  background: rgba(59, 130, 246, 0.1);
+  color: #93c5fd;
+}
+
+.goal-cat-tag.career {
+  background: rgba(168, 85, 247, 0.1);
+  color: #d8b4fe;
+}
+
+.goal-cat-tag.health {
+  background: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
+}
+
+.goal-cat-tag.personal {
+  background: rgba(245, 158, 11, 0.1);
+  color: #fef08a;
+}
+
+.goal-due-date {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.delete-goal-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.delete-goal-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.goal-progress-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+
+.goal-progress-bar-container {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.goal-progress-bar-fill {
+  height: 100%;
+  background: #a855f7;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.goal-progress-percent {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #c084fc;
+}
+
+.goal-checklist-items {
+  border-top: 1px solid rgba(255, 255, 255, 0.03);
+  padding-top: 10px;
+  display: flex;
+.add-goal-btn-header {
+  display: flex;
+  align-items: center;
+  padding: 10px 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.add-goal-btn-header:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-focus);
+}
+
+.goal-card-item {
+  background: rgba(255, 255, 255, 0.015);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 12px;
+  transition: all 0.2s ease;
+}
+
+.goal-card-item:hover {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.goal-card-item.completed {
+  opacity: 0.7;
+}
+
+.goal-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.goal-title-wrapper {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.goal-item-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1.3;
+}
+
+.goal-card-item.completed .goal-item-title {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.goal-cat-tag {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 6px;
+  margin-right: 8px;
+}
+
+.goal-cat-tag.learning {
+  background: rgba(59, 130, 246, 0.1);
+  color: #93c5fd;
+}
+
+.goal-cat-tag.career {
+  background: rgba(168, 85, 247, 0.1);
+  color: #d8b4fe;
+}
+
+.goal-cat-tag.health {
+  background: rgba(16, 185, 129, 0.1);
+  color: #6ee7b7;
+}
+
+.goal-cat-tag.personal {
+  background: rgba(245, 158, 11, 0.1);
+  color: #fef08a;
+}
+
+.goal-due-date {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.delete-goal-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.delete-goal-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.goal-progress-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+
+.goal-progress-bar-container {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.goal-progress-bar-fill {
+  height: 100%;
+  background: #a855f7;
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.goal-progress-percent {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #c084fc;
+}
+
+.goal-checklist-items {
+  border-top: 1px solid rgba(255, 255, 255, 0.03);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Utility classes and helper icons */
+
+/* Sidebar Icon Buttons (calendar etc.) */
+
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.2s, background-color 0.2s;
+}

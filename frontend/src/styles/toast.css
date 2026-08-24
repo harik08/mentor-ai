@@ -1,0 +1,62 @@
+/* @section Toast Notifications & Toast Stack */
+
+/* @section Toast Notifications & Toast Stack */
+/* @section Toast Notifications & Toast Stack */
+/* Toast notifications and toast stack */
+
+.toast-stack {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top, 0px));
+  right: 14px;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+  max-width: min(420px, calc(100vw - 24px));
+}
+
+.toast-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 8, 10, 0.9);
+  color: #f3f4f6;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  pointer-events: auto;
+}
+
+.toast-item span {
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.toast-item.toast-error {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.toast-item.toast-success {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.toast-item.toast-info {
+  border-color: rgba(125, 211, 252, 0.35);
+}
+
+.toast-close-btn {
+  border: none;
+  background: transparent;
+  color: #d1d5db;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.toast-close-btn:hover {
+  color: #fff;
+}

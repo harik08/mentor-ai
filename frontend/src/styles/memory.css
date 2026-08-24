@@ -1,0 +1,341 @@
+/* @section Memory Panel, Memory Items & Confidence Scores */
+
+/* @section Settings Pages, Memory & Voice Panel, Push Status */
+
+.memory-meta-textarea {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.memory-meta-textarea:focus {
+  border-color: var(--border-focus);
+}
+
+.memory-meta-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+/* Settings pages, settings tabs, memory panel, cognitive mirror */
+
+.memory-settings-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.memory-settings-btn:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.memory-panel {
+  background: #080808;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  width: 90%;
+  max-width: 640px;
+  max-height: 80vh;
+  overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  animation: panel-slide-up 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.memory-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border-color);
+  position: sticky;
+  top: 0;
+  background: #080808;
+  z-index: 10;
+  border-radius: 16px 16px 0 0;
+}
+
+.memory-panel-title {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+}
+
+.memory-panel-title svg {
+  color: var(--accent-color);
+}
+
+.memory-edit-input {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-focus);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  outline: none;
+}
+
+.memory-edit-input:focus {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06);
+}
+
+.memory-section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.2s;
+}
+
+.memory-section-header:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.memory-interaction-count {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.memory-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.memory-close-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Adaptive Style Notes Section */
+
+.memory-meta-section {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.memory-meta-label {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.memory-meta-desc {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.memory-save-btn {
+  margin-top: 10px;
+  padding: 8px 18px;
+  background: var(--accent-gradient);
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.memory-save-btn:hover {
+  opacity: 0.9;
+}
+
+/* Memory Sections */
+
+.memory-sections-container {
+  padding: 16px 24px 24px;
+}
+
+.memory-section {
+  margin-bottom: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.memory-section-icon {
+  font-size: 1rem;
+}
+
+.memory-section-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+}
+
+.memory-section-count {
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.memory-section-arrow {
+  transition: transform 0.2s;
+  color: var(--text-muted);
+}
+
+.memory-section-arrow.open {
+  transform: rotate(180deg);
+}
+
+.memory-section-items {
+  border-top: 1px solid var(--border-color);
+  padding: 8px;
+}
+
+.memory-empty {
+  text-align: center;
+  padding: 16px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
+.memory-item {
+  padding: 10px 12px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  transition: background-color 0.2s;
+}
+
+.memory-item:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.memory-item:last-child {
+  margin-bottom: 0;
+}
+
+.memory-item-content {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+  margin-bottom: 6px;
+}
+
+.memory-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.memory-confidence {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.memory-action-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.4;
+  transition: all 0.2s;
+}
+
+.memory-item:hover .memory-action-btn {
+  opacity: 1;
+}
+
+.memory-action-btn.edit {
+  color: var(--text-secondary);
+}
+
+.memory-action-btn.edit:hover {
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.memory-action-btn.delete {
+  color: var(--text-secondary);
+}
+
+.memory-action-btn.delete:hover {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.1);
+}
+
+.memory-action-btn.save {
+  color: #2ecc71;
+  opacity: 1;
+}
+
+.memory-action-btn.save:hover {
+  background: rgba(46, 204, 113, 0.1);
+}
+
+.memory-action-btn.cancel {
+  color: #e74c3c;
+  opacity: 1;
+}
+
+.memory-action-btn.cancel:hover {
+  background: rgba(231, 76, 60, 0.1);
+}
+
+.memory-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

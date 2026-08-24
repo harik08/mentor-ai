@@ -1,0 +1,513 @@
+/* @section Media Queries & Responsive Overrides */
+
+/* @section Media Queries & Responsive Overrides */
+/* @section Media Queries & Responsive Overrides */
+/* Media queries and responsive adjustments */
+
+@media (max-width: 768px) {
+  .mobile-sidebar-toggle {
+    display: flex;
+  }
+}
+
+/* Responsive Rules */
+/* Tablets and small desktops */
+
+@media (max-width: 768px) {
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    transform: translateX(-100%);
+    width: min(280px, 80vw);
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .sidebar-overlay {
+    display: block;
+  }
+
+  .sidebar-overlay.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .messages-container {
+    padding: 10px;
+    gap: 12px;
+  }
+
+  .message-bubble {
+    max-width: 95%;
+    padding: 10px 14px;
+    border-radius: 18px;
+  }
+
+  .chat-header {
+    height: 56px;
+    padding: 0 16px;
+  }
+
+  .chat-input-container {
+    padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-input-wrapper {
+    padding: 8px 12px;
+    gap: 8px;
+    border-radius: 20px;
+  }
+
+  .welcome-screen {
+    padding: 24px 16px;
+  }
+
+  .welcome-logo {
+    width: 70px;
+    height: 70px;
+    margin-bottom: 16px;
+  }
+
+  .welcome-title {
+    font-size: 1.5rem;
+  }
+
+  .welcome-desc {
+    font-size: 0.95rem;
+  }
+
+  .memory-panel {
+    width: 95%;
+    max-height: 85vh;
+  }
+}
+
+/* Standard Mobile Devices */
+
+@media (max-width: 480px) {
+  :root {
+    --header-height: 52px;
+  }
+
+  .chat-header {
+    height: var(--header-height);
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .active-chat-title {
+    font-size: 0.95rem;
+  }
+
+  .messages-container {
+    padding: 12px 10px;
+    gap: 12px;
+  }
+
+  .message-bubble {
+    max-width: 92%;
+    padding: 10px 12px;
+    font-size: 0.9rem;
+    border-radius: 12px;
+  }
+
+  .message-row.user .message-bubble {
+    border-bottom-right-radius: 4px;
+  }
+
+  .message-row.ai .message-bubble {
+    border-bottom-left-radius: 4px;
+  }
+
+  .chat-input-container {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-input-wrapper {
+    padding: 4px 8px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+
+  .chat-textarea {
+    font-size: 0.9rem;
+    padding: 4px 0;
+    max-height: 100px;
+  }
+
+  .mic-btn,
+  .web-search-btn,
+  .send-btn {
+    padding: 6px;
+  }
+
+  .welcome-logo {
+    width: 60px;
+    height: 60px;
+    border-radius: 14px;
+    margin-bottom: 12px;
+  }
+
+  .welcome-title {
+    font-size: 1.3rem;
+  }
+
+  .welcome-desc {
+    font-size: 0.88rem;
+    padding: 0 8px;
+  }
+
+  /* Make memory settings panel a full-screen drawer for optimal readability */
+  .memory-panel-overlay .memory-panel {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: 100vh;
+    max-height: 100dvh;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    animation: sheet-up 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .memory-panel-overlay .memory-panel-header {
+    border-radius: 0;
+    padding: 16px;
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+  }
+
+  .memory-panel-overlay .memory-meta-section,
+  .memory-panel-overlay .memory-sections-container {
+    padding: 16px;
+  }
+
+  .thought-log-header {
+    padding: 6px 10px;
+    font-size: 0.72rem;
+  }
+
+  .thought-log-body {
+    padding: 8px 10px;
+    font-size: 0.8rem;
+  }
+
+  .feedback-row {
+    margin-top: 6px;
+    padding-top: 4px;
+  }
+
+  .feedback-btn {
+    padding: 3px 5px;
+  }
+}
+
+/* Small screen mobile devices */
+
+@media (max-width: 360px) {
+  .messages-container {
+    padding: 8px 6px;
+  }
+
+  .message-bubble {
+    max-width: 95%;
+    padding: 8px 10px;
+  }
+
+  .welcome-title {
+    font-size: 1.15rem;
+  }
+}
+
+/* Short height screens & landscape mobile devices */
+
+@media (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --header-height: 44px;
+  }
+
+  .chat-header {
+    height: var(--header-height);
+  }
+
+  .messages-container {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .welcome-screen {
+    flex-direction: row;
+    gap: 16px;
+    padding: 12px;
+    text-align: left;
+  }
+
+  .welcome-logo {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 0;
+    flex-shrink: 0;
+  }
+
+  .welcome-title {
+    font-size: 1.2rem;
+    margin-bottom: 4px;
+  }
+
+  .welcome-desc {
+    font-size: 0.85rem;
+  }
+
+  .chat-textarea {
+    max-height: 70px;
+  }
+
+  .chat-input-container {
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 768px) {
+
+  /* Prevent iOS Safari zoom-on-focus: text controls must be >= 16px */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  .chat-textarea {
+    font-size: 16px;
+  }
+
+  /* Finger-friendly tap targets on the input bar */
+  .plus-btn,
+  .mic-btn,
+  .web-search-btn,
+  .send-btn,
+  .stop-btn {
+    min-width: 42px;
+    min-height: 42px;
+  }
+
+  /* Top safe-area for the fixed sidebar drawer (notch devices) */
+  .sidebar {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  /* Compact the mentor directives banner so chat stays above the fold */
+  .mentor-directives-banner {
+    padding: 10px 12px;
+    margin: 8px 10px 2px 10px;
+  }
+
+  .banner-info-popover {
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+
+  .banner-info-popover p {
+    font-size: 12px;
+  }
+
+  .mentor-directives-list {
+    margin-top: 10px;
+    padding-top: 8px;
+  }
+
+  .directive-card {
+    padding: 8px 10px;
+  }
+
+  .directive-text {
+    font-size: 0.82rem;
+  }
+
+  /* Header 'New Chat' becomes icon-only to free space next to the title */
+  .new-chat-top-btn .btn-label {
+    display: none;
+  }
+
+  .new-chat-top-btn {
+    padding: 8px;
+  }
+
+  /* Stack two-column forms & the coaching-style picker on narrow screens */
+  .form-row {
+    grid-template-columns: 1fr;
+  }
+
+  .coaching-style-selector {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Cognitive Mirror: stack header title/actions, tighten padding */
+  .mirror-dashboard {
+    padding: 16px;
+  }
+
+  .mirror-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .mirror-header-actions {
+    width: 100%;
+  }
+
+  .seed-profile-btn,
+  .add-goal-btn-header {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .mirror-dashboard-title {
+    font-size: 1.35rem;
+  }
+
+  .metric-card {
+    padding: 16px 12px;
+  }
+}
+
+/* Stack voice select + preview button full-width on narrow screens to prevent overflow */
+
+@media (max-width: 560px) {
+
+  .voice-selector-wrapper .voice-select,
+  .voice-selector-wrapper .btn-play-preview {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .toast-stack {
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+}
+
+/* Goal / form modal becomes a bottom sheet on mobile */
+
+@media (max-width: 600px) {
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .goal-modal-container {
+    max-width: none;
+    width: 100%;
+    max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 22px 22px 0 0;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: sheet-up 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .goal-modal-container::before {
+    content: "";
+    display: block;
+    width: 40px;
+    height: 4px;
+    margin: 10px auto 0;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  .modal-header {
+    padding: 12px 20px 14px;
+    position: sticky;
+    top: 0;
+    background: #09090b;
+    z-index: 2;
+  }
+
+  .goal-modal-form {
+    padding: 20px 20px 24px;
+  }
+}
+
+/* Response Damping for Dashboard */
+
+@media (max-width: 900px) {
+  .mirror-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mirror-metrics-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Mobile: let custom-feature card controls wrap instead of overflowing */
+
+@media (max-width: 480px) {
+  .routine-card-actions {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .routine-card-actions .buttons-wrapper {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .routine-card-actions .btn-action {
+    flex: 1 1 auto;
+    padding: 9px 12px;
+  }
+}
+
+@media (max-width: 768px) {
+  .settings-page {
+    left: 0;
+  }
+
+  .settings-page-header {
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  }
+
+  .settings-page-content {
+    padding: 16px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .settings-back-label {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .daily-briefing-card {
+    margin: 10px 10px 0;
+    padding: 12px;
+  }
+
+  .briefing-action-item {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .mirror-growth-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .research-plan-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .research-proceed-btn,
+  .research-cancel-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

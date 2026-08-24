@@ -1,0 +1,436 @@
+/* @section Cards: Task Proposals, Action Bridges, Research Plans, Calendar */
+
+/* @section Cards: Task Proposals, Action Bridges, Research Plans, Calendar */
+/* @section Cards: Task Proposals, Action Bridges, Research Plans, Calendar */
+/* Specialized cards: task proposals, action bridges, research plans, calendar */
+/* Task Proposal Card */
+
+.task-proposal-card {
+  margin: 12px 0;
+  padding: 16px;
+  background: linear-gradient(145deg, rgba(30, 30, 35, 0.8), rgba(20, 20, 25, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+.task-proposal-card.scheduled-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: #4ade80;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+/* Action Breakthrough Bridge Card */
+
+.action-bridge-card {
+  margin: 12px 0;
+  padding: 16px;
+  background: linear-gradient(145deg, rgba(30, 20, 45, 0.85), rgba(20, 15, 30, 0.95));
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgba(168, 85, 247, 0.15);
+}
+
+.action-bridge-card.added-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: #4ade80;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.action-bridge-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #c084fc;
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.action-bridge-body {
+  margin-bottom: 14px;
+}
+
+.action-bridge-desire {
+  font-size: 0.9rem;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.75);
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.action-bridge-goal {
+  font-size: 0.95rem;
+  color: #f3e8ff;
+  line-height: 1.4;
+}
+
+.action-bridge-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.btn-add-action-bridge {
+  flex: 1;
+  padding: 8px 14px;
+  background: linear-gradient(135deg, #a855f7, #7e22ce);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-add-action-bridge:hover {
+  filter: brightness(1.15);
+  box-shadow: 0 2px 8px rgba(168, 85, 247, 0.4);
+}
+
+.btn-decline-action-bridge {
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-decline-action-bridge:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+.task-proposal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.task-proposal-body {
+  margin-bottom: 16px;
+}
+
+.task-proposal-body strong {
+  display: block;
+  font-size: 1.1rem;
+  color: #fff;
+  margin-bottom: 4px;
+}
+
+.task-proposal-time {
+  font-size: 0.9rem;
+  color: var(--accent-gradient);
+}
+
+.task-proposal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.task-proposal-actions button {
+  flex: 1;
+  padding: 8px 0;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: none;
+}
+
+/* ══════════════════════════════════════════════
+   Deep Research Plan Card
+   ══════════════════════════════════════════════ */
+
+.research-plan-card {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(129, 140, 248, 0.05) 100%);
+  border: 1px solid rgba(129, 140, 248, 0.25);
+  border-radius: 16px;
+  overflow: hidden;
+  animation: researchPlanIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.research-plan-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  background: rgba(129, 140, 248, 0.1);
+  border-bottom: 1px solid rgba(129, 140, 248, 0.15);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #818cf8;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.research-plan-body {
+  padding: 18px;
+}
+
+.research-plan-title {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  line-height: 1.4;
+}
+
+.research-plan-summary {
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+  color: rgba(226, 232, 240, 0.7);
+  line-height: 1.6;
+}
+
+.research-plan-queries {
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+
+.research-plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-top: 1px solid rgba(129, 140, 248, 0.1);
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.calendar-container {
+  padding: 20px;
+  color: var(--text-primary);
+  height: 100%;
+  overflow-y: auto;
+}
+
+.calendar-container h2 {
+  margin-bottom: 20px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  color: #fff;
+}
+
+.calendar-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.calendar-error p {
+  color: #fca5a5;
+}
+
+.calendar-retry-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.calendar-retry-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.btn-approve {
+  background: var(--text-primary);
+  color: #000;
+}
+
+.btn-approve:hover {
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.btn-decline {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+}
+
+.btn-decline:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+.subtask-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.subtask-checkbox-label input {
+  cursor: pointer;
+}
+
+/* @section Utility Classes & Helpers */
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.task-card {
+  background: var(--bg-bubble-user);
+  border: 1px solid var(--border-color);
+  padding: 15px;
+  border-radius: 12px;
+  position: relative;
+}
+
+.task-card.completed {
+  opacity: 0.6;
+}
+
+.task-time {
+  font-size: 0.85rem;
+  color: var(--accent-gradient);
+  margin-bottom: 5px;
+}
+
+.task-title {
+  font-size: 1.1rem;
+  font-weight: 500;
+  color: #fff;
+  margin-bottom: 5px;
+}
+
+.task-desc {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+}
+
+.status-badge {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  font-size: 0.75rem;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.status-badge.pending {
+  background: rgba(255, 165, 0, 0.2);
+  color: orange;
+}
+
+.no-tasks {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.research-queries-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #818cf8;
+  margin-bottom: 10px;
+}
+
+.research-query-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.research-query-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: rgba(226, 232, 240, 0.85);
+  line-height: 1.5;
+}
+
+.query-index {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #818cf8;
+  min-width: 18px;
+}
+
+.research-proceed-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: linear-gradient(135deg, #6366f1, #818cf8);
+  border: none;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+}
+
+.research-proceed-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.5);
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
+}
+
+.research-proceed-btn:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
+}
+
+.research-cancel-btn {
+  padding: 10px 16px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  color: rgba(226, 232, 240, 0.6);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.research-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.85);
+  border-color: rgba(255, 255, 255, 0.15);
+}

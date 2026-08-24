@@ -8,13 +8,13 @@
 
 ## 0. Progress Tracker
 
-**Overall:** `[████░░░░░░░░░░░░░░░░]` **3 / 14 phases — 21%**
+**Overall:** `[██████░░░░░░░░░░░░░░]` **4 / 14 phases — 29%**
 
 | # | Phase | Status | Est. files touched | Depends on | Done on |
 |---|---|---|---|---|---|
 | F0 | Baseline, visual snapshot & test harness | ☑ Done | 5 | — | 2026-08-25 |
 | F1 | Design-token system + light/dark/system theme | ☑ Done | 6 | F0 | 2026-08-25 |
-| F2 | CSS de-monolith (4 629 lines → partials) | ☐ Not started | 14 | F1 | — |
+| F2 | CSS de-monolith (4 629 lines → partials) | ☑ Done | 24 | F1 | 2026-08-25 |
 | F3 | Purge inline `style={{}}` → classes | ☐ Not started | 6 | F2 | — |
 | **F4** | **Streaming perf fix — the "smoothness" phase** | ☑ Done | 7 | F0 | 2026-08-25 |
 | F5 | App shell: persistent sidebar, header, centered column | ☐ Not started | 5 | F3 | — |

@@ -1,0 +1,60 @@
+/* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
+
+/* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
+/* @section Markdown Formatting, Text Paragraphs, Syntax & Tables */
+/* Markdown rendering, code snippets, inline code, tables */
+
+.inline-code {
+  font-family: monospace;
+  background-color: rgba(255, 255, 255, 0.08);
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 0.85em;
+  color: #ffa07a;
+}
+
+.code-block {
+  font-family: monospace;
+  background-color: #050505;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  margin: 12px 0;
+  overflow: hidden;
+}
+
+.code-header {
+  background-color: rgba(255, 255, 255, 0.03);
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-color);
+  text-transform: uppercase;
+}
+
+.code-block code {
+  display: block;
+  padding: 12px;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  color: #e5c07b;
+  line-height: 1.4;
+}
+
+/* Markdown parsing classes */
+
+.text-paragraph p {
+  margin-bottom: 10px;
+}
+
+.text-paragraph p:last-child {
+  margin-bottom: 0;
+}
+
+.text-paragraph li {
+  margin-left: 20px;
+  margin-bottom: 6px;
+}
+
+.text-paragraph li::marker {
+  color: var(--accent-color);
+}
