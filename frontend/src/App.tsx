@@ -1,13 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { subscribeUserToPush, getNotificationPermissionStatus } from './utils/push';
-import { CalendarView } from './components/Calendar';
-import { RoutineSettings } from './components/RoutineSettings';
 import { API_BASE } from './config';
 import { fetchJsonWithRetry, fetchWithRetry, getErrorMessage } from './utils/apiClient';
 import { AudioQueuePlayer, filterTextForTTS, detectSentences } from './utils/audioPlayer';
 import type {
-  ChatSession, Message, MemoryItem, MemoryState,
-  CognitiveProfileData, ReflectionData, GoalData, VoiceInfo, ResearchPlan
+  ChatSession, Message, ResearchPlan
 } from './types';
 import MessageItem from './components/chat/MessageItem';
 import StreamingMessage from './components/chat/StreamingMessage';
@@ -23,9 +19,13 @@ import { useStream } from './context/StreamContext';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { AppShell } from './components/layout/AppShell';
 import { ChatHeader } from './components/layout/ChatHeader';
+import { SettingsDialog } from './components/settings/SettingsDialog';
+import type { SettingsSectionId } from './components/settings/SettingsNav';
+import { useSettings } from './hooks/useSettings';
 
 export default function App() {
   const streamApi = useStream();
+  const { autoSpeak: autoSpeakEnabled, selectedVoice } = useSettings();
 
   // ── Responsive Layout & Shell State ──────────────────────────
   const isDesktop = useMediaQuery('(min-width: 768px)');
@@ -54,7 +54,6 @@ export default function App() {
   const [showAuditPrompt, setShowAuditPrompt] = useState<boolean>(false);
 
   // ── UI State ─────────────────────────────────────────────────
-  const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [inputValue, setInputValue] = useState<string>('');
   const [editTitleValue, setEditTitleValue] = useState<string>('');
@@ -68,27 +67,25 @@ export default function App() {
   // ── Feedback State ───────────────────────────────────────────
   const [ratedMessages, setRatedMessages] = useState<Record<string, 'thumbs_up' | 'thumbs_down'>>({});
 
-  // ── Push & Notification State ────────────────────────────────
-  const [pushPermission, setPushPermission] = useState<string>(() => getNotificationPermissionStatus());
-  const [pushMessage, setPushMessage] = useState<string>('');
-
-  const handleEnablePush = async () => {
-    setPushMessage('Connecting to push notification service...');
-    const res = await subscribeUserToPush(userId);
-    setPushPermission(res.permission);
-    setPushMessage(res.message);
-  };
 
 
+  // ── Unified Settings State ───────────────────────────────────
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
 
-  // ── Memory Panel State ───────────────────────────────────────
-  const [isMemoryPanelOpen, setIsMemoryPanelOpen] = useState<boolean>(false);
-  const [memories, setMemories] = useState<MemoryState>({ stable: [], dynamic: [], pattern: [] });
-  const [metaPrompt, setMetaPrompt] = useState<string>('');
-  const [interactionCount, setInteractionCount] = useState<number>(0);
-  const [editingMemoryId, setEditingMemoryId] = useState<number | null>(null);
-  const [editingMemoryContent, setEditingMemoryContent] = useState<string>('');
-  const [memoryCollapsedSections, setMemoryCollapsedSections] = useState<Record<string, boolean>>({});
+  const openSettings = useCallback((section: SettingsSectionId = 'general') => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleClearAllChats = useCallback(() => {
+    setSessions([]);
+    setHistory([]);
+    setTempHistory([]);
+    setCurrentSessionHash('');
+    localStorage.removeItem('mentor_sessions');
+    localStorage.removeItem('mentor_current_session');
+  }, []);
 
   // ── Voice Recording State ────────────────────────────────────
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -96,31 +93,10 @@ export default function App() {
   const [recordingTime, setRecordingTime] = useState<number>(0);
 
   // ── TTS State ────────────────────────────────────────────────
-  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState<boolean>(() => {
-    return localStorage.getItem('mentor_auto_speak') === 'true';
-  });
-  const [selectedVoice, setSelectedVoice] = useState<string>(() => {
-    return localStorage.getItem('mentor_voice') || 'en-US-AvaNeural';
-  });
-  const [voicesList, setVoicesList] = useState<VoiceInfo[]>([]);
   const [currentlySpeakingIndex, setCurrentlySpeakingIndex] = useState<number | null>(null);
-  const [isPlayingSample, setIsPlayingSample] = useState<boolean>(false);
 
-  // ── Cognitive Mirror & Goals State ───────────────────────────
-  const [settingsTab, setSettingsTab] = useState<'memory' | 'mirror' | 'routines'>('memory');
-  const [mirrorSection, setMirrorSection] = useState<'today' | 'growth' | 'reflections'>('today');
+  // ── Routines & UI State ──────────────────────────────────────
   const [routinesUpdateTick, setRoutinesUpdateTick] = useState<number>(0);
-  const [isSeedingProfile, setIsSeedingProfile] = useState<boolean>(false);
-  const [cognitiveProfile, setCognitiveProfile] = useState<CognitiveProfileData | null>(null);
-  const [reflections, setReflections] = useState<ReflectionData[]>([]);
-  const [goals, setGoals] = useState<GoalData[]>([]);
-  const [isAddingGoal, setIsAddingGoal] = useState<boolean>(false);
-  const [newGoalTitle, setNewGoalTitle] = useState<string>('');
-  const [newGoalCategory, setNewGoalCategory] = useState<string>('Personal');
-  const [newGoalDueDate, setNewGoalDueDate] = useState<string>('');
-  const [newGoalChecklistInput, setNewGoalChecklistInput] = useState<string>('');
-
-  // ── Auto-scroll State ────────────────────────────────────────
   const [showScrollButton, setShowScrollButton] = useState<boolean>(false);
 
   // ── Refs ─────────────────────────────────────────────────────
@@ -194,113 +170,13 @@ export default function App() {
   }, [checkAuditStatus]);
 
   // ════════════════════════════════════════════════════════════
-  // Cognitive Mirror & Goals API
-  // ════════════════════════════════════════════════════════════
-
-  const fetchCognitiveProfile = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/profile/cognitive?user_id=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setCognitiveProfile(data);
-      }
-    } catch (err) {
-      console.error('Error fetching cognitive profile:', err);
-    }
-  }, [userId]);
-
-  const fetchReflections = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/profile/reflections?user_id=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setReflections(data.reflections || []);
-      }
-    } catch (err) {
-      console.error('Error fetching reflections:', err);
-    }
-  }, [userId]);
-
-  const fetchGoals = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/goals?user_id=${userId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setGoals(data.goals || []);
-      }
-    } catch (err) {
-      console.error('Error fetching goals:', err);
-    }
-  }, [userId]);
-
-  const handleAddGoalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newGoalTitle.trim()) return;
-    const checklistItems = newGoalChecklistInput
-      .split('\n').map(item => item.trim()).filter(item => item.length > 0)
-      .map(text => ({ text, done: false }));
-    try {
-      const response = await fetch(`${API_BASE}/api/goals`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, title: newGoalTitle.trim(), category: newGoalCategory, due_date: newGoalDueDate, checklist: checklistItems })
-      });
-      if (response.ok) {
-        setNewGoalTitle(''); setNewGoalCategory('Personal'); setNewGoalDueDate(''); setNewGoalChecklistInput('');
-        setIsAddingGoal(false); fetchGoals();
-      }
-    } catch (err) { console.error('Error adding goal:', err); }
-  };
-
-  const handleToggleSubtask = async (goalId: number, subtaskIdx: number) => {
-    const goal = goals.find(g => g.id === goalId);
-    if (!goal) return;
-    const updatedChecklist = goal.checklist.map((item, idx) => idx === subtaskIdx ? { ...item, done: !item.done } : item);
-    const completedCount = updatedChecklist.filter(item => item.done).length;
-    const progress = updatedChecklist.length > 0 ? (completedCount / updatedChecklist.length) : (goal.status === 'completed' ? 1.0 : 0.0);
-    const status = progress === 1.0 && updatedChecklist.length > 0 ? 'completed' : 'active';
-    try {
-      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ progress, status, checklist: updatedChecklist }) });
-      if (response.ok) { fetchGoals(); }
-    } catch (err) { console.error('Error toggling goal subtask:', err); }
-  };
-
-  const handleToggleGoalStatus = async (goalId: number) => {
-    const goal = goals.find(g => g.id === goalId);
-    if (!goal) return;
-    const newStatus = goal.status === 'completed' ? 'active' : 'completed';
-    const newProgress = newStatus === 'completed' ? 1.0 : 0.0;
-    const updatedChecklist = goal.checklist.map(item => ({ ...item, done: newStatus === 'completed' }));
-    try {
-      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: newStatus, progress: newProgress, checklist: updatedChecklist }) });
-      if (response.ok) { fetchGoals(); }
-    } catch (err) { console.error('Error toggling goal status:', err); }
-  };
-
-  const handleDeleteGoal = async (goalId: number) => {
-    if (!window.confirm('Delete this goal?')) return;
-    try {
-      const response = await fetch(`${API_BASE}/api/goals/${goalId}`, { method: 'DELETE' });
-      if (response.ok) { fetchGoals(); }
-    } catch (err) { console.error('Error deleting goal:', err); }
-  };
-
-  // ════════════════════════════════════════════════════════════
   // Audio / TTS
   // ════════════════════════════════════════════════════════════
 
   useEffect(() => {
     audioPlayerRef.current = new AudioQueuePlayer(() => {
       setCurrentlySpeakingIndex(null);
-      setIsPlayingSample(false);
     });
-    const fetchVoices = async () => {
-      try {
-        const response = await fetch(`${API_BASE}/api/audio/voices`);
-        if (response.ok) { const data = await response.json(); setVoicesList(data.voices || []); }
-      } catch (err) { console.error('Error fetching voices:', err); }
-    };
-    fetchVoices();
     return () => { if (audioPlayerRef.current) { audioPlayerRef.current.stop(); } };
   }, []);
 
@@ -338,38 +214,6 @@ export default function App() {
     const { sentences } = detectSentences(cleanedText, true);
     sentences.forEach((sentence) => { if (sentence.trim()) { fetchAndQueueSpeech(sentence); } });
   }, [currentlySpeakingIndex, fetchAndQueueSpeech]);
-
-  const handlePlayVoiceSample = useCallback(async (voiceName: string) => {
-    if (isPlayingSample) {
-      if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
-      setIsPlayingSample(false);
-      return;
-    }
-    if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
-    setIsPlayingSample(true);
-    try {
-      const sampleText = "Hello! This is a sample of my voice. How do I sound?";
-      const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(sampleText)}&voice=${voiceName}`);
-      if (response.ok) { const blob = await response.blob(); audioPlayerRef.current?.queueAudioBlob(blob); } else { setIsPlayingSample(false); }
-    } catch (err) { console.error('Error playing voice sample:', err); setIsPlayingSample(false); }
-  }, [isPlayingSample]);
-
-  const handleAutoSpeakToggle = useCallback(() => {
-    setAutoSpeakEnabled(prev => {
-      const next = !prev;
-      localStorage.setItem('mentor_auto_speak', String(next));
-      return next;
-    });
-  }, []);
-
-  const handleVoiceChange = useCallback((voice: string) => {
-    setSelectedVoice(voice);
-    localStorage.setItem('mentor_voice', voice);
-  }, []);
-
-  const playVoiceSample = useCallback(() => {
-    handlePlayVoiceSample(selectedVoice);
-  }, [selectedVoice, handlePlayVoiceSample]);
 
   // ════════════════════════════════════════════════════════════
   // Session Management
@@ -930,246 +774,6 @@ export default function App() {
   }, [currentSessionHash, tempHistory, history, ratedMessages, userId]);
 
   // ════════════════════════════════════════════════════════════
-  // Memory Panel
-  // ════════════════════════════════════════════════════════════
-
-  const fetchMemories = async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
-      if (response.ok) { const data = await response.json(); setMemories(data.memories || { stable: [], dynamic: [], pattern: [] }); setMetaPrompt(data.meta_prompt || ''); setInteractionCount(data.interaction_count || 0); }
-    } catch (err) { console.error('Error fetching memories:', err); }
-  };
-
-  const openMemoryPanel = (tab: 'memory' | 'mirror' = 'memory') => {
-    fetchMemories(); setSettingsTab(tab);
-    if (tab === 'mirror') { fetchCognitiveProfile(); fetchReflections(); fetchGoals(); }
-    setIsMemoryPanelOpen(true);
-  };
-
-  const handleSeedProfile = async () => {
-    setIsSeedingProfile(true);
-    try { const response = await fetch(`${API_BASE}/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' }); if (response.ok) { await fetchCognitiveProfile(); await fetchReflections(); await fetchGoals(); } }
-    catch (err) { console.error('Error seeding cognitive profile:', err); }
-    finally { setIsSeedingProfile(false); }
-  };
-
-  const handleDeleteMemory = async (memoryId: number) => {
-    try {
-      const response = await fetch(`${API_BASE}/api/memories/${memoryId}`, { method: 'DELETE' });
-      if (response.ok) { setMemories((prev) => ({ stable: prev.stable.filter((m) => m.id !== memoryId), dynamic: prev.dynamic.filter((m) => m.id !== memoryId), pattern: prev.pattern.filter((m) => m.id !== memoryId) })); }
-    } catch (err) { console.error('Error deleting memory:', err); }
-  };
-
-  const handleUpdateMemory = async (memoryId: number) => {
-    if (!editingMemoryContent.trim()) return;
-    try {
-      const response = await fetch(`${API_BASE}/api/memories/${memoryId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: editingMemoryContent.trim() }) });
-      if (response.ok) {
-        setMemories((prev) => ({ stable: prev.stable.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m), dynamic: prev.dynamic.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m), pattern: prev.pattern.map((m) => m.id === memoryId ? { ...m, content: editingMemoryContent.trim() } : m) }));
-        setEditingMemoryId(null); setEditingMemoryContent('');
-      }
-    } catch (err) { console.error('Error updating memory:', err); }
-  };
-
-  const handleSaveMetaPrompt = async () => {
-    try { await fetch(`${API_BASE}/api/profile/meta?user_id=${userId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ meta_prompt: metaPrompt }) }); }
-    catch (err) { console.error('Error saving meta prompt:', err); }
-  };
-
-  const toggleMemorySection = (section: string) => {
-    setMemoryCollapsedSections((prev) => ({ ...prev, [section]: !prev[section] }));
-  };
-
-  const renderMemorySection = (title: string, type: string, items: MemoryItem[], icon: React.ReactNode) => (
-    <div className="memory-section" key={type}>
-      <div className="memory-section-header" onClick={() => toggleMemorySection(type)}>
-        <span className="memory-section-icon">{icon}</span>
-        <span className="memory-section-title">{title}</span>
-        <span className="memory-section-count">{items.length}</span>
-        <span className={`memory-section-arrow ${memoryCollapsedSections[type] ? '' : 'open'}`}>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="m6 9 6 6 6-6" /></svg>
-        </span>
-      </div>
-      {!memoryCollapsedSections[type] && (
-        <div className="memory-section-items">
-          {items.length === 0 ? (
-            <div className="memory-empty">No memories in this category yet.</div>
-          ) : (
-            items.map((m) => (
-              <div key={m.id} className="memory-item">
-                {editingMemoryId === m.id ? (
-                  <div className="memory-edit-row">
-                    <input type="text" className="memory-edit-input" value={editingMemoryContent} onChange={(e) => setEditingMemoryContent(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleUpdateMemory(m.id); if (e.key === 'Escape') { setEditingMemoryId(null); setEditingMemoryContent(''); } }} autoFocus />
-                    <button className="memory-action-btn save" onClick={() => handleUpdateMemory(m.id)} title="Save"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg></button>
-                    <button className="memory-action-btn cancel" onClick={() => { setEditingMemoryId(null); setEditingMemoryContent(''); }} title="Cancel"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="memory-item-content">{m.content}</div>
-                    <div className="memory-item-meta">
-                      <span className="memory-confidence" title="Confidence">{Math.round(m.confidence * 100)}%</span>
-                      <button className="memory-action-btn edit" onClick={() => { setEditingMemoryId(m.id); setEditingMemoryContent(m.content); }} title="Edit"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg></button>
-                      <button className="memory-action-btn delete" onClick={() => handleDeleteMemory(m.id)} title="Delete"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg></button>
-                    </div>
-                  </>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      )}
-    </div>
-  );
-
-  // ════════════════════════════════════════════════════════════
-  // Cognitive Mirror Render
-  // ════════════════════════════════════════════════════════════
-
-  const renderCognitiveMirror = () => {
-    const profile = {
-      mindset: cognitiveProfile?.mindset || 'Not yet analyzed. Chat with your mentor to build your profile.',
-      capabilities: { strengths: cognitiveProfile?.capabilities?.strengths || [], emerging_skills: cognitiveProfile?.capabilities?.emerging_skills || [], friction_points: cognitiveProfile?.capabilities?.friction_points || [] },
-      cognitive_style: { abstraction_level: cognitiveProfile?.cognitive_style?.abstraction_level ?? 0.5, problem_solving_style: cognitiveProfile?.cognitive_style?.problem_solving_style || 'unclassified', motivation_profile: cognitiveProfile?.cognitive_style?.motivation_profile || 'unclassified' },
-      coaching_strategy: cognitiveProfile?.coaching_strategy || '',
-      probing_questions: cognitiveProfile?.probing_questions || [],
-      life_balance: cognitiveProfile?.life_balance || { Career: 70, Health: 65, Mindset: 75, Habits: 60, Relationships: 70 },
-      last_updated: cognitiveProfile?.last_updated || ''
-    };
-
-    return (
-      <div className="mirror-dashboard">
-        <div className="mirror-header">
-          <div className="mirror-title-section">
-            <h2 className="mirror-dashboard-title">Cognitive Mirror & Growth</h2>
-            <p className="mirror-subtitle">Built by your AI Mentor from your chats &mdash; and used to personalize every response.</p>
-          </div>
-          <div className="mirror-header-actions">
-            <button className="seed-profile-btn" onClick={handleSeedProfile} disabled={isSeedingProfile} title="Analyze all past chats to build your cognitive profile">
-              {isSeedingProfile ? (<><span className="seed-spinner" /> Analyzing...</>) : (<><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '6px', verticalAlign: '-1px' }}><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" /></svg>Analyze Past Chats</>)}
-            </button>
-            <button className="add-goal-btn-header" onClick={() => setIsAddingGoal(true)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ marginRight: '6px' }}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>Add Goal
-            </button>
-          </div>
-        </div>
-
-        <div className="mirror-metrics-row">
-          <div className="metric-card"><div className="metric-num">{goals.filter(g => g.status === 'completed').length}</div><div className="metric-label">Completed Goals</div></div>
-          <div className="metric-card"><div className="metric-num">{goals.filter(g => g.status === 'active').length}</div><div className="metric-label">Active Focuses</div></div>
-          <div className="metric-card"><div className="metric-num">{reflections.length}</div><div className="metric-label">Mentoring Milestones</div></div>
-          <div className="metric-card"><div className="metric-num">{profile.cognitive_style.problem_solving_style !== 'unclassified' ? 'Active' : 'Analyzing'}</div><div className="metric-label">Profile Status</div></div>
-        </div>
-
-        <div className="mirror-section-tabs">
-          <button type="button" className={`mirror-section-tab ${mirrorSection === 'today' ? 'active' : ''}`} onClick={() => setMirrorSection('today')}>Today &amp; Goals</button>
-          <button type="button" className={`mirror-section-tab ${mirrorSection === 'growth' ? 'active' : ''}`} onClick={() => setMirrorSection('growth')}>Your Growth</button>
-          <button type="button" className={`mirror-section-tab ${mirrorSection === 'reflections' ? 'active' : ''}`} onClick={() => setMirrorSection('reflections')}>Reflections &amp; Timeline</button>
-        </div>
-
-        {mirrorSection === 'growth' && (
-          <div className="mirror-section-panel mirror-growth-grid">
-            <div className="dashboard-card life-balance-card">
-              <div className="card-header-with-icon">
-                <span className="card-icon">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <polygon points="12 6 12 12 16 14" />
-                  </svg>
-                </span>
-                <h3>Life Balance & Momentum</h3>
-              </div>
-              <div className="card-body">
-                {Object.entries(profile.life_balance).map(([dim, score]) => (
-                  <div key={dim} className="life-balance-row">
-                    <div className="score-header">
-                      <span>{dim}</span>
-                      <span className={`score-val ${score >= 75 ? 'score-val--high' : score >= 60 ? 'score-val--mid' : 'score-val--low'}`}>{score}%</span>
-                    </div>
-                    <div className="score-progress-track">
-                      {/* Allowed exception: dynamic percentage width */}
-                      <div className={`score-progress-bar ${score >= 75 ? 'score-progress-bar--high' : score >= 60 ? 'score-progress-bar--mid' : 'score-progress-bar--low'}`} style={{ width: `${score}%` }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="dashboard-card mindset-card">
-              <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg></span><h3>Current Psychological Mindset</h3></div>
-              <div className="card-body"><p className="mindset-text">{profile.mindset || 'AI is observing your chat style to evaluate motivators and focus barriers.'}</p>
-                {profile.coaching_strategy && (<div className="coaching-strategy-box"><span className="strategy-tag">AI Coaching Playbook</span><p className="strategy-text">{profile.coaching_strategy}</p></div>)}
-              </div>
-            </div>
-            <div className="dashboard-card capabilities-card">
-              <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></svg></span><h3>Aptitude & Capability Matrix</h3></div>
-              <div className="card-body">
-                <div className="matrix-section"><span className="matrix-label strengths">Inferred Strengths (Where you are better)</span>{profile.capabilities.strengths.length === 0 ? (<div className="empty-badge-text">Share your work patterns to map strengths</div>) : (<div className="badge-grid">{profile.capabilities.strengths.map((str, idx) => (<span key={idx} className="strength-badge">✓ {str}</span>))}</div>)}</div>
-                <div className="matrix-section"><span className="matrix-label emerging">Emerging Capabilities (What you can do)</span>{profile.capabilities.emerging_skills.length === 0 ? (<div className="empty-badge-text">Developing skills will appear here</div>) : (<div className="badge-grid">{profile.capabilities.emerging_skills.map((skill, idx) => (<span key={idx} className="skill-badge">● {skill}</span>))}</div>)}</div>
-                <div className="matrix-section"><span className="matrix-label friction">Friction points (Growth barriers)</span>{profile.capabilities.friction_points.length === 0 ? (<div className="empty-badge-text">Friction points & blockers analyzed by AI</div>) : (<div className="badge-grid">{profile.capabilities.friction_points.map((fric, idx) => (<span key={idx} className="friction-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="icon--mr-1 icon--valign-1"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>{fric}</span>))}</div>)}</div>
-              </div>
-            </div>
-            <div className="dashboard-card cognitive-styles-card">
-              <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg></span><h3>Mental Processing & Cognitive Styles</h3></div>
-              <div className="card-body">
-                <div className="style-gauge-group"><div className="gauge-label-row"><span>Abstraction Level</span><span className="gauge-val-text">{profile.cognitive_style.abstraction_level > 0.7 ? 'Conceptual / Systems' : profile.cognitive_style.abstraction_level < 0.3 ? 'Detail / Syntax' : 'Balanced'}</span></div><div className="slider-track">{/* Allowed exception: dynamic pointer position */}<div className="slider-pointer abstraction" style={{ left: `${(profile.cognitive_style.abstraction_level ?? 0.5) * 100}%` }} /><div className="slider-labels"><span>Concrete Syntax</span><span>System Architecture</span></div></div></div>
-                <div className="style-meta-row"><div className="meta-item"><span className="meta-label">Problem-Solving Style</span><span className="meta-val capitalize">{profile.cognitive_style.problem_solving_style || 'Analyzing'}</span></div><div className="meta-item"><span className="meta-label">Motivation Profile</span><span className="meta-val capitalize">{profile.cognitive_style.motivation_profile || 'Analyzing'}</span></div></div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mirrorSection === 'today' && (
-          <div className="mirror-section-panel">
-            <p className="mirror-section-hint">Your mentor actively reads these goals and action plans and uses them to guide you in every chat.</p>
-            <div className="dashboard-card goals-list-card">
-              <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg></span><h3>Action Plan & Focus Goals</h3></div>
-              <div className="card-body scrollable-goals">
-                {goals.length === 0 ? (<div className="empty-state"><p>No active goals yet. Add one manually or chat with the AI Mentor to auto-extract action goals.</p></div>) : (
-                  goals.map((goal) => (
-                    <div key={goal.id} className={`goal-card-item ${goal.status}`}>
-                      <div className="goal-card-top"><div className="goal-title-wrapper"><input type="checkbox" checked={goal.status === 'completed'} onChange={() => handleToggleGoalStatus(goal.id)} className="goal-main-checkbox" /><div><h4 className="goal-item-title">{goal.title}</h4><span className={`goal-cat-tag ${goal.category.toLowerCase()}`}>{goal.category}</span>{goal.due_date && (<span className="goal-due-date"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-1 icon--valign-1"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>Due: {goal.due_date}</span>)}</div></div><button className="delete-goal-btn" onClick={() => handleDeleteGoal(goal.id)} title="Delete Goal"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
-                      <div className="goal-progress-section"><div className="goal-progress-bar-container">{/* Allowed exception: dynamic goal progress */}<div className="goal-progress-bar-fill" style={{ width: `${goal.progress * 100}%` }} /></div><span className="goal-progress-percent">{Math.round(goal.progress * 100)}%</span></div>
-                      {goal.checklist && goal.checklist.length > 0 && (<div className="goal-checklist-items">{goal.checklist.map((sub, sIdx) => (<label key={sIdx} className="subtask-checkbox-label"><input type="checkbox" checked={sub.done} onChange={() => handleToggleSubtask(goal.id, sIdx)} /><span className={sub.done ? 'completed-text' : ''}>{sub.text}</span></label>))}</div>)}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {mirrorSection === 'reflections' && (
-          <div className="mirror-section-panel">
-            <p className="mirror-section-hint">These reflections form your growth timeline. Your mentor uses them to remember your journey and keep continuity.</p>
-            <div className="dashboard-card reflections-timeline-card">
-              <div className="card-header-with-icon"><span className="card-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg></span><h3>Mentor Reflection Logs & Timeline</h3></div>
-              <div className="card-body scrollable-reflections">
-                {reflections.length === 0 ? (<div className="empty-state"><p>Milestones and breakthroughs analyzed during your idle periods will be logged here.</p></div>) : (
-                  <div className="timeline-container">{reflections.map((ref) => (<div key={ref.id} className="timeline-node"><div className="timeline-dot" /><div className="timeline-content-box"><span className="timeline-date">{new Date(ref.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span><h4 className="timeline-insights-title">Session Key Takeaways & Milestones</h4><div className="timeline-body-text">{ref.key_insights.split('\n').map((line, lIdx) => (<p key={lIdx} className="timeline-insight-p">{line}</p>))}</div></div></div>))}</div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {isAddingGoal && (
-          <div className="modal-backdrop" onClick={() => setIsAddingGoal(false)}>
-            <div className="goal-modal-container" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header"><h3>Add New Focus Goal</h3><button className="modal-close" onClick={() => setIsAddingGoal(false)}>✕</button></div>
-              <form onSubmit={handleAddGoalSubmit} className="goal-modal-form">
-                <div className="form-group"><label>Goal Title</label><input type="text" placeholder="e.g. Design modular database services" value={newGoalTitle} onChange={(e) => setNewGoalTitle(e.target.value)} required /></div>
-                <div className="form-row"><div className="form-group"><label>Category</label><select value={newGoalCategory} onChange={(e) => setNewGoalCategory(e.target.value)}><option value="Learning">Learning</option><option value="Career">Career</option><option value="Health">Health</option><option value="Personal">Personal</option></select></div><div className="form-group"><label>Due Date</label><input type="date" value={newGoalDueDate} onChange={(e) => setNewGoalDueDate(e.target.value)} /></div></div>
-                <div className="form-group"><label>Checklist Tasks (one task per line)</label><textarea rows={4} placeholder={"e.g.\nWrite schema migrations\nTest relationships\nExport test seed data"} value={newGoalChecklistInput} onChange={(e) => setNewGoalChecklistInput(e.target.value)} /></div>
-                <div className="modal-footer"><button type="button" className="cancel-btn" onClick={() => setIsAddingGoal(false)}>Cancel</button><button type="submit" className="save-btn" disabled={!newGoalTitle.trim()}>Create Goal</button></div>
-              </form>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  // ════════════════════════════════════════════════════════════
   // Derived State for Render
   // ════════════════════════════════════════════════════════════
 
@@ -1235,7 +839,6 @@ export default function App() {
         })
       });
       if (response.ok) {
-        fetchGoals();
         const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
         updateFn(prev => {
           const newArr = [...prev];
@@ -1331,7 +934,7 @@ export default function App() {
               if (textareaRef.current) textareaRef.current.focus();
             }}
             onOpenMemoryPanel={() => {
-              openMemoryPanel();
+              openSettings('personalization');
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onOpenLifeAudit={() => {
@@ -1339,11 +942,12 @@ export default function App() {
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onToggleCalendar={() => {
-              setShowCalendar((prev) => !prev);
+              openSettings('notifications');
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onOpenPasscodeModal={() => {
-              setIsAuthenticated(false);
+              openSettings('security');
+              if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onTriggerRoutine={(hash, session) => {
               handleTriggerRoutine(hash, session);
@@ -1376,17 +980,16 @@ export default function App() {
             }}
             onToggleTemporary={handleNewTemporarySession}
             onOpenSettings={(tab) => {
-              if (tab) setSettingsTab(tab);
-              setIsMemoryPanelOpen(true);
+              openSettings((tab as SettingsSectionId) || 'general');
             }}
-            onOpenCalendar={() => setShowCalendar(true)}
+            onOpenCalendar={() => openSettings('notifications')}
           />
         }
       >
         {/* In-chat banners inside centered content column */}
         <div className="content-column">
           <MentorDirectivesBanner userId={userId} onSendMessage={handleSendMessage} />
-          <DailyBriefingCard userId={userId} onActionAccepted={fetchGoals} onNotify={pushToast} />
+          <DailyBriefingCard userId={userId} onActionAccepted={() => {}} onNotify={pushToast} />
           {showAuditPrompt && (
             <LifeAuditPromptBanner onStartAudit={() => setShowAuditWizard(true)} />
           )}
@@ -1508,134 +1111,18 @@ export default function App() {
         />
       </AppShell>
 
-      {/* ── Settings Page Overlay ── */}
-      {isMemoryPanelOpen && (
-        <div className="settings-page">
-          <div className="settings-page-header">
-            <button className="settings-back-btn" onClick={() => setIsMemoryPanelOpen(false)} aria-label="Back to chat">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></svg>
-              <span className="settings-back-label">Chat</span>
-            </button>
-            <h2 className="settings-page-title">
-              {settingsTab === 'memory' ? 'Memory & Voice' : settingsTab === 'mirror' ? 'Cognitive Mirror' : 'Custom Features'}
-            </h2>
-            <span className="settings-header-spacer" />
-          </div>
-
-          <div className="settings-tab-bar">
-            <button className={`settings-tab-btn ${settingsTab === 'memory' ? 'active' : ''}`} onClick={() => setSettingsTab('memory')}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>
-              Memory & Voice
-            </button>
-            <button className={`settings-tab-btn ${settingsTab === 'mirror' ? 'active' : ''}`} onClick={() => { setSettingsTab('mirror'); fetchCognitiveProfile(); fetchReflections(); fetchGoals(); }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20" /></svg>
-              Cognitive Mirror
-            </button>
-            <button className={`settings-tab-btn ${settingsTab === 'routines' ? 'active' : ''}`} onClick={() => setSettingsTab('routines')}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M21 12H3M12 3v18" /></svg>
-              Custom Features
-            </button>
-          </div>
-
-          <div className="settings-page-content">
-            {settingsTab === 'memory' && (
-              <>
-                <div className="memory-meta-section">
-                  <label className="memory-meta-label">Adaptive Style Notes</label>
-                  <p className="memory-meta-desc">How the AI adjusts its communication style based on your interactions.</p>
-                  <textarea className="memory-meta-textarea" value={metaPrompt} onChange={(e) => setMetaPrompt(e.target.value)} rows={4} placeholder="No style notes learned yet..." />
-                  <button className="memory-save-btn" onClick={handleSaveMetaPrompt}>Save Notes</button>
-                </div>
-                <div className="memory-meta-section voice-settings-section">
-                  <label className="memory-meta-label">Voice Settings</label>
-                  <p className="memory-meta-desc">Select your preferred English female voice and play a preview sample.</p>
-                  <div className="voice-selector-wrapper">
-                    <select className="voice-select" value={selectedVoice} onChange={(e) => handleVoiceChange(e.target.value)}>
-                      {voicesList.map((v) => (<option key={v.ShortName} value={v.ShortName}>{v.FriendlyName} ({v.Locale})</option>))}
-                    </select>
-                    <button className={`btn-play-preview ${isPlayingSample ? 'playing' : ''}`} onClick={playVoiceSample} disabled={isPlayingSample}>{isPlayingSample ? 'Playing...' : 'Play Preview'}</button>
-                  </div>
-                </div>
-                <div className="memory-meta-section auto-speak-section">
-                  <div className="auto-speak-left"><label className="memory-meta-label">Auto Speak Responses</label><p className="memory-meta-desc">Read incoming AI responses aloud automatically using text-to-speech.</p></div>
-                  <label className="switch"><input type="checkbox" checked={autoSpeakEnabled} onChange={handleAutoSpeakToggle} /><span className="slider round"></span></label>
-                </div>
-                <div className="memory-meta-section auto-speak-section">
-                  <div className="auto-speak-left">
-                    <label className="memory-meta-label">Push Notifications</label>
-                    <p className="memory-meta-desc">Enable scheduled check-ins and mentor notifications on your device.</p>
-                  </div>
-                  <div className="push-status-wrapper">
-                    {pushPermission === 'granted' ? (
-                      <div className="push-status-row">
-                        <span className="status-chip active status-chip--active">
-                          ✓ Notifications Active
-                        </span>
-                        <button className="btn-enable-push btn-enable-push--resync" onClick={handleEnablePush} title="Re-send subscription to server">
-                          Re-sync
-                        </button>
-                      </div>
-                    ) : (
-                      <button className="btn-enable-push" onClick={handleEnablePush}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-2 icon--valign-2">
-                          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" />
-                        </svg>
-                        {pushPermission === 'denied' ? 'Permission Denied' : 'Enable Notifications'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {pushMessage && (
-                  <div className={`push-message-banner ${pushPermission === 'granted' ? 'push-message-banner--granted' : 'push-message-banner--denied'}`}>
-                    {pushMessage}
-                  </div>
-                )}
-                {pushPermission === 'denied' && (
-                  <div className="push-hint-box">
-                    💡 <strong>iPhone / iOS Notice:</strong> Notifications are blocked in your browser settings. To enable proactive check-ins, open iOS <em>Settings &gt; Notifications &gt; Mentor AI</em> and select <em>Allow Notifications</em>.
-                  </div>
-                )}
-                <div className="memory-meta-section"><span className="memory-interaction-count">{interactionCount} total interactions</span></div>
-                <div className="memory-sections-container">
-                  {renderMemorySection('Core Context', 'stable', memories.stable, (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" /></svg>))}
-                  {renderMemorySection('Current Situation', 'dynamic', memories.dynamic, (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" /></svg>))}
-                  {renderMemorySection('Communication Patterns', 'pattern', memories.pattern, (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>))}
-                </div>
-              </>
-            )}
-
-            {settingsTab === 'mirror' && (
-              <div className="settings-mirror-container">{renderCognitiveMirror()}</div>
-            )}
-
-            {settingsTab === 'routines' && (
-              <RoutineSettings
-                userId={userId}
-                onTriggerRoutine={handleTriggerRoutine}
-                onClose={() => { setIsMemoryPanelOpen(false); setRoutinesUpdateTick(t => t + 1); }}
-              />
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── Calendar Overlay ── */}
-      {showCalendar && (
-        <div className="memory-panel-overlay" onClick={() => setShowCalendar(false)}>
-          <div className="memory-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="memory-panel-header">
-              <h2 className="memory-panel-title">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon--mr-3 icon--valign-3"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
-                Scheduled Check-ins
-              </h2>
-              <button className="memory-close-btn" onClick={() => setShowCalendar(false)}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-              </button>
-            </div>
-            <CalendarView />
-          </div>
-        </div>
-      )}
+      {/* ── Unified Settings Dialog ── */}
+      <SettingsDialog
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        initialSection={settingsSection}
+        userId={String(userId)}
+        onOpenLifeAudit={() => setShowAuditWizard(true)}
+        onLockNow={() => setIsAuthenticated(false)}
+        onClearAllChats={handleClearAllChats}
+        onRoutinesUpdated={() => setRoutinesUpdateTick((t) => t + 1)}
+        onNotify={(msg) => pushToast(`${msg.title}: ${msg.desc}`, msg.type === 'error' ? 'error' : 'info')}
+      />
 
       {/* ── Life Audit Wizard Overlay Modal ── */}
       {showAuditWizard && (

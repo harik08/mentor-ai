@@ -5,15 +5,18 @@ import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { StreamProvider } from './context/StreamContext'
 import { ThemeProvider } from './context/ThemeContext'
+import { SettingsProvider } from './context/SettingsContext'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <ThemeProvider>
-        <StreamProvider>
-          <App />
-        </StreamProvider>
-      </ThemeProvider>
+      <SettingsProvider>
+        <ThemeProvider>
+          <StreamProvider>
+            <App />
+          </StreamProvider>
+        </ThemeProvider>
+      </SettingsProvider>
     </ErrorBoundary>
   </StrictMode>,
 )
