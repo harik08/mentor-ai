@@ -11,7 +11,7 @@ import type {
 } from './types';
 import MessageItem from './components/chat/MessageItem';
 import StreamingMessage from './components/chat/StreamingMessage';
-import ChatInput from './components/chat/ChatInput';
+import { Composer } from './components/chat/Composer';
 import { ToastStack, type ToastMessage } from './components/Toast';
 import Sidebar from './components/layout/Sidebar';
 import { MentorDirectivesBanner } from './components/MentorDirectivesBanner';
@@ -1486,7 +1486,7 @@ export default function App() {
           </button>
         )}
 
-        <ChatInput
+        <Composer
           inputValue={inputValue}
           isRecording={isRecording}
           isTranscribing={isTranscribing}
