@@ -20,9 +20,23 @@ import { LifeAuditPromptBanner } from './components/LifeAuditPromptBanner';
 import { DailyBriefingCard } from './components/DailyBriefingCard';
 import { PasscodeGate } from './components/PasscodeGate';
 import { useStream } from './context/StreamContext';
+import { useMediaQuery } from './hooks/useMediaQuery';
+import { AppShell } from './components/layout/AppShell';
+import { ChatHeader } from './components/layout/ChatHeader';
 
 export default function App() {
   const streamApi = useStream();
+
+  // ── Responsive Layout & Shell State ──────────────────────────
+  const isDesktop = useMediaQuery('(min-width: 768px)');
+  const isMobile = !isDesktop;
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    return localStorage.getItem('mentor_sidebar_collapsed') === 'true';
+  });
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
+  const [isScrolled, setIsScrolled] = useState<boolean>(false);
+  const [showRenameModal, setShowRenameModal] = useState<boolean>(false);
+  const [renameTargetSession, setRenameTargetSession] = useState<{ hash: string; title: string } | null>(null);
 
   // ── Authentication State ─────────────────────────────────────
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -43,8 +57,6 @@ export default function App() {
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [inputValue, setInputValue] = useState<string>('');
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
-  const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
   const [editTitleValue, setEditTitleValue] = useState<string>('');
   const [openThoughtIds, setOpenThoughtIds] = useState<Record<number, boolean>>({});
   const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(false);
@@ -457,16 +469,28 @@ export default function App() {
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    setIsScrolled(container.scrollTop > 8);
     const threshold = 150;
     const isNear = container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
     isNearBottomRef.current = isNear;
     setShowScrollButton((prev) => (prev !== !isNear ? !isNear : prev));
   }, []);
 
+  const handleToggleSidebar = useCallback(() => {
+    if (isMobile) {
+      setIsMobileDrawerOpen((prev) => !prev);
+    } else {
+      setIsSidebarCollapsed((prev) => {
+        const next = !prev;
+        localStorage.setItem('mentor_sidebar_collapsed', String(next));
+        return next;
+      });
+    }
+  }, [isMobile]);
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setIsEditingTitle(false);
-    if (currentSessionHash && currentSessionHash !== 'temporary') { fetchHistory(currentSessionHash, true); }
+    if (currentSessionHash && currentSessionHash !== 'temporary') { void fetchHistory(currentSessionHash, true); }
     isNearBottomRef.current = true;
     setShowScrollButton(false);
     const timer = setTimeout(() => { scrollToBottom(true); }, 100);
@@ -488,7 +512,7 @@ export default function App() {
   }, [currentSessionHash, history, streamApi]);
 
   const handleSwitchSession = useCallback(async (hash: string) => {
-    if (hash === currentSessionHash) { setIsSidebarOpen(false); return; }
+    if (hash === currentSessionHash) { setIsMobileDrawerOpen(false); return; }
     cleanupCurrentIfEmpty();
     try {
       await fetchWithRetry(`${API_BASE}/api/sessions/switch`, {
@@ -497,7 +521,7 @@ export default function App() {
         body: JSON.stringify({ user_id: userId, session_hash: hash })
       }, { retries: 1 });
       setCurrentSessionHash(hash);
-      setIsSidebarOpen(false);
+      setIsMobileDrawerOpen(false);
     } catch (err) {
       console.error('Error switching session:', err);
       pushToast(getErrorMessage(err, 'Could not switch to that session.'));
@@ -506,7 +530,7 @@ export default function App() {
 
   const handleNewSession = useCallback(async () => {
     if (currentSessionHash !== 'temporary' && history.length === 0 && !streamApi.isStreaming(currentSessionHash)) {
-      setIsSidebarOpen(false);
+      setIsMobileDrawerOpen(false);
       if (textareaRef.current) { textareaRef.current.focus(); }
       return;
     }
@@ -525,7 +549,7 @@ export default function App() {
         setSessions((prev) => [createdSession, ...prev]);
         setCurrentSessionHash(createdSession.session_hash);
         setHistory([]);
-        setIsSidebarOpen(false);
+        setIsMobileDrawerOpen(false);
       }
     } catch (err) {
       console.error('Error creating new session:', err);
@@ -537,27 +561,27 @@ export default function App() {
     cleanupCurrentIfEmpty();
     setCurrentSessionHash('temporary');
     setTempHistory([]);
-    setIsSidebarOpen(false);
+    setIsMobileDrawerOpen(false);
   }, [cleanupCurrentIfEmpty]);
 
   const handleTriggerRoutine = useCallback((hash: string, session: ChatSession) => {
     cleanupCurrentIfEmpty();
     setCurrentSessionHash(hash);
     setSessions((prev) => { if (prev.some((s) => s.session_hash === hash)) return prev; return [session, ...prev]; });
-    setIsSidebarOpen(false);
+    setIsMobileDrawerOpen(false);
   }, [cleanupCurrentIfEmpty]);
 
-  const handleRenameSession = useCallback(async () => {
-    const title = editTitleValue.trim();
-    if (!title || currentSessionHash === 'temporary') return;
+  const handleRenameSession = useCallback(async (targetHash?: string, customTitle?: string) => {
+    const hash = targetHash || currentSessionHash;
+    const title = (customTitle !== undefined ? customTitle : editTitleValue).trim();
+    if (!title || hash === 'temporary') return;
     try {
-      await fetchWithRetry(`${API_BASE}/api/sessions/${currentSessionHash}/rename`, {
+      await fetchWithRetry(`${API_BASE}/api/sessions/${hash}/rename`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title })
       }, { retries: 1 });
-      setSessions((prev) => prev.map((s) => s.session_hash === currentSessionHash ? { ...s, title } : s));
-      setIsEditingTitle(false);
+      setSessions((prev) => prev.map((s) => s.session_hash === hash ? { ...s, title } : s));
     } catch (err) {
       console.error('Error renaming session:', err);
       pushToast(getErrorMessage(err, 'Could not rename this session.'));
@@ -1245,19 +1269,6 @@ export default function App() {
     updateMessageStatusOnServer(index, undefined, 'declined');
   };
 
-  const startRenameMode = () => {
-    if (currentSessionHash === 'temporary') return;
-    setEditTitleValue(activeSession?.title || '');
-    setIsEditingTitle(true);
-  };
-
-  const handleRenameSubmit = () => {
-    const newTitle = editTitleValue.trim();
-    const currentTitle = activeSession?.title || '';
-    if (!newTitle || newTitle === currentTitle) { setIsEditingTitle(false); return; }
-    handleRenameSession();
-  };
-
   // ════════════════════════════════════════════════════════════
   // RENDER
   // ════════════════════════════════════════════════════════════
@@ -1267,28 +1278,207 @@ export default function App() {
   }
 
   return (
-    <div className="app-container">
+    <>
       <ToastStack items={toasts} onDismiss={dismissToast} />
-      {/* ── Sidebar ── */}
-      <Sidebar
-        sessions={sessions}
-        currentSessionHash={currentSessionHash}
-        isSidebarOpen={isSidebarOpen}
-        routinesUpdateTick={routinesUpdateTick}
-        userId={userId}
-        onCloseSidebar={() => setIsSidebarOpen(false)}
-        onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
-        onSwitchSession={handleSwitchSession}
-        onNewSession={handleNewSession}
-        onNewTemporarySession={handleNewTemporarySession}
-        onDeleteSession={handleDeleteSession}
-        onOpenMemoryPanel={() => openMemoryPanel()}
-        onOpenLifeAudit={() => setShowAuditWizard(true)}
-        onToggleCalendar={() => setShowCalendar(!showCalendar)}
-        onTriggerRoutine={handleTriggerRoutine}
-      />
 
-      {/* ── Settings Page (Memory / Cognitive Mirror / Custom Features) ── */}
+      <AppShell
+        isMobile={isMobile}
+        isSidebarCollapsed={isSidebarCollapsed}
+        isMobileDrawerOpen={isMobileDrawerOpen}
+        onToggleSidebar={handleToggleSidebar}
+        onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
+        sidebar={
+          <Sidebar
+            sessions={sessions}
+            currentSessionHash={currentSessionHash}
+            isSidebarOpen={isMobileDrawerOpen}
+            routinesUpdateTick={routinesUpdateTick}
+            userId={userId}
+            onCloseSidebar={() => setIsMobileDrawerOpen(false)}
+            onToggleSidebar={handleToggleSidebar}
+            onSwitchSession={(hash) => {
+              handleSwitchSession(hash);
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onNewSession={() => {
+              handleNewSession();
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onNewTemporarySession={() => {
+              handleNewTemporarySession();
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onDeleteSession={handleDeleteSession}
+            onOpenMemoryPanel={() => {
+              openMemoryPanel();
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onOpenLifeAudit={() => {
+              setShowAuditWizard(true);
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onToggleCalendar={() => {
+              setShowCalendar((prev) => !prev);
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+            onTriggerRoutine={(hash, session) => {
+              handleTriggerRoutine(hash, session);
+              if (isMobile) setIsMobileDrawerOpen(false);
+            }}
+          />
+        }
+        header={
+          <ChatHeader
+            sessionTitle={activeSession ? activeSession.title : ''}
+            currentSessionHash={currentSessionHash}
+            isTemporary={currentSessionHash === 'temporary'}
+            isScrolled={isScrolled}
+            isSidebarCollapsed={isSidebarCollapsed}
+            isMobile={isMobile}
+            onToggleSidebar={handleToggleSidebar}
+            onNewChat={handleNewSession}
+            onRenameSession={() => {
+              if (activeSession) {
+                setRenameTargetSession({ hash: activeSession.session_hash, title: activeSession.title });
+                setEditTitleValue(activeSession.title);
+                setShowRenameModal(true);
+              }
+            }}
+            onDeleteSession={() => {
+              if (activeSession) {
+                const fakeEvent = { stopPropagation: () => {} } as React.MouseEvent;
+                handleDeleteSession(fakeEvent, activeSession.session_hash);
+              }
+            }}
+            onToggleTemporary={handleNewTemporarySession}
+            onOpenSettings={(tab) => {
+              if (tab) setSettingsTab(tab);
+              setIsMemoryPanelOpen(true);
+            }}
+            onOpenCalendar={() => setShowCalendar(true)}
+          />
+        }
+      >
+        {/* In-chat banners inside centered content column */}
+        <div className="content-column">
+          <MentorDirectivesBanner userId={userId} onSendMessage={handleSendMessage} />
+          <DailyBriefingCard userId={userId} onActionAccepted={fetchGoals} onNotify={pushToast} />
+          {showAuditPrompt && (
+            <LifeAuditPromptBanner onStartAudit={() => setShowAuditWizard(true)} />
+          )}
+        </div>
+
+        {/* Messages Container */}
+        <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
+          <div className="content-column">
+            {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
+              <div className="welcome-screen">
+                <div className="welcome-logo">
+                  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+                    <path d="M12 16v-4" /><path d="M12 8h.01" />
+                  </svg>
+                </div>
+                <h2 className="welcome-title">
+                  {currentSessionHash === 'temporary' ? 'Temporary AI Mentoring' : `Hey ${userName}, I'm your AI Mentor`}
+                </h2>
+                <p className="welcome-desc">
+                  {currentSessionHash === 'temporary'
+                    ? "This conversation is held in temporary memory. Nothing you say here will be saved to your permanent history."
+                    : "What's on your mind today? Ask questions, brainstorm ideas, or review your focus goals."}
+                </p>
+                {currentSessionHash !== 'temporary' && (
+                  <div className="welcome-starter-chips">
+                    <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--purple"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                      Structure today's focus
+                    </button>
+                    <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--green"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+                      Review focus goals
+                    </button>
+                    <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--amber"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
+                      Set evening check-in
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                {currentMessages.map((msg, index) => (
+                  <MessageItem
+                    key={index}
+                    msg={msg}
+                    index={index}
+                    currentSessionHash={currentSessionHash}
+                    rating={ratedMessages[`${currentSessionHash}-${index}`]}
+                    isThoughtOpen={!!openThoughtIds[index]}
+                    onToggleThought={toggleThought}
+                    onFeedback={handleFeedback}
+                    isSpeaking={currentlySpeakingIndex === index}
+                    onSpeakToggle={handleToggleSpeakMessage}
+                    onApproveTask={handleApproveTask}
+                    onDeclineTask={handleDeclineTask}
+                    onApproveActionBridge={handleApproveActionBridge}
+                    onDeclineActionBridge={handleDeclineActionBridge}
+                    onActionClick={(action, msgIndex) => {
+                      handleSendMessage(`[Check-in Response] ${action}`);
+                      const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
+                      updateFn(prev => { const newArr = [...prev]; newArr[msgIndex] = { ...newArr[msgIndex], task_status: 'responded' }; return newArr; });
+                      updateMessageStatusOnServer(msgIndex, 'responded');
+                    }}
+                  />
+                ))}
+
+                {/* Streaming UI */}
+                {isCurrentSessionStreaming && (
+                  <StreamingMessage
+                    sessionHash={currentSessionHash}
+                    onStreamComplete={handleStreamComplete}
+                    onProceedResearch={handleProceedResearch}
+                    onCancelResearch={handleCancelResearch}
+                    onSpeakToggle={(content) => handleToggleSpeakMessage(999999, content)}
+                    isSpeaking={currentlySpeakingIndex === 999999}
+                  />
+                )}
+              </>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+
+        {showScrollButton && (
+          <button className="scroll-to-bottom-btn" onClick={() => { isNearBottomRef.current = true; scrollToBottom(true); }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 5v14M19 12l-7 7-7-7" />
+            </svg>
+          </button>
+        )}
+
+        <ChatInput
+          inputValue={inputValue}
+          isRecording={isRecording}
+          isTranscribing={isTranscribing}
+          recordingTime={recordingTime}
+          isStreaming={isCurrentSessionStreaming}
+          currentSessionHash={currentSessionHash}
+          webSearchEnabled={webSearchEnabled}
+          deepSearchEnabled={deepSearchEnabled}
+          onInputChange={handleInputChange}
+          onKeyDown={handleKeyDown}
+          onSend={handleSendMessage}
+          onStop={handleStopMessage}
+          onStartRecording={startRecording}
+          onCancelRecording={cancelRecording}
+          onStopAndTranscribe={stopAndTranscribe}
+          onToggleWebSearch={() => { setWebSearchEnabled(!webSearchEnabled); setDeepSearchEnabled(false); }}
+          onToggleDeepSearch={() => { setDeepSearchEnabled(!deepSearchEnabled); setWebSearchEnabled(false); }}
+          textareaRef={textareaRef}
+        />
+      </AppShell>
+
+      {/* ── Settings Page Overlay ── */}
       {isMemoryPanelOpen && (
         <div className="settings-page">
           <div className="settings-page-header">
@@ -1417,182 +1607,54 @@ export default function App() {
         </div>
       )}
 
-      {/* ── Main Chat Workspace ── */}
-      <main className="chat-space">
-        <header className="chat-header">
-          <button
-            className="mobile-sidebar-toggle"
-            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            title="Toggle Menu"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
-
-          <div className="active-chat-title-container">
-            {isEditingTitle ? (
-              <div className="rename-input-wrapper">
-                <input type="text" className="rename-input" value={editTitleValue} onChange={(e) => setEditTitleValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleRenameSubmit(); if (e.key === 'Escape') setIsEditingTitle(false); }} autoFocus />
-                <button className="rename-confirm-btn" onClick={handleRenameSubmit}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg></button>
-                <button className="rename-cancel-btn" onClick={() => setIsEditingTitle(false)}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
-              </div>
-            ) : (
-              <div className="active-chat-title-row">
-                <span className="active-chat-title" onDoubleClick={startRenameMode}>
-                  {currentSessionHash === 'temporary' ? 'Temporary Space (Memory Only)' : (activeSession ? activeSession.title : 'Chat')}
-                </span>
-                {currentSessionHash !== 'temporary' && (
-                  <div className="active-chat-actions">
-                    <button className="new-chat-top-btn" onClick={handleNewSession} title="Start New Chat">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                      <span className="btn-label">New Chat</span>
-                    </button>
-                    <button className="rename-toggle-btn secondary" onClick={startRenameMode} title="Rename Chat">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" /></svg>
-                    </button>
-                  </div>
-                )}
-                {currentSessionHash === 'temporary' && (<span className="temp-chat-badge">Temporary</span>)}
-              </div>
-            )}
-          </div>
-        </header>
-
-        {/* Mentor Authority Status & Directives Banner */}
-        <MentorDirectivesBanner userId={userId} onSendMessage={handleSendMessage} />
-
-        {/* Daily Progress Briefing (uses the backend daily analysis) */}
-        <DailyBriefingCard userId={userId} onActionAccepted={fetchGoals} onNotify={pushToast} />
-
-        {/* Life Audit Prompt Banner for existing users */}
-        {showAuditPrompt && (
-          <LifeAuditPromptBanner onStartAudit={() => setShowAuditWizard(true)} />
-        )}
-
-        {/* Life Audit Wizard Overlay Modal */}
-        {showAuditWizard && (
-          <LifeAuditWizard
-            userId={userId}
-            isModal={true}
-            onComplete={() => {
-              setShowAuditWizard(false);
-              setShowAuditPrompt(false);
-              checkAuditStatus();
-            }}
-            onClose={() => setShowAuditWizard(false)}
-          />
-        )}
-
-        <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
-          {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
-            <div className="welcome-screen">
-              <div className="welcome-logo">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
-                  <path d="M12 16v-4" /><path d="M12 8h.01" />
-                </svg>
-              </div>
-              <h2 className="welcome-title">
-                {currentSessionHash === 'temporary' ? 'Temporary AI Mentoring' : `Hey ${userName}, I'm your AI Mentor`}
-              </h2>
-              <p className="welcome-desc">
-                {currentSessionHash === 'temporary'
-                  ? "This conversation is held in temporary memory. Nothing you say here will be saved to your permanent history."
-                  : "What's on your mind today? Ask questions, brainstorm ideas, or review your focus goals."}
-              </p>
-              {currentSessionHash !== 'temporary' && (
-                <div className="welcome-starter-chips">
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--purple"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                    Structure today's focus
-                  </button>
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--green"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
-                    Review focus goals
-                  </button>
-                  <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--amber"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
-                    Set evening check-in
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              {currentMessages.map((msg, index) => (
-                <MessageItem
-                  key={index}
-                  msg={msg}
-                  index={index}
-                  currentSessionHash={currentSessionHash}
-                  rating={ratedMessages[`${currentSessionHash}-${index}`]}
-                  isThoughtOpen={!!openThoughtIds[index]}
-                  onToggleThought={toggleThought}
-                  onFeedback={handleFeedback}
-                  isSpeaking={currentlySpeakingIndex === index}
-                  onSpeakToggle={handleToggleSpeakMessage}
-                  onApproveTask={handleApproveTask}
-                  onDeclineTask={handleDeclineTask}
-                  onApproveActionBridge={handleApproveActionBridge}
-                  onDeclineActionBridge={handleDeclineActionBridge}
-                  onActionClick={(action, msgIndex) => {
-                    // Just send the action as a message and update status to hide buttons
-                    handleSendMessage(`[Check-in Response] ${action}`);
-                    const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
-                    updateFn(prev => { const newArr = [...prev]; newArr[msgIndex] = { ...newArr[msgIndex], task_status: 'responded' }; return newArr; });
-                    updateMessageStatusOnServer(msgIndex, 'responded');
-                  }}
-                />
-              ))}
-
-              {/* Streaming UI */}
-              {isCurrentSessionStreaming && (
-                <StreamingMessage
-                  sessionHash={currentSessionHash}
-                  onStreamComplete={handleStreamComplete}
-                  onProceedResearch={handleProceedResearch}
-                  onCancelResearch={handleCancelResearch}
-                  onSpeakToggle={(content) => handleToggleSpeakMessage(999999, content)}
-                  isSpeaking={currentlySpeakingIndex === 999999}
-                />
-              )}
-            </>
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-
-        {showScrollButton && (
-          <button className="scroll-to-bottom-btn" onClick={() => { isNearBottomRef.current = true; scrollToBottom(true); }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M19 12l-7 7-7-7" />
-            </svg>
-          </button>
-        )}
-
-        <ChatInput
-          inputValue={inputValue}
-          isRecording={isRecording}
-          isTranscribing={isTranscribing}
-          recordingTime={recordingTime}
-          isStreaming={isCurrentSessionStreaming}
-          currentSessionHash={currentSessionHash}
-          webSearchEnabled={webSearchEnabled}
-          deepSearchEnabled={deepSearchEnabled}
-          onInputChange={handleInputChange}
-          onKeyDown={handleKeyDown}
-          onSend={handleSendMessage}
-          onStop={handleStopMessage}
-          onStartRecording={startRecording}
-          onCancelRecording={cancelRecording}
-          onStopAndTranscribe={stopAndTranscribe}
-          onToggleWebSearch={() => { setWebSearchEnabled(!webSearchEnabled); setDeepSearchEnabled(false); }}
-          onToggleDeepSearch={() => { setDeepSearchEnabled(!deepSearchEnabled); setWebSearchEnabled(false); }}
-          textareaRef={textareaRef}
+      {/* ── Life Audit Wizard Overlay Modal ── */}
+      {showAuditWizard && (
+        <LifeAuditWizard
+          userId={userId}
+          isModal={true}
+          onComplete={() => {
+            setShowAuditWizard(false);
+            setShowAuditPrompt(false);
+            checkAuditStatus();
+          }}
+          onClose={() => setShowAuditWizard(false)}
         />
-      </main>
-    </div>
+      )}
+
+      {/* ── Rename Session Modal Dialog ── */}
+      {showRenameModal && renameTargetSession && (
+        <div className="memory-panel-overlay" onClick={() => setShowRenameModal(false)}>
+          <div className="modal-dialog-box" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-dialog-title">Rename Chat</h3>
+            <input
+              type="text"
+              className="rename-input"
+              value={editTitleValue}
+              onChange={(e) => setEditTitleValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleRenameSession(renameTargetSession.hash, editTitleValue);
+                  setShowRenameModal(false);
+                }
+                if (e.key === 'Escape') setShowRenameModal(false);
+              }}
+              autoFocus
+            />
+            <div className="modal-actions-row">
+              <button className="btn-secondary" onClick={() => setShowRenameModal(false)}>Cancel</button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  handleRenameSession(renameTargetSession.hash, editTitleValue);
+                  setShowRenameModal(false);
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

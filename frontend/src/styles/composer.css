@@ -1,32 +1,32 @@
 /* @section Composer, Chat Input, Send & Voice Controls, Search Chips */
-/* @section Composer, Chat Input, Send & Voice Controls, Search Chips */
-/* @section Composer, Chat Input, Send & Voice Controls, Search Chips */
-/* Composer, chat input, action buttons, speech controls */
-/* Input Area styling */
 
 .chat-input-container {
-  padding: 16px 20px calc(24px + env(safe-area-inset-bottom, 0px));
-  background-color: transparent;
-  border-top: none;
+  padding: 12px var(--space-4) calc(20px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--bg-chat) 70%, transparent);
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  width: 100%;
 }
 
 .chat-input-wrapper {
-  max-width: 800px;
+  width: 100%;
+  max-width: var(--content-max, 768px);
   margin: 0 auto;
   display: flex;
-  background-color: #2f2f2f;
-  border: none;
-  border-radius: 24px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl, 24px);
   padding: 10px 14px;
   align-items: flex-end;
   gap: 12px;
-  box-shadow: 0 0 15px rgba(0,0,0,0.1);
-  transition: box-shadow 0.2s;
+  box-shadow: var(--shadow-md);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .chat-input-wrapper:focus-within {
-  border-color: transparent;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.1);
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--primary-glow);
 }
 
 .chat-textarea {

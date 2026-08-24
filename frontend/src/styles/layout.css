@@ -1,6 +1,107 @@
 /* @section App Layout, Chat Shell, Welcome Screen */
-/* ── Welcome Starter Chips Animations ── */
 
+/* ── App Shell Grid ── */
+.app-shell {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  width: 100vw;
+  background-color: var(--bg-obsidian);
+  position: relative;
+  overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.sidebar-rail {
+  width: var(--sidebar-w, 260px);
+  min-width: 0;
+  height: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width var(--dur-base) var(--ease-out);
+  background-color: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  position: relative;
+  z-index: var(--z-sidebar);
+}
+
+.sidebar-rail.is-collapsed {
+  width: 0px;
+  border-right-color: transparent;
+}
+
+.sidebar-rail-inner {
+  width: 260px;
+  height: 100%;
+  overflow: hidden;
+}
+
+.chat-column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background-color: var(--bg-chat);
+  position: relative;
+  overflow: hidden;
+}
+
+.chat-main-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ── Content Column Shared Axis (768px) ── */
+.content-column {
+  width: 100%;
+  max-width: var(--content-max, 768px);
+  margin-inline: auto;
+  padding-inline: var(--space-4);
+}
+
+/* ── Mobile Drawer & Scrim ── */
+.mobile-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-scrim);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease-out);
+  z-index: var(--z-drawer-scrim);
+}
+
+.mobile-drawer-scrim.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-drawer-rail {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 280px;
+  max-width: 85vw;
+  background: var(--bg-sidebar);
+  z-index: var(--z-drawer);
+  transform: translateX(-100%);
+  transition: transform var(--dur-base) var(--ease-out);
+  box-shadow: var(--shadow-xl);
+  overflow: hidden;
+}
+
+.mobile-drawer-rail.is-open {
+  transform: translateX(0);
+}
+
+/* ── Welcome Starter Chips Animations ── */
 .welcome-chip:hover {
   background: var(--bg-surface-hover);
   border-color: var(--border-focus);
@@ -8,8 +109,7 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
-/* ── Main Container Layout ── */
-
+/* ── Main Legacy App Container Layout (fallback) ── */
 .app-container {
   display: flex;
   height: 100vh;
@@ -22,7 +122,6 @@
 }
 
 /* ── Chat Space Area ── */
-
 .chat-space {
   flex: 1;
   display: flex;
@@ -71,13 +170,12 @@
 }
 
 /* ── Messages Container ── */
-
 .messages-container {
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding: 24px 20px;
+  padding: 24px 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -110,7 +208,6 @@
 }
 
 /* ── Welcome Screen Starter Chips ── */
-
 .welcome-starter-chips {
   display: flex;
   flex-wrap: wrap;
