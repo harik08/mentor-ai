@@ -148,9 +148,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const timeouts = toastTimeoutsRef.current;
     return () => {
-      toastTimeoutsRef.current.forEach((timeoutId) => clearTimeout(timeoutId));
-      toastTimeoutsRef.current.clear();
+      timeouts.forEach((timeoutId) => clearTimeout(timeoutId));
+      timeouts.clear();
     };
   }, []);
 
@@ -1187,17 +1188,22 @@ export default function App() {
 
   const updateMessageStatusOnServer = async (index: number, task_status?: string, action_bridge_status?: string) => {
     if (!currentSessionHash || currentSessionHash === 'temporary') return;
+    const msg = currentMessages[index];
     try {
-      await fetch(`${API_BASE}/api/messages/status`, {
+      const res = await fetch(`${API_BASE}/api/messages/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           session_hash: currentSessionHash,
+          message_id: msg?.id,
           message_index: index,
           task_status,
           action_bridge_status
         })
       });
+      if (!res.ok) {
+        console.warn('Failed to persist message status to server:', res.status);
+      }
     } catch (err) {
       console.error('Failed to sync message status to server:', err);
     }

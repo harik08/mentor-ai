@@ -1,0 +1,35 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import App from '../App'
+
+describe('App Smoke Test', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('mentor_authenticated', 'true')
+
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (typeof url === 'string' && url.includes('/api/sessions')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve([]),
+        } as Response)
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({}),
+      } as Response)
+    })
+  })
+
+  it('renders composer textarea and sidebar new chat button', async () => {
+    render(<App />)
+
+    // Check that the composer input area is rendered
+    const textarea = await screen.findByPlaceholderText(/message/i)
+    expect(textarea).toBeInTheDocument()
+
+    // Check that the New Chat button is rendered
+    const newChatBtns = screen.getAllByText(/New Chat/i)
+    expect(newChatBtns.length).toBeGreaterThanOrEqual(1)
+  })
+})

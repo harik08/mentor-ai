@@ -12,31 +12,33 @@ interface DailyBriefingCardProps {
 const todayKey = () => new Date().toISOString().slice(0, 10);
 
 export const DailyBriefingCard: React.FC<DailyBriefingCardProps> = ({ userId, onActionAccepted, onNotify }) => {
+    const dismissKey = `mentor_briefing_dismissed_${todayKey()}`;
     const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
-    const [dismissed, setDismissed] = useState<boolean>(false);
+    const [dismissed, setDismissed] = useState<boolean>(() => {
+        return localStorage.getItem(`mentor_briefing_dismissed_${todayKey()}`) === 'true';
+    });
     const [expanded, setExpanded] = useState<boolean>(false);
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [acceptedTitles, setAcceptedTitles] = useState<Record<string, boolean>>({});
 
-    const dismissKey = `mentor_briefing_dismissed_${todayKey()}`;
-
-    const loadBriefing = async () => {
-        try {
-            const data = await fetchJsonWithRetry<{ briefing: DailyBriefing | null }>(
-                `${API_BASE}/api/briefing/today?user_id=${userId}`,
-                {},
-                { retries: 1 },
-            );
-            setBriefing(data.briefing);
-        } catch {
-            // Silent: if the briefing can't load, the card simply stays hidden.
-        }
-    };
-
     useEffect(() => {
-        setDismissed(localStorage.getItem(dismissKey) === 'true');
-        loadBriefing();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        let isMounted = true;
+        const fetchBriefing = async () => {
+            try {
+                const data = await fetchJsonWithRetry<{ briefing: DailyBriefing | null }>(
+                    `${API_BASE}/api/briefing/today?user_id=${userId}`,
+                    {},
+                    { retries: 1 },
+                );
+                if (isMounted) setBriefing(data.briefing);
+            } catch {
+                // Silent
+            }
+        };
+        fetchBriefing();
+        return () => {
+            isMounted = false;
+        };
     }, [userId]);
 
     const handleDismiss = () => {
@@ -144,7 +146,7 @@ export const DailyBriefingCard: React.FC<DailyBriefingCardProps> = ({ userId, on
                         <div className="briefing-block">
                             <span className="briefing-block-label">Suggested actions</span>
                             <div className="briefing-actions-list">
-                                {actions.map((a, idx) => (
+                                {actions.map((a: BriefingAction, idx: number) => (
                                     <div key={idx} className="briefing-action-item">
                                         <div className="briefing-action-text">
                                             <span className="briefing-action-title">{a.title}</span>

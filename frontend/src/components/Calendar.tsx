@@ -17,7 +17,6 @@ export const CalendarView: React.FC = () => {
   const [error, setError] = useState<string>('');
 
   const loadTasks = useCallback(async () => {
-    setLoading(true);
     setError('');
     try {
       const data = await fetchJsonWithRetry<{ tasks?: Task[] }>(
@@ -35,8 +34,29 @@ export const CalendarView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+    let isMounted = true;
+    const fetchTasks = async () => {
+      try {
+        const data = await fetchJsonWithRetry<{ tasks?: Task[] }>(
+          `${API_BASE}/api/tasks/`,
+          {},
+          { retries: 1 },
+        );
+        if (isMounted) setTasks(data.tasks || []);
+      } catch (err) {
+        if (isMounted) {
+          console.error('Error fetching tasks', err);
+          setError(getErrorMessage(err, 'Could not load check-ins right now.'));
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+    fetchTasks();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const formatTaskTime = (timeStr: string) => {
     try {

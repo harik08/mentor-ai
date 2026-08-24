@@ -33,6 +33,7 @@ export interface ResearchPlan {
 }
 
 export interface Message {
+  id?: number;
   role: 'user' | 'ai';
   content: string;
   thought?: string;
@@ -133,4 +134,50 @@ export interface DailyBriefing {
   suggested_actions: BriefingAction[];
   message: string;
 }
+
+export interface TrackerItem {
+  instance_id: number;
+  commitment_id: number;
+  title: string;
+  description: string;
+  due_time: string;
+  status: 'pending' | 'done' | 'skipped' | 'missed' | 'unknown';
+  kind: 'habit' | 'task' | 'directive';
+  source: 'user' | 'mentor' | 'system';
+  streak: number;
+  longest_streak: number;
+  goal_title: string;
+  note: string;
+  skip_reason: string;
+  completed_at?: string;
+  notified_at?: string;
+  reminder_count: number;
+}
+
+export interface DayView {
+  date: string;
+  items: TrackerItem[];
+  counts: {
+    total: number;
+    done: number;
+    pending: number;
+    skipped: number;
+    missed: number;
+    unknown: number;
+  };
+  completion_rate: number;
+}
+
+export interface SkipIntentPayload {
+  instance_id: number;
+  commitment_id: number;
+  title: string;
+  current_streak: number;
+  skips_last_30d: number;
+  prompt: string;
+  warning: string;
+  reason_required: boolean;
+  options: string[];
+}
+
 
