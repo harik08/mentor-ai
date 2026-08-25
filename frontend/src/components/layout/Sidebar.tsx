@@ -33,6 +33,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   routinesUpdateTick,
   userId,
   userName = 'Hari',
+  onCloseSidebar,
   onSwitchSession,
   onNewSession,
   onNewTemporarySession,
@@ -88,7 +89,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
   // Home Base session (always pinned at top)
   const homeBaseSession = useMemo(() => {
-    return filteredSessions.find((s) => s.session_hash.startsWith('main_chat_'));
+    return filteredSessions.find((s) => s.session_hash.startsWith('main_chat_') || s.session_hash === 'main');
   }, [filteredSessions]);
 
   // Grouped sessions
@@ -124,6 +125,14 @@ const Sidebar: React.FC<SidebarProps> = ({
               <line x1="3" y1="10" x2="21" y2="10" />
             </svg>
           </button>
+          {onCloseSidebar && (
+            <button className="chat-header-icon-btn sidebar-close-mobile-btn" onClick={onCloseSidebar} title="Close sidebar" aria-label="Close sidebar">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
@@ -217,6 +226,20 @@ const Sidebar: React.FC<SidebarProps> = ({
         {filteredSessions.length === 0 && searchQuery && (
           <div className="sidebar-search-empty">
             No chats match "{searchQuery}"
+          </div>
+        )}
+
+        {/* Empty Session History State */}
+        {filteredSessions.length === 0 && !searchQuery && (
+          <div className="sidebar-empty-state">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="sidebar-empty-icon">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <p className="sidebar-empty-title">No conversations yet</p>
+            <p className="sidebar-empty-desc">Start a chat or ask for advice</p>
+            <button className="sidebar-empty-action-btn" onClick={onNewSession}>
+              Start a chat
+            </button>
           </div>
         )}
 

@@ -49,6 +49,7 @@
 
   /* ── Layout Dimensions ── */
   --sidebar-width: 260px;
+  --sidebar-w: 260px;
   --header-height: 56px;
   --composer-max-width: 768px;
   --chat-column-max-width: 768px;
@@ -57,6 +58,8 @@
   --z-base: 0;
   --z-elevated: 10;
   --z-sticky: 100;
+  --z-sidebar: 200;
+  --z-drawer-scrim: 290;
   --z-drawer: 300;
   --z-backdrop: 400;
   --z-modal: 500;
