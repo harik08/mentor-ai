@@ -25,11 +25,25 @@ async def get_mentor_status(user_id: int = Query(..., description="User ID")):
 
 @router.post("/directives")
 async def create_directive(req: DirectiveCreateRequest):
-    """Assigns a new directive to the user."""
+    """Assigns a new directive to the user and tracks it as a commitment (P10)."""
     try:
         directive = memory_manager.create_mentor_directive(req.user_id, req.directive, req.assigned_date)
         if not directive:
             raise HTTPException(status_code=500, detail="Failed to create directive")
+            
+        # Also create a commitment record (P10)
+        try:
+            from app.accountability import store
+            store.create_commitment(
+                user_id=req.user_id,
+                title=req.directive,
+                kind="directive",
+                source="mentor",
+                schedule_json='{"freq":"once"}'
+            )
+        except Exception as c_err:
+            pass
+            
         return directive
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

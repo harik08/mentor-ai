@@ -1,0 +1,329 @@
+"""
+app/accountability/tracker.py — Daily tracker orchestration: materialization,
+day view aggregation, status recording with streak rules and friction prompts,
+and rollover expiration.
+"""
+import os
+import json
+import sqlite3
+from typing import Optional, Dict, Any, List
+from datetime import datetime, date, timedelta
+
+from app.accountability import store
+from app.accountability.schedule import fires_on
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+# Single source of truth constants
+ACC_DAY_ROLLOVER_HOUR = 2  # The accountability day for date D runs until D+1 02:00 IST
+ACC_SKIP_WARN_COUNT = 3    # Number of skips in 30d before displaying a friction warning
+
+
+def accountability_day(now_ist: Optional[datetime] = None) -> str:
+    """
+    Returns the active accountability date string 'YYYY-MM-DD'.
+    Before ACC_DAY_ROLLOVER_HOUR (02:00 AM), it returns yesterday's date.
+    This is the ONLY place in the codebase where the active accountability day is decided.
+    """
+    if now_ist is None:
+        now_ist = datetime.now()
+    if now_ist.hour < ACC_DAY_ROLLOVER_HOUR:
+        return (now_ist.date() - timedelta(days=1)).isoformat()
+    return now_ist.date().isoformat()
+
+
+def materialize_day(user_id: int, day: Optional[str] = None, db_path: Optional[str] = None) -> int:
+    """
+    Inserts a commitment_instance for every active commitment whose schedule fires on `day`.
+    Idempotent due to UNIQUE(commitment_id, due_date) constraint in store.upsert_instance.
+    Returns the number of instances created / checked.
+    """
+    if db_path is None:
+        db_path = store.DB_PATH
+    if not day:
+        day = accountability_day()
+    
+    try:
+        day_date = date.fromisoformat(day)
+    except ValueError:
+        logger.error(f"Invalid date format for materialization: {day}")
+        return 0
+    
+    active_commitments = store.list_active_commitments(user_id, db_path=db_path)
+    count = 0
+    
+    for comm in active_commitments:
+        try:
+            start_d = date.fromisoformat(comm["start_date"]) if comm["start_date"] else day_date
+            end_d = date.fromisoformat(comm["end_date"]) if comm["end_date"] else None
+        except ValueError:
+            start_d = day_date
+            end_d = None
+            
+        if fires_on(comm["schedule_json"], day_date, start_d, end_d):
+            inst_id = store.upsert_instance(
+                commitment_id=comm["id"],
+                user_id=user_id,
+                due_date=day,
+                due_time=comm.get("time_of_day") or "",
+                db_path=db_path
+            )
+            if inst_id > 0:
+                count += 1
+                
+    return count
+
+
+def get_day_view(user_id: int, day: Optional[str] = None, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Retrieves the day view for `day` (materializing it first).
+    Returns items, summary counts, and completion rate.
+    """
+    if db_path is None:
+        db_path = store.DB_PATH
+    if not day:
+        day = accountability_day()
+        
+    materialize_day(user_id, day, db_path=db_path)
+    
+    instances = store.list_instances(user_id, start_date=day, end_date=day, db_path=db_path)
+    items = []
+    counts = {
+        "total": 0,
+        "done": 0,
+        "pending": 0,
+        "skipped": 0,
+        "missed": 0,
+        "unknown": 0
+    }
+    
+    for inst in instances:
+        comm = store.get_commitment(inst["commitment_id"], db_path=db_path) or {}
+        status = inst["status"]
+        if status in counts:
+            counts[status] += 1
+        counts["total"] += 1
+        
+        goal_title = ""
+        if comm.get("goal_id"):
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    cur = conn.execute("SELECT title FROM user_goals WHERE id = ?", (comm["goal_id"],))
+                    g_row = cur.fetchone()
+                    if g_row:
+                        goal_title = g_row["title"]
+            except Exception:
+                pass
+                
+        items.append({
+            "instance_id": inst["id"],
+            "commitment_id": inst["commitment_id"],
+            "title": comm.get("title", "Untitled Commitment"),
+            "description": comm.get("description", ""),
+            "due_time": inst.get("due_time") or comm.get("time_of_day", ""),
+            "status": inst["status"],
+            "kind": comm.get("kind", "habit"),
+            "source": comm.get("source", "user"),
+            "streak": comm.get("current_streak", 0),
+            "longest_streak": comm.get("longest_streak", 0),
+            "goal_title": goal_title,
+            "note": inst.get("note", ""),
+            "skip_reason": inst.get("skip_reason", ""),
+            "completed_at": inst.get("completed_at"),
+            "notified_at": inst.get("notified_at"),
+            "reminder_count": inst.get("reminder_count", 0)
+        })
+        
+    completion_rate = (counts["done"] / counts["total"]) if counts["total"] > 0 else 0.0
+    
+    return {
+        "date": day,
+        "items": items,
+        "counts": counts,
+        "completion_rate": round(completion_rate, 2)
+    }
+
+
+def get_skip_intent(instance_id: int, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Returns friction payload before allowing a skip action.
+    Pure DB query, zero LLM calls.
+    """
+    if db_path is None:
+        db_path = store.DB_PATH
+    inst = store.get_instance(instance_id, db_path=db_path)
+    if not inst:
+        raise ValueError(f"Instance {instance_id} not found")
+        
+    comm = store.get_commitment(inst["commitment_id"], db_path=db_path)
+    if not comm:
+        raise ValueError(f"Commitment for instance {instance_id} not found")
+        
+    # Count skips in last 30 days
+    cutoff_date = (date.today() - timedelta(days=30)).isoformat()
+    skips_30d = 0
+    try:
+        with sqlite3.connect(db_path) as conn:
+            cur = conn.execute(
+                "SELECT COUNT(*) FROM commitment_instances WHERE commitment_id = ? AND status = 'skipped' AND due_date >= ?",
+                (comm["id"], cutoff_date)
+            )
+            skips_30d = cur.fetchone()[0]
+    except Exception as e:
+        logger.error(f"Error counting skips for commitment {comm['id']}: {e}")
+        
+    streak = comm.get("current_streak", 0)
+    warning = f"You've skipped this {skips_30d} times in the last 30 days." if skips_30d >= ACC_SKIP_WARN_COUNT else ""
+    prompt = f"You're on a {streak}-day streak. Skipping freezes it, it won't reset." if streak > 0 else "Skipping logs a deliberate pause for today."
+    
+    return {
+        "instance_id": instance_id,
+        "commitment_id": comm["id"],
+        "title": comm["title"],
+        "current_streak": streak,
+        "skips_last_30d": skips_30d,
+        "prompt": prompt,
+        "warning": warning,
+        "reason_required": True,
+        "options": ["not_today", "rest_day", "blocked", "changed_plan", "other"]
+    }
+
+
+def record_status(
+    instance_id: int,
+    status: str,
+    note: str = "",
+    recorded_by: str = "user",
+    skip_confirmed: bool = False,
+    skip_reason: str = "",
+    db_path: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Validates status ∈ {done, skipped, missed, pending}.
+    Enforces reliability contracts:
+      - 'done' can only be recorded by user (never system / LLM).
+      - 'skipped' requires skip_confirmed=True and a non-empty skip_reason.
+    Recomputes streaks deterministically and updates the commitment and instance.
+    Returns the updated instance dict.
+    """
+    if db_path is None:
+        db_path = store.DB_PATH
+    valid_statuses = {"done", "skipped", "missed", "pending"}
+    if status not in valid_statuses:
+        raise ValueError(f"Invalid status '{status}'. Must be one of {valid_statuses}")
+        
+    if status == "done" and recorded_by == "system":
+        logger.error(f"Reliability violation: system attempted to mark instance {instance_id} as done.")
+        raise PermissionError("The system or AI cannot mark an instance done. Only the user can confirm completion.")
+        
+    if status == "skipped":
+        if not skip_confirmed:
+            raise ValueError("Skipping requires explicit confirmation via skip-intent friction flow.")
+        if not skip_reason or not skip_reason.strip():
+            raise ValueError("A non-empty skip_reason is required to skip an instance.")
+            
+    inst = store.get_instance(instance_id, db_path=db_path)
+    if not inst:
+        raise ValueError(f"Instance {instance_id} not found")
+        
+    comm = store.get_commitment(inst["commitment_id"], db_path=db_path)
+    if not comm:
+        raise ValueError(f"Parent commitment {inst['commitment_id']} not found")
+        
+    prev_status = inst["status"]
+    due_date = inst["due_date"]
+    current_streak = comm.get("current_streak", 0)
+    longest_streak = comm.get("longest_streak", 0)
+    last_completed = comm.get("last_completed_on", "")
+    
+    completed_at = datetime.now().isoformat() if status == "done" else None
+    
+    # ── Streak Calculation Rule ──
+    if status == "done":
+        # Idempotency check: don't double count if already done for this due_date
+        if prev_status != "done" or last_completed != due_date:
+            current_streak += 1
+            longest_streak = max(longest_streak, current_streak)
+            last_completed = due_date
+            store.update_commitment(
+                comm["id"],
+                current_streak=current_streak,
+                longest_streak=longest_streak,
+                last_completed_on=last_completed,
+                db_path=db_path
+            )
+            
+    elif status == "missed":
+        current_streak = 0
+        store.update_commitment(comm["id"], current_streak=0, db_path=db_path)
+        
+    elif status in ("skipped", "unknown"):
+        # Streak is frozen — remains unchanged
+        pass
+        
+    elif status == "pending":
+        # If reverting from done, roll back streak
+        if prev_status == "done" and last_completed == due_date:
+            current_streak = max(0, current_streak - 1)
+            last_completed = ""
+            store.update_commitment(
+                comm["id"],
+                current_streak=current_streak,
+                last_completed_on=last_completed,
+                db_path=db_path
+            )
+            
+    # Update instance row
+    store.set_instance_status(
+        instance_id=instance_id,
+        status=status,
+        note=note,
+        recorded_by=recorded_by,
+        completed_at=completed_at,
+        skip_reason=skip_reason,
+        db_path=db_path
+    )
+    
+    return store.get_instance(instance_id, db_path=db_path) or {}
+
+
+def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db_path: Optional[str] = None) -> int:
+    """
+    Runs past the 02:00 rollover for the previous accountability day:
+      - pending -> missed  if notified_at IS NOT NULL (user was notified, did not respond)
+      - pending -> unknown if notified_at IS NULL (user was never reached)
+    Returns the number of instances closed.
+    """
+    if db_path is None:
+        db_path = store.DB_PATH
+    active_day = accountability_day(now_ist)
+    closed_count = 0
+    
+    try:
+        with sqlite3.connect(db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT * FROM commitment_instances WHERE user_id = ? AND status = 'pending' AND due_date < ?",
+                (user_id, active_day)
+            )
+            rows = cursor.fetchall()
+            
+            for row in rows:
+                inst_id = row["id"]
+                comm_id = row["commitment_id"]
+                if row["notified_at"] is not None:
+                    # Missed -> reset streak
+                    conn.execute("UPDATE commitment_instances SET status = 'missed' WHERE id = ?", (inst_id,))
+                    conn.execute("UPDATE commitments SET current_streak = 0 WHERE id = ?", (comm_id,))
+                else:
+                    # Unknown -> freeze streak
+                    conn.execute("UPDATE commitment_instances SET status = 'unknown' WHERE id = ?", (inst_id,))
+                closed_count += 1
+                
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error closing expired instances for user {user_id}: {e}")
+        
+    return closed_count

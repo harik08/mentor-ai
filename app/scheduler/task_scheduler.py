@@ -68,8 +68,8 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
                 except WebPushException as ex:
                     logger.error(f"WebPush failed: {repr(ex)}")
             
-            # Mark Task as completed
-            task_service.update_task_status(task_id, 1)
+            # Mark Task as notified (Fix D4 — never assume completed)
+            task_service.mark_notified(task_id)
             
         except Exception as e:
             logger.error(f"Error processing task {task_id}: {e}")

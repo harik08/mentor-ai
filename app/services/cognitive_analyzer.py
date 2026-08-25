@@ -1,6 +1,7 @@
 import json
 import re
 import logging
+from typing import Optional, Dict, Any, List
 from app.services.router import llm_router
 from app.config.settings import settings
 
@@ -137,6 +138,11 @@ class CognitiveAnalyzer:
             mode_confidence = analysis.get("mode_confidence", 0.8)
             if mode_confidence < 0.6 and analysis.get("recommended_mode") != "casual_chat":
                 analysis["recommended_mode"] = "adaptive_clarification"
+
+            # Rule-first protocol override (P10 / §8.3)
+            emotional_intensity = analysis.get("emotional_intensity", "low")
+            if emotional_intensity == "high":
+                analysis["recommended_protocol"] = "recovery"
             
             return analysis
         except Exception as e:
@@ -154,3 +160,17 @@ class CognitiveAnalyzer:
                 "extracted_directive": None,
                 "suggested_action_bridge": None
             }
+
+    @staticmethod
+    def select_protocol(compliance_7d: Optional[float], repeated_failures_count: int, emotional_intensity: str = "low") -> str:
+        """
+        Pure rule-first protocol selector (§8.3):
+        - Emotional intensity 'high' -> 'recovery' (always wins)
+        - compliance_7d < 0.4 and repeated_failures_count >= 1 -> 'enforcement'
+        - otherwise -> 'standard'
+        """
+        if emotional_intensity == "high":
+            return "recovery"
+        if compliance_7d is not None and compliance_7d < 0.4 and repeated_failures_count >= 1:
+            return "enforcement"
+        return "standard"

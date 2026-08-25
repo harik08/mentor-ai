@@ -43,6 +43,23 @@ class Settings(BaseSettings):
     VAPID_PRIVATE_KEY: str = ""
     VAPID_SUBJECT: str = "mailto:example@example.com"
 
+    # Accountability Settings (P5)
+    ACC_REPEATED_FAIL_DAYS: int = 3
+    ACC_DEADLINE_HORIZON_DAYS: int = 3
+    ACC_STALLED_GOAL_DAYS: int = 7
+    ACC_STREAK_HIGHLIGHT_MIN: int = 3
+    ACC_INACTIVITY_WARN_HOURS: int = 24
+
+    # Token Budgets & Feature Flags (P7 / P8 / P10 knobs)
+    HISTORY_TOKEN_BUDGET: int = 2500
+    STATE_PACKET_TOKEN_BUDGET: int = 450
+    ACC_ENABLED: bool = True
+    ACC_PROACTIVE_ENABLED: bool = True
+    ACC_PACKET_IN_PROMPT: bool = True
+    ACC_LEGACY_CONTEXT_FALLBACK: bool = False
+    ACC_MAX_PROACTIVE_PER_DAY: int = 3
+    ACC_QUIET_HOURS: str = "22:30-07:00"
+
 settings = Settings()
 
 if not settings.VAPID_PUBLIC_KEY:

@@ -17,6 +17,7 @@ from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.scheduler.task_scheduler import start_task_scheduler
 from app.scheduler.routine_scheduler import start_routine_scheduler
 from app.scheduler.proactive_intervention_scheduler import start_proactive_intervention_scheduler
+from app.scheduler.accountability_scheduler import start_accountability_scheduler
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
@@ -27,6 +28,7 @@ from app.routers.task_router import task_router
 from app.routers.routine_router import routine_router
 from app.routers.mentor_authority_router import router as mentor_authority_router
 from app.routers.life_audit_router import router as life_audit_router
+from app.routers.tracker_router import router as tracker_router
 
 logger = get_logger(__name__)
 
@@ -59,6 +61,10 @@ async def lifespan(app: FastAPI):
     proactive_intervention_task = start_proactive_intervention_scheduler()
     logger.info("Background proactive intervention scheduler started.")
     
+    # Start accountability scheduler (P9)
+    accountability_task = start_accountability_scheduler(memory_manager)
+    logger.info("Background accountability scheduler started.")
+    
     yield  # The app is running
     
     # Shutdown actions
@@ -70,6 +76,7 @@ async def lifespan(app: FastAPI):
     task_scheduler_task.cancel()
     routine_scheduler_task.cancel()
     proactive_intervention_task.cancel()
+    accountability_task.cancel()
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
@@ -92,6 +99,7 @@ app.include_router(task_router)
 app.include_router(routine_router)
 app.include_router(mentor_authority_router)
 app.include_router(life_audit_router)
+app.include_router(tracker_router)
 
 
 # --- Request/Response Schemas ---
@@ -238,6 +246,16 @@ async def rename_session(session_hash: str, req: SessionRenameRequest):
         logger.error(f"Error renaming session {session_hash}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+@app.get("/api/profile/focus")
+async def get_focus_profile(user_id: int = 12345):
+    """Retrieves focus profile merged with machine-derived metrics and sufficiency flags (P12)."""
+    try:
+        profile = memory_manager.get_focus_profile(user_id)
+        return {"status": "ok", "profile": profile}
+    except Exception as e:
+        logger.error(f"Error fetching focus profile for user {user_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
 @app.delete("/api/sessions/{session_hash}")
 async def delete_session(session_hash: str):
     """Deletes the chat session, SQLite history, summaries, and ChromaDB vector memories."""
@@ -254,22 +272,43 @@ async def delete_session(session_hash: str):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 class MessageStatusUpdateRequest(BaseModel):
-    session_hash: str
-    message_index: int
+    session_hash: Optional[str] = None
+    message_id: Optional[int] = None
+    message_index: Optional[int] = None
     task_status: Optional[str] = None
     action_bridge_status: Optional[str] = None
 
+@app.get("/api/messages/{message_id}")
+async def get_message(message_id: int):
+    """Retrieves a single message by ID with metadata."""
+    msg = memory_manager.get_message_by_id(message_id)
+    if not msg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    return msg
+
 @app.put("/api/messages/status")
 async def update_message_status(req: MessageStatusUpdateRequest):
-    """Updates task_status or action_bridge status for a message in database."""
+    """Updates task_status or action_bridge status for a message in database by message_id or fallback message_index."""
     try:
-        memory_manager.update_message_status(
-            req.session_hash, req.message_index, req.task_status, req.action_bridge_status
-        )
+        updated = False
+        if req.message_id is not None:
+            updated = memory_manager.update_message_status(
+                req.message_id, req.task_status, req.action_bridge_status
+            )
+        elif req.session_hash and req.message_index is not None:
+            updated = memory_manager.update_message_status_by_index(
+                req.session_hash, req.message_index, req.task_status, req.action_bridge_status
+            )
+        
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found or status update failed")
         return {"status": "ok"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating message status: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
 
 
 @app.post("/api/chat/stream")
@@ -308,12 +347,30 @@ async def chat_stream(req: ChatStreamRequest):
         if not is_temporary:
             semantic_history = vector_memory.retrieve_relevant_context(req.user_id, req.message)
         
-        # 4. Fetch per-chat history (use client-side history if temporary)
+        # 4. Fetch per-chat history (token-aware selection for persistent chats)
         if is_temporary:
             chat_history = req.chat_history or []
         else:
-            chat_history = memory_manager.get_session_history(req.session_hash, limit=10)
+            chat_history = memory_manager.select_history(req.session_hash, token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 2500))
         
+        # 4.5 Accountability State Packet & Temporal Summary
+        state_packet = ""
+        temporal_summary = ""
+        if getattr(settings, "ACC_ENABLED", True) and not is_temporary:
+            try:
+                from app.accountability.engine import compute_state
+                from app.accountability.context_packet import build_state_packet
+                from app.accountability import store
+                from app.utils.temporal_context import get_temporal_summary
+                
+                acc_state = compute_state(req.user_id)
+                state_packet = build_state_packet(req.user_id, acc_state, max_tokens=getattr(settings, "STATE_PACKET_TOKEN_BUDGET", 450))
+                
+                last_msg_time = store.get_last_user_message_at(req.user_id)
+                temporal_summary = get_temporal_summary(req.user_id, last_message_time=last_msg_time)
+            except Exception as acc_err:
+                logger.error(f"Failed to build accountability state packet: {acc_err}")
+
         # 5. Cognitive Analysis
         cognitive_state = await CognitiveAnalyzer.analyze_state(req.message, chat_history)
         logger.info(f"Cognitive monologue completed: {cognitive_state.get('internal_thought', '')}")
@@ -384,8 +441,39 @@ async def chat_stream(req: ChatStreamRequest):
                     routine_instruction = routine.get("system_instruction", "")
 
         full_prompt = generate_dynamic_prompt(
-            req.user_id, memory_manager, memory_context, semantic_history, chat_history, cognitive_state, req.session_hash, web_search_context=web_search_context, routine_instruction=routine_instruction
+            user_id=req.user_id,
+            memory_manager=memory_manager,
+            memory_context=memory_context,
+            semantic_history=semantic_history,
+            per_chat_history=chat_history,
+            cognitive_state=cognitive_state,
+            session_hash=req.session_hash,
+            web_search_context=web_search_context,
+            routine_instruction=routine_instruction,
+            state_packet=state_packet,
+            temporal_context=temporal_summary
         )
+
+        # 6.5 Token Attribution Logging (§9 guardrail 3)
+        try:
+            from app.utils.tokens import count_tokens
+            if "=== VOLATILE CONTEXT" in full_prompt:
+                p_parts = full_prompt.split("=== VOLATILE CONTEXT", 1)
+                static_t = p_parts[0]
+                volatile_t = "=== VOLATILE CONTEXT" + p_parts[1]
+            else:
+                static_t = full_prompt
+                volatile_t = ""
+                
+            id_tok = count_tokens(static_t)
+            pkt_tok = count_tokens(state_packet)
+            sem_tok = count_tokens(semantic_history)
+            hist_tok = sum(count_tokens(m.get("content", "")) for m in chat_history)
+            vol_tok = count_tokens(volatile_t)
+            tot_tok = count_tokens(full_prompt) + hist_tok + count_tokens(req.message)
+            logger.info(f"prompt tokens: identity={id_tok} packet={pkt_tok} semantic={sem_tok} history={hist_tok} volatile={vol_tok} total={tot_tok}")
+        except Exception as tok_log_err:
+            logger.debug(f"Token logging error: {tok_log_err}")
         
         async def event_generator():
             accumulated_response = []
@@ -422,17 +510,29 @@ async def chat_stream(req: ChatStreamRequest):
             # Save the final compiled AI response with metadata (skip for temporary)
             full_reply = "".join(accumulated_response)
             if full_reply and not is_temporary:
+                # Propose-only confirmation parser (P10 / Q5)
+                clean_reply = full_reply
+                confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
+                if confirm_matches:
+                    for cm in confirm_matches:
+                        try:
+                            cm_data = json.loads(cm)
+                            suggested_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
+                        except Exception:
+                            pass
+                    clean_reply = re.sub(r'\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]', '', full_reply, flags=re.DOTALL).strip()
+
                 task_prop_json = json.dumps(extracted_task) if extracted_task else None
                 task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
                 action_br_json = json.dumps(suggested_bridge) if suggested_bridge else None
                 
                 memory_manager.add_chat_message(
-                    req.session_hash, "ai", full_reply,
+                    req.session_hash, "ai", clean_reply,
                     task_proposal=task_prop_json,
                     task_status=task_stat,
                     action_bridge=action_br_json
                 )
-                vector_memory.add_interaction(req.user_id, req.message, full_reply, session_hash=req.session_hash)
+                vector_memory.add_interaction(req.user_id, req.message, clean_reply, session_hash=req.session_hash)
                 logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
                 
                 # Proactively check and run summarization in the background

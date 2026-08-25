@@ -8,7 +8,7 @@
 
 ## 0. Progress Tracker
 
-**Overall:** `[██████████████░░░░░░]` **10 / 14 phases — 71%**
+**Overall:** `[████████████████████]` **14 / 14 phases — 100%**
 
 | # | Phase | Status | Est. files touched | Depends on | Done on |
 |---|---|---|---|---|---|
@@ -22,10 +22,10 @@
 | F7 | Message v2: real markdown, code blocks, hover actions | ☑ Done | 8 | F5 | 2026-08-25 |
 | F8 | Composer v2: ChatGPT pill, tools menu, morphing send | ☑ Done | 5 | F5 | 2026-08-25 |
 | **F9** | **Unified Settings dialog (all controls consolidated)** | ☑ Done | 15 | F5 | 2026-08-25 |
-| F10 | Motion, scroll anchoring, skeletons, empty states | ☐ Not started | 6 | F7, F8 | — |
-| F11 | Keyboard shortcuts, command palette, a11y | ☐ Not started | 5 | F9 | — |
-| F12 | Responsive / mobile / PWA polish | ☐ Not started | 6 | F10 | — |
-| F13 | Dead-CSS sweep, final acceptance, docs | ☐ Not started | ~20 | all | — |
+| F10 | Motion, scroll anchoring, skeletons, empty states | ☑ Done | 6 | F7, F8 | 2026-08-25 |
+| F11 | Keyboard shortcuts, command palette, a11y | ☑ Done | 5 | F9 | 2026-08-25 |
+| F12 | Responsive / mobile / PWA polish | ☑ Done | 6 | F10 | 2026-08-25 |
+| F13 | Dead-CSS sweep, final acceptance, docs | ☑ Done | ~20 | all | 2026-08-25 |
 
 **Status legend:** ☐ Not started · ◐ In progress · ☑ Done · ⚠ Blocked
 
@@ -638,7 +638,7 @@ The dialog is a centred modal, `680×560`, with a left rail of 7 sections. Exact
 
 ---
 
-## ☐ F10 — Motion, scroll anchoring, skeletons, empty states
+## ☑ F10 — Motion, scroll anchoring, skeletons, empty states
 
 **Do**
 1. **Scroll anchoring (V7).** Create `useAutoScroll(containerRef, deps)`:
@@ -668,7 +668,7 @@ The dialog is a centred modal, `680×560`, with a left rail of 7 sections. Exact
 
 ---
 
-## ☐ F11 — Keyboard shortcuts, command palette, a11y
+## ☑ F11 — Keyboard shortcuts, command palette, a11y
 
 **Do**
 1. `src/hooks/useHotkeys.ts` — a single global listener that **ignores events originating in an input/textarea/contenteditable** unless the combo includes a modifier.
@@ -707,7 +707,7 @@ The dialog is a centred modal, `680×560`, with a left rail of 7 sections. Exact
 
 ---
 
-## ☐ F12 — Responsive / mobile / PWA polish
+## ☑ F12 — Responsive / mobile / PWA polish
 
 **Do**
 1. Verify and fix at 320 / 390 / 430 / 768 / 1024 / 1440 / 2560 px. **No horizontal scroll at any width.**
@@ -729,7 +729,7 @@ The dialog is a centred modal, `680×560`, with a left rail of 7 sections. Exact
 
 ---
 
-## ☐ F13 — Dead-CSS sweep, final acceptance, docs
+## ☑ F13 — Dead-CSS sweep, final acceptance, docs
 
 **Do**
 1. Remove every rule marked `/* @deprecated */` in F2 after re-confirming the class name appears nowhere in `src/**/*.tsx`.

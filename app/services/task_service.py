@@ -41,13 +41,26 @@ class TaskService:
     def update_task_status(self, task_id: int, is_completed: int):
         try:
             with sqlite3.connect(self.db_path) as conn:
+                status_val = "done" if is_completed == 1 else "pending"
                 conn.execute(
-                    "UPDATE scheduled_tasks SET is_completed = ? WHERE id = ?",
-                    (is_completed, task_id)
+                    "UPDATE scheduled_tasks SET is_completed = ?, status = ? WHERE id = ?",
+                    (is_completed, status_val, task_id)
                 )
                 conn.commit()
         except Exception as e:
             logger.error(f"Error updating task {task_id}: {e}")
+
+    def mark_notified(self, task_id: int):
+        """Sets notified_at = CURRENT_TIMESTAMP and status = 'awaiting_confirmation', leaves is_completed = 0 (Fix D4)."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "UPDATE scheduled_tasks SET notified_at = CURRENT_TIMESTAMP, status = 'awaiting_confirmation' WHERE id = ?",
+                    (task_id,)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error marking task {task_id} as notified: {e}")
 
     def postpone_task(self, task_id: int, reason: str, new_schedule_time: str):
         try:

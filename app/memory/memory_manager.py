@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from typing import Dict, List, Any, Optional
 from datetime import datetime
@@ -13,10 +14,24 @@ class MemoryManager:
     """
     def __init__(self, db_path="app/db/memories.db"):
         self.db_path = db_path
+        if os.path.dirname(self.db_path):
+            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_db()
+
+    def _safe_add_column(self, conn, table: str, column: str, ddl: str):
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
     def _init_db(self):
         with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS schema_meta (
+                    key TEXT PRIMARY KEY,
+                    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS user_memories (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,21 +52,10 @@ class MemoryManager:
                 )
             ''')
             
-            # Migration: Add current_session_id if it doesn't exist in older databases
-            try:
-                conn.execute("ALTER TABLE user_profiles ADD COLUMN current_session_id TEXT DEFAULT 'default'")
-            except sqlite3.OperationalError:
-                pass
-                
-            try:
-                conn.execute("ALTER TABLE user_profiles ADD COLUMN autonomous_protocol TEXT DEFAULT 'standard'")
-            except sqlite3.OperationalError:
-                pass
-                
-            try:
-                conn.execute("ALTER TABLE user_profiles ADD COLUMN compliance_score REAL DEFAULT 100.0")
-            except sqlite3.OperationalError:
-                pass
+            # Migrations for user_profiles
+            self._safe_add_column(conn, "user_profiles", "current_session_id", "TEXT DEFAULT 'default'")
+            self._safe_add_column(conn, "user_profiles", "autonomous_protocol", "TEXT DEFAULT 'standard'")
+            self._safe_add_column(conn, "user_profiles", "compliance_score", "REAL DEFAULT 100.0")
                 
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS mentor_directives (
@@ -101,8 +105,6 @@ class MemoryManager:
                 )
             ''')
 
-
-
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS chat_sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -129,15 +131,11 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
-            # Ensure optional metadata columns exist for upgraded databases
-            cursor = conn.execute("PRAGMA table_info(chat_messages)")
-            columns = [column[1] for column in cursor.fetchall()]
-            if "task_proposal" not in columns:
-                conn.execute("ALTER TABLE chat_messages ADD COLUMN task_proposal TEXT DEFAULT NULL")
-            if "task_status" not in columns:
-                conn.execute("ALTER TABLE chat_messages ADD COLUMN task_status TEXT DEFAULT NULL")
-            if "action_bridge" not in columns:
-                conn.execute("ALTER TABLE chat_messages ADD COLUMN action_bridge TEXT DEFAULT NULL")
+            self._safe_add_column(conn, "chat_messages", "task_proposal", "TEXT DEFAULT NULL")
+            self._safe_add_column(conn, "chat_messages", "task_status", "TEXT DEFAULT NULL")
+            self._safe_add_column(conn, "chat_messages", "action_bridge", "TEXT DEFAULT NULL")
+            self._safe_add_column(conn, "chat_messages", "archived", "INTEGER DEFAULT 0")
+
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS conversation_summaries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,10 +171,8 @@ class MemoryManager:
                     last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
-            try:
-                conn.execute("ALTER TABLE user_cognitive_profile ADD COLUMN life_balance TEXT DEFAULT '{\"Career\": 70, \"Health\": 65, \"Mindset\": 75, \"Habits\": 60, \"Relationships\": 70}'")
-            except Exception:
-                pass
+            self._safe_add_column(conn, "user_cognitive_profile", "life_balance", "TEXT DEFAULT '{\"Career\": 70, \"Health\": 65, \"Mindset\": 75, \"Habits\": 60, \"Relationships\": 70}'")
+
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS mentor_reflections (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -261,48 +257,127 @@ class MemoryManager:
                     UNIQUE(user_id, briefing_date)
                 )
             ''')
+
+            # ─────────────────────────────────────────────────────────────
+            # Accountability Architecture Tables (P1)
+            # ─────────────────────────────────────────────────────────────
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS commitments (
+                    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id           INTEGER NOT NULL,
+                    goal_id           INTEGER,               -- FK -> user_goals.id, nullable
+                    title             TEXT    NOT NULL,
+                    description       TEXT    DEFAULT '',
+                    kind              TEXT    NOT NULL DEFAULT 'habit',   -- habit | task | directive
+                    source            TEXT    NOT NULL DEFAULT 'user',    -- user | mentor | system
+                    schedule_json     TEXT    NOT NULL DEFAULT '{"freq":"daily"}',
+                    time_of_day       TEXT    DEFAULT '',    -- "HH:MM" IST, '' = anytime
+                    grace_minutes     INTEGER DEFAULT 0,
+                    start_date        TEXT    NOT NULL,      -- YYYY-MM-DD
+                    end_date          TEXT    DEFAULT '',    -- '' = open ended
+                    deadline_date     TEXT    DEFAULT '',    -- hard deadline for kind='task'
+                    is_active         INTEGER DEFAULT 1,
+                    priority          INTEGER DEFAULT 2,     -- 1 high, 2 normal, 3 low
+                    current_streak    INTEGER DEFAULT 0,
+                    longest_streak    INTEGER DEFAULT 0,
+                    last_completed_on TEXT    DEFAULT '',
+                    created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_commitments_user_active ON commitments(user_id, is_active)')
+
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS commitment_instances (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    commitment_id   INTEGER NOT NULL,
+                    user_id         INTEGER NOT NULL,
+                    due_date        TEXT    NOT NULL,        -- YYYY-MM-DD (IST)
+                    due_time        TEXT    DEFAULT '',      -- HH:MM
+                    status          TEXT    NOT NULL DEFAULT 'pending',
+                    completed_at    TIMESTAMP,
+                    recorded_by     TEXT    DEFAULT '',      -- user | system | mentor
+                    note            TEXT    DEFAULT '',      -- user's reason for skip/miss
+                    notified_at     TIMESTAMP,
+                    reminder_count  INTEGER DEFAULT 0,
+                    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(commitment_id, due_date)
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_ci_user_date ON commitment_instances(user_id, due_date)')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_ci_status ON commitment_instances(user_id, status, due_date)')
+
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS accountability_events (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id       INTEGER NOT NULL,
+                    event_type    TEXT    NOT NULL,
+                    severity      INTEGER DEFAULT 2,        -- 1 critical, 2 normal, 3 info
+                    subject_type  TEXT    DEFAULT '',       -- commitment | goal | session
+                    subject_id    INTEGER,
+                    payload_json  TEXT    DEFAULT '{}',
+                    dedupe_key    TEXT    NOT NULL,         -- e.g. "repeated_miss:14:2026-08-25"
+                    status        TEXT    DEFAULT 'new',    -- new | handled | suppressed
+                    handled_at    TIMESTAMP,
+                    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, dedupe_key)
+                )
+            ''')
             
-            # Migrations for existing databases
-            try:
-                conn.execute("ALTER TABLE user_goals ADD COLUMN postpone_count INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE user_goals ADD COLUMN blockers TEXT DEFAULT ''")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE scheduled_tasks ADD COLUMN postpone_count INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE scheduled_tasks ADD COLUMN blockers TEXT DEFAULT ''")
-            except sqlite3.OperationalError:
-                pass
+            # Safe additive columns
+            self._safe_add_column(conn, "user_goals", "postpone_count", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "user_goals", "blockers", "TEXT DEFAULT ''")
+            self._safe_add_column(conn, "user_goals", "progress_pct", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "user_goals", "last_activity_at", "TIMESTAMP")
+            self._safe_add_column(conn, "user_goals", "archived", "INTEGER DEFAULT 0")
+
+            self._safe_add_column(conn, "scheduled_tasks", "postpone_count", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "scheduled_tasks", "blockers", "TEXT DEFAULT ''")
+            self._safe_add_column(conn, "scheduled_tasks", "status", "TEXT DEFAULT 'pending'")
+            self._safe_add_column(conn, "scheduled_tasks", "notified_at", "TIMESTAMP")
+            self._safe_add_column(conn, "scheduled_tasks", "migrated_commitment_id", "INTEGER DEFAULT NULL")
+
+            self._safe_add_column(conn, "commitment_instances", "skip_reason", "TEXT DEFAULT ''")
+
+            self._safe_add_column(conn, "chat_sessions", "summarized", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "chat_sessions", "last_message_at", "TIMESTAMP DEFAULT NULL")
+            self._safe_add_column(conn, "chat_sessions", "manually_named", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "chat_sessions", "auto_named", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "chat_sessions", "routine_id", "INTEGER DEFAULT NULL")
             
-            try:
-                conn.execute("ALTER TABLE chat_sessions ADD COLUMN summarized INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE chat_sessions ADD COLUMN last_message_at TIMESTAMP DEFAULT NULL")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE chat_sessions ADD COLUMN manually_named INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE chat_sessions ADD COLUMN auto_named INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
-            try:
-                conn.execute("ALTER TABLE chat_sessions ADD COLUMN routine_id INTEGER DEFAULT NULL")
-            except sqlite3.OperationalError:
-                pass
-            
-            # Migration: Drop relationship_stage column if it exists (for old DBs)
-            # SQLite doesn't support DROP COLUMN in older versions, so we handle this gracefully
+            # Guarded one-time backfill
+            cursor = conn.execute("SELECT key FROM schema_meta WHERE key = 'p1_backfill'")
+            if not cursor.fetchone():
+                conn.execute('''
+                    UPDATE user_goals 
+                    SET progress_pct = CASE 
+                        WHEN progress <= 1.0 THEN CAST(ROUND(progress * 100) AS INTEGER) 
+                        ELSE CAST(progress AS INTEGER) 
+                    END
+                    WHERE progress_pct = 0 OR progress_pct IS NULL
+                ''')
+                conn.execute('''
+                    UPDATE user_goals 
+                    SET last_activity_at = COALESCE(updated_at, created_at)
+                    WHERE last_activity_at IS NULL
+                ''')
+                conn.execute('''
+                    UPDATE scheduled_tasks 
+                    SET status = CASE WHEN is_completed = 1 THEN 'done' ELSE 'pending' END
+                ''')
+                conn.execute("INSERT INTO schema_meta (key) VALUES ('p1_backfill')")
+                conn.commit()
+
+            # Guarded one-time cron migration
+            cursor = conn.execute("SELECT key FROM schema_meta WHERE key = 'p1_cron_migration'")
+            if not cursor.fetchone():
+                try:
+                    from app.accountability.cron_migration import migrate_cron_tasks
+                    migrate_cron_tasks(db_path=self.db_path)
+                    conn.execute("INSERT INTO schema_meta (key) VALUES ('p1_cron_migration')")
+                    conn.commit()
+                except Exception as cron_err:
+                    logger.error(f"Failed to run cron migration on startup: {cron_err}")
             
             conn.commit()
 
@@ -529,9 +604,9 @@ class MemoryManager:
     def add_chat_message(self, session_hash: str, role: str, content: str, 
                          task_proposal: Optional[str] = None, 
                          task_status: Optional[str] = None, 
-                         action_bridge: Optional[str] = None):
+                         action_bridge: Optional[str] = None) -> int:
         with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge) VALUES (?, ?, ?, ?, ?, ?)",
                 (session_hash, role, content, task_proposal, task_status, action_bridge)
             )
@@ -540,27 +615,28 @@ class MemoryManager:
                 (session_hash,)
             )
             conn.commit()
+            return cursor.lastrowid
 
     def get_session_history(self, session_hash: str, limit: Optional[int] = None) -> list:
-        """Returns the most recent messages in chronological order as a list of dicts with parsed metadata."""
+        """Returns the most recent non-archived messages in chronological order as a list of dicts with parsed metadata and stable ID."""
         import json
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             if limit:
                 cursor = conn.execute(
-                    "SELECT role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id DESC LIMIT ?",
+                    "SELECT id, role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC LIMIT ?",
                     (session_hash, limit)
                 )
             else:
                 cursor = conn.execute(
-                    "SELECT role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id DESC",
+                    "SELECT id, role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC",
                     (session_hash,)
                 )
             rows = cursor.fetchall()
             
             result = []
             for row in reversed(rows):
-                item = {"role": row["role"], "content": row["content"]}
+                item = {"id": row["id"], "role": row["role"], "content": row["content"]}
                 if row["task_proposal"]:
                     try:
                         item["task_proposal"] = json.loads(row["task_proposal"])
@@ -576,33 +652,115 @@ class MemoryManager:
                 result.append(item)
             return result
 
-    def update_message_status(self, session_hash: str, message_index: int, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None):
-        """Updates task_status or action_bridge status for a specific message in a session."""
+    def select_history(self, session_hash: str, token_budget: int = 2500) -> list:
+        """
+        Token-aware history selection: walks newest to oldest messages, accumulating
+        tokens until token_budget is reached, and returns messages in chronological order.
+        """
+        from app.utils.tokens import count_tokens
+        # Fetch up to 100 recent non-archived messages
+        all_recent = self.get_session_history(session_hash, limit=100)
+        if not all_recent:
+            return []
+            
+        selected = []
+        accumulated_tokens = 0
+        
+        # Walk backwards (newest to oldest)
+        for msg in reversed(all_recent):
+            msg_tokens = count_tokens(msg.get("content", ""))
+            if accumulated_tokens + msg_tokens > token_budget and selected:
+                break
+            selected.append(msg)
+            accumulated_tokens += msg_tokens
+            
+        # Return in chronological order
+        return list(reversed(selected))
+
+    def get_message_by_id(self, message_id: int) -> Optional[dict]:
+        """Retrieves a single chat message by ID with parsed metadata."""
         import json
         try:
             with sqlite3.connect(self.db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.execute(
-                    "SELECT id, task_proposal, action_bridge FROM chat_messages WHERE session_hash = ? ORDER BY id ASC",
-                    (session_hash,)
+                    "SELECT id, session_hash, role, content, task_proposal, task_status, action_bridge, created_at FROM chat_messages WHERE id = ?",
+                    (message_id,)
                 )
-                rows = cursor.fetchall()
-                if 0 <= message_index < len(rows):
-                    msg_id = rows[message_index]["id"]
-                    if task_status:
-                        conn.execute("UPDATE chat_messages SET task_status = ? WHERE id = ?", (task_status, msg_id))
-                    if action_bridge_status:
-                        raw_bridge = rows[message_index]["action_bridge"]
-                        if raw_bridge:
-                            try:
-                                bridge_data = json.loads(raw_bridge)
-                                bridge_data["status"] = action_bridge_status
-                                conn.execute("UPDATE chat_messages SET action_bridge = ? WHERE id = ?", (json.dumps(bridge_data), msg_id))
-                            except Exception:
-                                pass
-                    conn.commit()
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                item = {
+                    "id": row["id"],
+                    "session_hash": row["session_hash"],
+                    "role": row["role"],
+                    "content": row["content"],
+                    "created_at": row["created_at"]
+                }
+                if row["task_proposal"]:
+                    try:
+                        item["task_proposal"] = json.loads(row["task_proposal"])
+                    except Exception:
+                        item["task_proposal"] = row["task_proposal"]
+                if row["task_status"]:
+                    item["task_status"] = row["task_status"]
+                if row["action_bridge"]:
+                    try:
+                        item["action_bridge"] = json.loads(row["action_bridge"])
+                    except Exception:
+                        item["action_bridge"] = row["action_bridge"]
+                return item
         except Exception as e:
-            logger.error(f"Error updating message status: {e}")
+            logger.error(f"Error getting message {message_id}: {e}")
+            return None
+
+    def update_message_status(self, message_id: int, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None) -> bool:
+        """Updates task_status or action_bridge status for a specific message by its stable primary key ID. Returns True only if a row was updated."""
+        import json
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute("SELECT id, task_proposal, action_bridge FROM chat_messages WHERE id = ?", (message_id,))
+                row = cursor.fetchone()
+                if not row:
+                    return False
+                
+                if task_status is not None:
+                    conn.execute("UPDATE chat_messages SET task_status = ? WHERE id = ?", (task_status, message_id))
+                
+                if action_bridge_status is not None:
+                    raw_bridge = row["action_bridge"]
+                    if raw_bridge:
+                        try:
+                            bridge_data = json.loads(raw_bridge) if isinstance(raw_bridge, str) else raw_bridge
+                            if isinstance(bridge_data, dict):
+                                bridge_data["status"] = action_bridge_status
+                            else:
+                                bridge_data = {"status": action_bridge_status}
+                        except Exception:
+                            bridge_data = {"status": action_bridge_status}
+                    else:
+                        bridge_data = {"status": action_bridge_status}
+                    conn.execute("UPDATE chat_messages SET action_bridge = ? WHERE id = ?", (json.dumps(bridge_data), message_id))
+                
+                conn.commit()
+                return True
+        except Exception as e:
+            logger.error(f"Error updating message status for message {message_id}: {e}")
+            return False
+
+    def update_message_status_by_index(self, session_hash: str, message_index: int, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None) -> bool:
+        """Fallback: resolves message_index against the same 100-row window get_session_history serves."""
+        try:
+            history = self.get_session_history(session_hash, limit=100)
+            if 0 <= message_index < len(history):
+                target_msg_id = history[message_index].get("id")
+                if target_msg_id is not None:
+                    return self.update_message_status(target_msg_id, task_status, action_bridge_status)
+            return False
+        except Exception as e:
+            logger.error(f"Error updating message status by index for session {session_hash}: {e}")
+            return False
 
     def delete_last_interaction(self, session_hash: str):
         """Deletes the most recent user message and any subsequent messages in the session."""
@@ -740,14 +898,15 @@ class MemoryManager:
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def delete_old_messages(self, session_hash: str, keep_recent: int = 10):
+    def archive_old_messages(self, session_hash: str, keep_recent: int = 10):
         """
-        Deletes older messages from a session, keeping only the most recent N.
-        Called after summarization to reduce storage.
+        Soft-archives older messages from a session (setting archived = 1), keeping only the most recent N active.
+        Never permanently deletes rows, preserving context for analytics and history reconstruction.
         """
         with sqlite3.connect(self.db_path) as conn:
             conn.execute('''
-                DELETE FROM chat_messages 
+                UPDATE chat_messages 
+                SET archived = 1
                 WHERE session_hash = ? 
                 AND id NOT IN (
                     SELECT id FROM chat_messages 
@@ -757,6 +916,10 @@ class MemoryManager:
                 )
             ''', (session_hash, session_hash, keep_recent))
             conn.commit()
+
+    def delete_old_messages(self, session_hash: str, keep_recent: int = 10):
+        """Backward compatible alias that calls archive_old_messages."""
+        return self.archive_old_messages(session_hash, keep_recent)
 
     # --- Response Feedback Methods ---
 
@@ -843,24 +1006,172 @@ class MemoryManager:
                 row = cursor.fetchone()
                 return dict(row) if row else {}
 
-    def update_cognitive_profile(self, user_id: int, mindset: str, capabilities: str, cognitive_style: str, strategy: str, probing_questions: str, life_balance: str = None):
-        """Updates the cognitive profile fields for a user."""
+    def update_cognitive_profile(
+        self,
+        user_id: int,
+        mindset: Optional[str] = None,
+        capabilities: Optional[str] = None,
+        cognitive_style: Optional[str] = None,
+        strategy: Optional[str] = None,
+        probing_questions: Optional[str] = None,
+        life_balance: Optional[str] = None
+    ):
+        """
+        Updates the cognitive profile fields using a merge-first strategy (P12).
+        Never clobbers existing rich data with empty/unclassified strings.
+        Machine-derived fields always take precedence.
+        """
+        import json
+        current = self.get_cognitive_profile(user_id) or {}
+        
+        # 1. Merge text fields
+        final_mindset = mindset.strip() if mindset and mindset.strip() and mindset.strip() != "unclassified" else current.get("mindset", "")
+        final_strategy = strategy.strip() if strategy and strategy.strip() and strategy.strip() != "unclassified" else current.get("coaching_strategy", "")
+        
+        # Probing questions
+        final_probing = current.get("probing_questions", "[]")
+        if probing_questions:
+            try:
+                pq_list = json.loads(probing_questions) if isinstance(probing_questions, str) else probing_questions
+                if pq_list and isinstance(pq_list, list):
+                    final_probing = json.dumps(pq_list)
+            except Exception:
+                pass
+                
+        # 2. Merge JSON fields
+        # Capabilities
+        current_caps = {}
+        try:
+            raw_c = current.get("capabilities", "{}")
+            current_caps = json.loads(raw_c) if isinstance(raw_c, str) else raw_c or {}
+        except Exception:
+            pass
+            
+        new_caps = {}
+        if capabilities:
+            try:
+                new_caps = json.loads(capabilities) if isinstance(capabilities, str) else capabilities or {}
+            except Exception:
+                pass
+                
+        merged_caps = {
+            "strengths": new_caps.get("strengths") or current_caps.get("strengths") or [],
+            "emerging_skills": new_caps.get("emerging_skills") or current_caps.get("emerging_skills") or [],
+            "friction_points": current_caps.get("friction_points") or []
+        }
+        
+        # Machine-derive friction points (P12)
+        try:
+            from app.accountability.profile_metrics import compute_friction_points
+            derived_friction = compute_friction_points(user_id, db_path=self.db_path)
+            if derived_friction:
+                merged_caps["friction_points"] = derived_friction
+        except Exception:
+            pass
+
+        # Cognitive Style
+        current_style = {}
+        try:
+            raw_s = current.get("cognitive_style", "{}")
+            current_style = json.loads(raw_s) if isinstance(raw_s, str) else raw_s or {}
+        except Exception:
+            pass
+            
+        new_style = {}
+        if cognitive_style:
+            try:
+                new_style = json.loads(cognitive_style) if isinstance(cognitive_style, str) else cognitive_style or {}
+            except Exception:
+                pass
+                
+        merged_style = {
+            "problem_solving_style": new_style.get("problem_solving_style") or current_style.get("problem_solving_style") or "practical",
+            "motivation_profile": new_style.get("motivation_profile") or current_style.get("motivation_profile") or "goal-oriented"
+        }
+        
+        # Life balance (derived if not provided or to overlay)
+        final_life_balance = current.get("life_balance")
+        try:
+            from app.accountability.profile_metrics import compute_life_balance
+            derived_balance = compute_life_balance(user_id, db_path=self.db_path)
+            if derived_balance:
+                final_life_balance = json.dumps(derived_balance)
+            elif life_balance:
+                final_life_balance = life_balance
+        except Exception:
+            if life_balance:
+                final_life_balance = life_balance
+
         with sqlite3.connect(self.db_path) as conn:
-            # Ensure it exists first
-            self.get_cognitive_profile(user_id)
-            if life_balance is not None:
-                conn.execute('''
-                    UPDATE user_cognitive_profile
-                    SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, life_balance = ?, last_updated = CURRENT_TIMESTAMP
-                    WHERE user_id = ?
-                ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, life_balance, user_id))
-            else:
-                conn.execute('''
-                    UPDATE user_cognitive_profile
-                    SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?, probing_questions = ?, last_updated = CURRENT_TIMESTAMP
-                    WHERE user_id = ?
-                ''', (mindset, capabilities, cognitive_style, strategy, probing_questions, user_id))
+            conn.execute('''
+                UPDATE user_cognitive_profile
+                SET mindset = ?, capabilities = ?, cognitive_style = ?, coaching_strategy = ?,
+                    probing_questions = ?, life_balance = ?, last_updated = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+            ''', (
+                final_mindset,
+                json.dumps(merged_caps),
+                json.dumps(merged_style),
+                final_strategy,
+                final_probing,
+                final_life_balance,
+                user_id
+            ))
             conn.commit()
+
+    def get_focus_profile(self, user_id: int) -> dict:
+        """
+        Retrieves the focus & cognitive profile merged with machine-derived metrics and sufficiency flags.
+        """
+        import json
+        from app.accountability.profile_metrics import compute_life_balance, compute_friction_points, compute_consistency
+        
+        raw = self.get_cognitive_profile(user_id) or {}
+        
+        # Derive live metrics
+        balance = compute_life_balance(user_id, db_path=self.db_path)
+        friction = compute_friction_points(user_id, db_path=self.db_path)
+        consistency = compute_consistency(user_id, db_path=self.db_path)
+        
+        caps = {}
+        try:
+            caps = json.loads(raw.get("capabilities", "{}")) if isinstance(raw.get("capabilities"), str) else raw.get("capabilities", {})
+        except Exception:
+            pass
+        if friction:
+            caps["friction_points"] = friction
+            
+        style = {}
+        try:
+            style = json.loads(raw.get("cognitive_style", "{}")) if isinstance(raw.get("cognitive_style"), str) else raw.get("cognitive_style", {})
+        except Exception:
+            pass
+
+        probing = []
+        try:
+            probing = json.loads(raw.get("probing_questions", "[]")) if isinstance(raw.get("probing_questions"), str) else raw.get("probing_questions", [])
+        except Exception:
+            pass
+
+        data_sufficiency = {
+            "life_balance": "sufficient" if balance else "insufficient",
+            "friction_points": "sufficient" if friction else "insufficient",
+            "mindset": "sufficient" if raw.get("mindset") else "insufficient",
+            "consistency": "sufficient" if consistency.get("compliance_30d_pct") is not None else "insufficient"
+        }
+
+        return {
+            "user_id": user_id,
+            "mindset": raw.get("mindset") or None,
+            "coaching_strategy": raw.get("coaching_strategy") or None,
+            "probing_questions": probing,
+            "capabilities": caps,
+            "cognitive_style": style,
+            "life_balance": balance,
+            "consistency": consistency,
+            "data_sufficiency": data_sufficiency,
+            "last_updated": raw.get("last_updated")
+        }
 
     def add_mentor_reflection(self, user_id: int, session_hash: str, key_insights: str, mindset_analysis: str, coaching_playbook: str):
         """Saves a new background session reflection log."""

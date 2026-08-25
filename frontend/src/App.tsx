@@ -22,6 +22,10 @@ import { ChatHeader } from './components/layout/ChatHeader';
 import { SettingsDialog } from './components/settings/SettingsDialog';
 import type { SettingsSectionId } from './components/settings/SettingsNav';
 import { useSettings } from './hooks/useSettings';
+import { useHotkeys } from './hooks/useHotkeys';
+import { WelcomeScreen } from './components/chat/WelcomeScreen';
+import { CommandPalette } from './components/layout/CommandPalette';
+import { ShortcutsDialog } from './components/layout/ShortcutsDialog';
 
 export default function App() {
   const streamApi = useStream();
@@ -72,6 +76,8 @@ export default function App() {
   // ── Unified Settings State ───────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
 
   const openSettings = useCallback((section: SettingsSectionId = 'general') => {
     setSettingsSection(section);
@@ -887,6 +893,26 @@ export default function App() {
     }
   }, [isCurrentSessionStreaming, currentSessionHash, tempHistory, history, handleSendMessage]);
 
+  // ── Keyboard Shortcuts (ChatGPT Parity) ──────────────────────
+  useHotkeys({
+    'mod+k': () => setCommandPaletteOpen((prev) => !prev),
+    'mod+shift+o': () => handleNewSession(),
+    'mod+shift+s': () => handleToggleSidebar(),
+    'mod+,': () => openSettings('general'),
+    'mod+/': () => setShortcutsOpen((prev) => !prev),
+    'esc': () => {
+      if (commandPaletteOpen) { setCommandPaletteOpen(false); return; }
+      if (shortcutsOpen) { setShortcutsOpen(false); return; }
+      if (settingsOpen) { setSettingsOpen(false); return; }
+      if (showRenameModal) { setShowRenameModal(false); return; }
+      if (showAuditWizard) { setShowAuditWizard(false); return; }
+      if (isCurrentSessionStreaming) { handleStopMessage(); return; }
+    },
+    'shift+esc': () => {
+      textareaRef.current?.focus();
+    },
+  });
+
   if (!isAuthenticated) {
     return <PasscodeGate onSuccess={() => setIsAuthenticated(true)} />;
   }
@@ -999,38 +1025,16 @@ export default function App() {
         <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           <div className="content-column">
             {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
-              <div className="welcome-screen">
-                <div className="welcome-logo">
-                  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
-                    <path d="M12 16v-4" /><path d="M12 8h.01" />
-                  </svg>
-                </div>
-                <h2 className="welcome-title">
-                  {currentSessionHash === 'temporary' ? 'Temporary AI Mentoring' : `Hey ${userName}, I'm your AI Mentor`}
-                </h2>
-                <p className="welcome-desc">
-                  {currentSessionHash === 'temporary'
-                    ? "This conversation is held in temporary memory. Nothing you say here will be saved to your permanent history."
-                    : "What's on your mind today? Ask questions, brainstorm ideas, or review your focus goals."}
-                </p>
-                {currentSessionHash !== 'temporary' && (
-                  <div className="welcome-starter-chips">
-                    <button className="welcome-chip" onClick={() => handleSendMessage("Help me structure my main focus goals for today.")}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--purple"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                      Structure today's focus
-                    </button>
-                    <button className="welcome-chip" onClick={() => handleSendMessage("Let's review my active goals and habits.")}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--green"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
-                      Review focus goals
-                    </button>
-                    <button className="welcome-chip" onClick={() => handleSendMessage("Remind me to check in tonight at 8 PM for an evening review.")}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="status-icon--amber"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9m11 13a3 3 0 0 1-6 0" /></svg>
-                      Set evening check-in
-                    </button>
-                  </div>
-                )}
-              </div>
+              <WelcomeScreen
+                userName={userName}
+                isTemporary={currentSessionHash === 'temporary'}
+                onSelectChip={(prompt) => {
+                  setInputValue(prompt);
+                  if (textareaRef.current) {
+                    textareaRef.current.focus();
+                  }
+                }}
+              />
             ) : (
               <>
                 {currentMessages.map((msg, index) => (
@@ -1172,6 +1176,23 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* ── Command Palette (Ctrl+K) ── */}
+      <CommandPalette
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        sessions={sessions}
+        onSelectSession={(hash) => handleSwitchSession(hash)}
+        onNewChat={() => handleNewSession()}
+        onNewTemporaryChat={() => handleNewTemporarySession()}
+        onOpenSettings={(section) => openSettings(section)}
+      />
+
+      {/* ── Shortcuts Cheat Sheet Dialog (Ctrl+/) ── */}
+      <ShortcutsDialog
+        isOpen={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </>
   );
 }
