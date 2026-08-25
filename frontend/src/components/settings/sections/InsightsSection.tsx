@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE } from '../../../config';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import type { CognitiveProfileData, ReflectionData, GoalData } from '../../../types';
 
@@ -28,13 +29,16 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
       setLoading(true);
       try {
         const [profileRes, reflectRes, goalsRes] = await Promise.all([
-          fetch(`/api/profile/cognitive/${userId}`),
-          fetch(`/api/reflections/${userId}`),
-          fetch(`/api/goals/${userId}`),
+          fetch(`${API_BASE}/api/profile/cognitive?user_id=${userId}`),
+          fetch(`${API_BASE}/api/profile/reflections?user_id=${userId}`),
+          fetch(`${API_BASE}/api/goals?user_id=${userId}`),
         ]);
         if (isMounted) {
           if (profileRes.ok) setProfile(await profileRes.json());
-          if (reflectRes.ok) setReflection(await reflectRes.json());
+          if (reflectRes.ok) {
+            const reflectData = await reflectRes.json();
+            setReflection(Array.isArray(reflectData) ? reflectData[0] || null : reflectData);
+          }
           if (goalsRes.ok) setGoals(await goalsRes.json());
         }
       } catch {
@@ -52,10 +56,11 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
   const handleCreateGoal = async () => {
     if (!newGoalTitle.trim()) return;
     try {
-      const res = await fetch(`/api/goals/${userId}`, {
+      const res = await fetch(`${API_BASE}/api/goals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          user_id: Number(userId),
           title: newGoalTitle.trim(),
           category: newGoalCategory,
           status: 'active',
@@ -77,8 +82,8 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
   const handleToggleGoal = async (id: number, currentStatus: 'active' | 'completed') => {
     const nextStatus = currentStatus === 'active' ? 'completed' : 'active';
     try {
-      const res = await fetch(`/api/goals/${userId}/${id}`, {
-        method: 'PATCH',
+      const res = await fetch(`${API_BASE}/api/goals/${id}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus, progress: nextStatus === 'completed' ? 100 : 50 }),
       });
@@ -92,7 +97,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
 
   const handleDeleteGoal = async (id: number) => {
     try {
-      const res = await fetch(`/api/goals/${userId}/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE}/api/goals/${id}`, { method: 'DELETE' });
       if (res.ok) {
         setRefreshTick((t) => t + 1);
         onNotify?.({ title: 'Goal Removed', desc: 'Focus goal deleted.', type: 'info' });

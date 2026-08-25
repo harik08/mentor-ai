@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { API_BASE } from '../../config';
 import type { MemoryItem } from '../../types';
 
 export interface MemoryListProps {
@@ -28,10 +29,10 @@ export const MemoryList: React.FC<MemoryListProps> = ({
     if (!newContent.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/memory/${userId}`, {
+      const res = await fetch(`${API_BASE}/api/memories`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category, content: newContent.trim() }),
+        body: JSON.stringify({ user_id: Number(userId), category, content: newContent.trim() }),
       });
       if (res.ok) {
         setNewContent('');
@@ -50,7 +51,7 @@ export const MemoryList: React.FC<MemoryListProps> = ({
     if (!editContent.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/memory/${userId}/${id}`, {
+      const res = await fetch(`${API_BASE}/api/memories/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: editContent.trim() }),
@@ -70,7 +71,7 @@ export const MemoryList: React.FC<MemoryListProps> = ({
   const handleDelete = async (id: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/memory/${userId}/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE}/api/memories/${id}`, { method: 'DELETE' });
       if (res.ok) {
         onRefresh();
         onNotify?.({ title: 'Memory Deleted', desc: 'Memory item removed.', type: 'info' });

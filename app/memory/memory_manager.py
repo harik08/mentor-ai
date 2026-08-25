@@ -982,7 +982,18 @@ class MemoryManager:
                     "UPDATE user_memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (content, memory_id)
                 )
+    def add_single_memory(self, user_id: int, memory_type: str, content: str, confidence: float = 1.0) -> int:
+        """Adds a single memory item for a user and returns its ID."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """,
+                (user_id, memory_type, content, confidence)
+            )
             conn.commit()
+            return cursor.lastrowid
 
     # --- Cognitive Profiling, Reflections & Goals Methods ---
 

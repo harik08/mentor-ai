@@ -136,6 +136,12 @@ class FeedbackRequest(BaseModel):
     ai_response: str
     rating: str  # "thumbs_up" or "thumbs_down"
 
+class MemoryCreateRequest(BaseModel):
+    user_id: int = 12345
+    category: str = "stable"
+    content: str
+    confidence: Optional[float] = 1.0
+
 class MemoryUpdateRequest(BaseModel):
     content: str
     confidence: Optional[float] = None
@@ -647,6 +653,16 @@ async def get_memories(user_id: int = 12345):
         }
     except Exception as e:
         logger.error(f"Error fetching memories: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/api/memories")
+async def create_memory(req: MemoryCreateRequest):
+    """Creates a new structured memory item for the user."""
+    try:
+        memory_id = memory_manager.add_single_memory(req.user_id, req.category, req.content, req.confidence or 1.0)
+        return {"status": "ok", "memory_id": memory_id}
+    except Exception as e:
+        logger.error(f"Error creating memory: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @app.delete("/api/memories/{memory_id}")

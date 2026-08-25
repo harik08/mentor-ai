@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import type { SettingsSectionId } from '../settings/SettingsNav';
 
 export interface ChatHeaderProps {
   sessionTitle: string;
@@ -12,7 +13,7 @@ export interface ChatHeaderProps {
   onRenameSession: () => void;
   onDeleteSession: () => void;
   onToggleTemporary: () => void;
-  onOpenSettings: (tab?: 'memory' | 'mirror' | 'routines') => void;
+  onOpenSettings: (tab?: SettingsSectionId) => void;
   onOpenCalendar: () => void;
   onOpenPasscodeModal?: () => void;
 }
@@ -212,7 +213,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setIsOverflowMenuOpen(false);
-                  onOpenSettings('memory');
+                  onOpenSettings('general');
                 }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon icon--mr-2">
@@ -227,7 +228,22 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setIsOverflowMenuOpen(false);
-                  onOpenSettings('mirror');
+                  onOpenSettings('personalization');
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon icon--mr-2">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                Settings & Memory
+              </button>
+
+              <button
+                className="dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setIsOverflowMenuOpen(false);
+                  onOpenSettings('insights');
                 }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon icon--mr-2">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../ui/Modal';
 import { SettingsNav, type SettingsSectionId } from './SettingsNav';
 import { GeneralSection } from './sections/GeneralSection';
@@ -34,6 +34,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 }) => {
   const [selectedSection, setSelectedSection] = useState<SettingsSectionId | null>(null);
   const [mobileViewingSection, setMobileViewingSection] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedSection(initialSection);
+      setMobileViewingSection(false);
+    }
+  }, [isOpen, initialSection]);
 
   const activeSection = selectedSection ?? initialSection;
 

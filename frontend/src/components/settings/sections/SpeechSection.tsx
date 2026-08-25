@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_BASE } from '../../../config';
 import { useSettings } from '../../../hooks/useSettings';
 import { Field } from '../../ui/Field';
 import { Switch } from '../../ui/Switch';
@@ -26,7 +27,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
     const fetchVoices = async () => {
       setLoadingVoices(true);
       try {
-        const res = await fetch('/api/tts/voices');
+        const res = await fetch(`${API_BASE}/api/audio/voices`);
         if (res.ok) {
           const data = await res.json();
           setVoices(Array.isArray(data) ? data : data.voices || []);
@@ -43,14 +44,9 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
   const handlePreviewVoice = async () => {
     setPreviewing(true);
     try {
-      const res = await fetch('/api/tts/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: 'Hello! I am your AI Mentor, ready to guide your day.',
-          voice_name: selectedVoice,
-        }),
-      });
+      const text = encodeURIComponent('Hello! I am your AI Mentor, ready to guide your day.');
+      const voice = encodeURIComponent(selectedVoice);
+      const res = await fetch(`${API_BASE}/api/audio/tts?text=${text}&voice=${voice}`);
       if (res.ok) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -60,7 +56,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
         onNotify?.({ title: 'Voice Preview', desc: 'Could not stream preview audio.', type: 'error' });
       }
     } catch {
-      onNotify?.({ title: 'Voice Preview', desc: 'Audio playback failed.', type: 'error' });
+      onNotify?.({ title: 'Voice Preview', desc: 'Could not stream preview audio.', type: 'error' });
     } finally {
       setPreviewing(false);
     }

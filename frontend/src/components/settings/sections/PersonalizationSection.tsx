@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { API_BASE } from '../../../config';
 import { Field } from '../../ui/Field';
 import { MemoryList } from '../MemoryList';
 import type { MemoryState } from '../../../types';
@@ -23,10 +24,13 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   const fetchMemories = useCallback(async () => {
     setLoadingMemories(true);
     try {
-      const memRes = await fetch(`/api/memory/${userId}`);
+      const memRes = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
       if (memRes.ok) {
         const data = await memRes.json();
-        setMemoryState(data);
+        setMemoryState(data.memories || data);
+        if (data.meta_prompt !== undefined) {
+          setMetaPrompt(data.meta_prompt);
+        }
       }
     } catch {
       // ignore
@@ -36,44 +40,16 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   }, [userId]);
 
   useEffect(() => {
-    let isMounted = true;
-    const run = async () => {
-      try {
-        const metaRes = await fetch(`/api/memory/meta/${userId}`);
-        if (metaRes.ok && isMounted) {
-          const data = await metaRes.json();
-          setMetaPrompt(data.custom_instructions || data.meta_prompt || '');
-        }
-      } catch {
-        // ignore
-      }
-
-      if (isMounted) setLoadingMemories(true);
-      try {
-        const memRes = await fetch(`/api/memory/${userId}`);
-        if (memRes.ok && isMounted) {
-          const data = await memRes.json();
-          setMemoryState(data);
-        }
-      } catch {
-        // ignore
-      } finally {
-        if (isMounted) setLoadingMemories(false);
-      }
-    };
-    run();
-    return () => {
-      isMounted = false;
-    };
-  }, [userId]);
+    fetchMemories();
+  }, [fetchMemories]);
 
   const handleSaveMeta = async () => {
     setSavingMeta(true);
     try {
-      const res = await fetch(`/api/memory/meta/${userId}`, {
-        method: 'POST',
+      const res = await fetch(`${API_BASE}/api/profile/meta?user_id=${userId}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ custom_instructions: metaPrompt }),
+        body: JSON.stringify({ meta_prompt: metaPrompt }),
       });
       if (res.ok) {
         onNotify?.({ title: 'Saved', desc: 'Custom instructions updated.', type: 'success' });
@@ -90,7 +66,7 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   const handleReRunAnalysis = async () => {
     setAnalyzing(true);
     try {
-      const res = await fetch(`/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' });
+      const res = await fetch(`${API_BASE}/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' });
       if (res.ok) {
         onNotify?.({ title: 'Analysis Complete', desc: 'AI profile updated from chat history.', type: 'success' });
         fetchMemories();
@@ -105,9 +81,9 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   };
 
   const totalInteractions =
-    (memoryState?.stable.length || 0) +
-    (memoryState?.dynamic.length || 0) +
-    (memoryState?.pattern.length || 0);
+    (memoryState?.stable?.length || 0) +
+    (memoryState?.dynamic?.length || 0) +
+    (memoryState?.pattern?.length || 0);
 
   return (
     <div className="settings-section-pane">

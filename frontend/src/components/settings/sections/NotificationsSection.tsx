@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { API_BASE } from '../../../config';
 import { subscribeUserToPush, getNotificationPermissionStatus } from '../../../utils/push';
 import { Field } from '../../ui/Field';
 import { Switch } from '../../ui/Switch';
@@ -29,7 +30,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
   const fetchScheduledTasks = useCallback(async () => {
     setLoadingTasks(true);
     try {
-      const res = await fetch(`/api/tasks/scheduled/${userId}`);
+      const res = await fetch(`${API_BASE}/api/tasks/?user_id=${userId}`);
       if (res.ok) {
         const data = await res.json();
         setScheduledTasks(Array.isArray(data) ? data : data.tasks || []);

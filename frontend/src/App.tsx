@@ -26,6 +26,7 @@ import { useHotkeys } from './hooks/useHotkeys';
 import { WelcomeScreen } from './components/chat/WelcomeScreen';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { ShortcutsDialog } from './components/layout/ShortcutsDialog';
+import CalendarDialog from './components/Calendar';
 
 export default function App() {
   const streamApi = useStream();
@@ -76,6 +77,7 @@ export default function App() {
   // ── Unified Settings State ───────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
 
@@ -968,7 +970,7 @@ export default function App() {
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onToggleCalendar={() => {
-              openSettings('notifications');
+              setCalendarOpen(true);
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
             onOpenPasscodeModal={() => {
@@ -1008,7 +1010,7 @@ export default function App() {
             onOpenSettings={(tab) => {
               openSettings((tab as SettingsSectionId) || 'general');
             }}
-            onOpenCalendar={() => openSettings('notifications')}
+            onOpenCalendar={() => setCalendarOpen(true)}
           />
         }
       >
@@ -1125,6 +1127,14 @@ export default function App() {
         onLockNow={() => setIsAuthenticated(false)}
         onClearAllChats={handleClearAllChats}
         onRoutinesUpdated={() => setRoutinesUpdateTick((t) => t + 1)}
+        onNotify={(msg) => pushToast(`${msg.title}: ${msg.desc}`, msg.type === 'error' ? 'error' : 'info')}
+      />
+
+      {/* ── Calendar & Daily Task Tracker Dialog ── */}
+      <CalendarDialog
+        isOpen={calendarOpen}
+        onClose={() => setCalendarOpen(false)}
+        userId={userId}
         onNotify={(msg) => pushToast(`${msg.title}: ${msg.desc}`, msg.type === 'error' ? 'error' : 'info')}
       />
 
