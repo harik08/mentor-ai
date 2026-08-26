@@ -36,7 +36,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   onCloseSidebar,
   onSwitchSession,
   onNewSession,
-  onNewTemporarySession,
   onDeleteSession,
   onRenameSession,
   onDuplicateSessionTitle,
@@ -136,7 +135,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* ── New Chat & Temp Chat Buttons ── */}
+      {/* ── New Chat Button ── */}
       <div className="sidebar-action-buttons">
         <button className="new-chat-btn" onClick={onNewSession}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
@@ -144,17 +143,6 @@ const Sidebar: React.FC<SidebarProps> = ({
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           <span>New Chat</span>
-        </button>
-
-        <button
-          className={`temp-chat-btn ${currentSessionHash === 'temporary' ? 'active' : ''}`}
-          onClick={onNewTemporarySession}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
-            <path d="M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0Z" />
-            <path d="M12 6v6l4 2" />
-          </svg>
-          <span>Temporary Chat</span>
         </button>
       </div>
 

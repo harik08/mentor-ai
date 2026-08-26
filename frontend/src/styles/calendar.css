@@ -404,3 +404,163 @@
   flex-direction: column;
   gap: 10px;
 }
+
+/* ── Life Ticker & Accountability Hero (Workstream E) ── */
+.life-ticker-hero {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.12), rgba(99, 102, 241, 0.08));
+  border: 1px solid rgba(168, 85, 247, 0.25);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  margin-bottom: 20px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 20px;
+  align-items: center;
+}
+
+.ticker-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ticker-phase-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  background: rgba(168, 85, 247, 0.2);
+  color: var(--purple-400);
+  font-size: 0.78rem;
+  font-weight: 700;
+  width: fit-content;
+}
+
+.ticker-time-left {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.ticker-meta-line {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  display: flex;
+  gap: 16px;
+}
+
+.ticker-ring-container {
+  position: relative;
+  width: 90px;
+  height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ticker-ring-text {
+  position: absolute;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.daily-checkin-card {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.daily-checkin-card.is-complete {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-color: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.checkin-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.checkin-card-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.checkin-dismiss-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.checkin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.checkin-field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checkin-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.checkin-field-group label,
+.checkin-field-row label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.checkin-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* Weekly review card */
+.weekly-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.weekly-stat-card {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.weekly-stat-value {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--purple-400);
+}
+
+.weekly-stat-label {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}

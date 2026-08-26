@@ -103,8 +103,6 @@ describe('Phase F5 — App Shell & Responsive Layout', () => {
         onRenameSession={onRenameSession}
         onDeleteSession={onDeleteSession}
         onToggleTemporary={onToggleTemporary}
-        onOpenSettings={() => {}}
-        onOpenCalendar={() => {}}
       />
     );
 

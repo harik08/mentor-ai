@@ -22,6 +22,7 @@
 
 /* ── 4. Overlays & Dialogs ── */
 @import './styles/modal.css';
+@import './styles/palette.css';
 @import './styles/settings.css';
 @import './styles/memory.css';
 @import './styles/mirror.css';

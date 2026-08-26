@@ -53,6 +53,7 @@ class GeminiService(LLMService):
         last_error = None
         models_to_try = override_models if override_models is not None else self.models
         for model in models_to_try:
+            emitted_any = False
             try:
                 logger.info(f"Attempting generate_response_stream with Gemini model: {model}")
                 messages = [{"role": "system", "content": system_prompt}]
@@ -76,6 +77,7 @@ class GeminiService(LLMService):
                 async for chunk in response:
                     content = chunk.choices[0].delta.content
                     if content:
+                        emitted_any = True
                         yield content
                 
                 # Exit the model fallback loop on success
@@ -84,6 +86,10 @@ class GeminiService(LLMService):
             except Exception as e:
                 logger.warning(f"Model {model} failed in stream: {e}. Trying fallback...")
                 last_error = e
+                if emitted_any:
+                    # Do not fall back to next model after partial output has already been streamed
+                    raise
                 
         logger.error(f"All models failed in stream. Last error: {last_error}")
         yield "I'm currently experiencing technical difficulties connecting to my Gemini thoughts. Let's talk again in a moment."
+

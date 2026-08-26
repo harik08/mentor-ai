@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     MODEL_PROVIDER: str = "deepseek"
     DEFAULT_MODEL: str = "deepseek/deepseek-chat"
     FALLBACK_MODELS: str = "deepseek/deepseek-chat,gemini/gemini-2.5-flash"
-    REASONING_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash-lite,gemini/gemini-3.5-flash,gemini/gemini-3-flash,gemini/gemini-3.1-flash-lite"
-    RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-3-flash,gemini/gemini-3.5-flash,gemini/gemini-3.1-flash-lite"
+    REASONING_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash-lite,gemini/gemini-2.5-flash,deepseek/deepseek-chat"
+    RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-2.5-flash-lite,deepseek/deepseek-chat"
     TEMPERATURE: float = 0.9
     TOP_P: float = 0.95
     MAX_TOKENS: Optional[int] = None
@@ -49,6 +49,15 @@ class Settings(BaseSettings):
     ACC_STALLED_GOAL_DAYS: int = 7
     ACC_STREAK_HIGHLIGHT_MIN: int = 3
     ACC_INACTIVITY_WARN_HOURS: int = 24
+
+    # Daily Check-in & Life Ticker Settings (Workstream E)
+    CHECKIN_ENABLED: bool = True
+    CHECKIN_WINDOW_START: str = "20:00"
+    CHECKIN_HARD_DEADLINE: str = "23:59"
+    CHECKIN_NUDGE_TIERS: str = "20:00,21:30,22:45"
+    CHECKIN_AUTO_CLOSE_AT: str = "02:00"
+    CHECKIN_BYPASS_QUIET_HOURS: bool = True
+    TICKER_ENABLED: bool = True
 
     # Token Budgets & Feature Flags (P7 / P8 / P10 knobs)
     HISTORY_TOKEN_BUDGET: int = 2500

@@ -1,1069 +1,694 @@
-# Accountability Architecture — Implementation Plan
+# Mentor AI — Repair & Accountability Implementation Plan
 
-> **Audience:** a small/fast execution agent (e.g. Gemini Flash class).
-> **Rule for the executing agent:** do **one phase per run**. Never start phase N+1 before phase N's *Acceptance Criteria* pass. After each phase, update the **Progress Tracker** below (tick the box, repaint the bar, set the date) and commit.
-
----
-
-## 0. Progress Tracker
-
-**Overall:** `[████████████████████]` **13 / 13 phases — 100%**
-
-| # | Phase | Status | Est. files touched | Depends on | Done on |
-|---|---|---|---|---|---|
-| P0 | Baseline, DB backup & test harness | ☑ Done | 3 | — | 2026-08-25 |
-| P1 | Schema + safe migrations (incl. cron → commitments) | ☑ Done | 2 | P0 | 2026-08-25 |
-| P2 | Accountability store (repository layer) | ☑ Done | 2 | P1 | 2026-08-25 |
-| P3 | Daily tracker (materialize + day view) | ☑ Done | 2 | P2 | 2026-08-25 |
-| P4 | Tracker API + status recording | ☑ Done | 3 | P3 | 2026-08-25 |
-| P5 | Accountability engine (deterministic, no LLM) | ☑ Done | 2 | P3 | 2026-08-25 |
-| P6 | Event detection + dedup | ☑ Done | 2 | P5 | 2026-08-25 |
-| P7 | Compact state packet + token accounting | ☑ Done | 2 | P5 | 2026-08-25 |
-| P8 | Prompt/context refactor (fix token waste) | ☑ Done | 4 | P7 | 2026-08-25 |
-| P9 | Proactive mentoring scheduler v2 | ☑ Done | 3 | P6 | 2026-08-25 |
-| P10 | Reliability guardrails, flags & full test pass | ☑ Done | 4 | P9 | 2026-08-25 |
-| **P11** | **Fix chat action Add/Dismiss persistence (stable message IDs)** | ☑ Done | 3 | P0 | 2026-08-25 |
-| **P12** | **Focus profile upgrade (derive from real data)** | ☑ Done | 4 | P5 | 2026-08-25 |
-
-**Status legend:** ☐ Not started · ◐ In progress · ☑ Done · ⚠ Blocked
-
-> **Fast track:** **P11** is independent of the whole accountability rebuild. Do it immediately after **P0** — it fixes the Add/Dismiss buttons that currently do nothing, and it is ~3 files.
-
-**Bar painting rule** (20 cells):
-
-```
- 0/13  [░░░░░░░░░░░░░░░░░░░░]   0%
- 1/13  [██░░░░░░░░░░░░░░░░░░]   8%
- 2/13  [███░░░░░░░░░░░░░░░░░]  15%
- 3/13  [█████░░░░░░░░░░░░░░░]  23%
- 4/13  [██████░░░░░░░░░░░░░░]  31%
- 5/13  [████████░░░░░░░░░░░░]  38%
- 6/13  [█████████░░░░░░░░░░░]  46%
- 7/13  [███████████░░░░░░░░░]  54%
- 8/13  [████████████░░░░░░░░]  62%
- 9/13  [██████████████░░░░░░]  69%
-10/13  [███████████████░░░░░]  77%
-11/13  [█████████████████░░░]  85%
-12/13  [██████████████████░░]  92%
-13/13  [████████████████████] 100%
-```
+**Status:** Plan only. No code has been changed.
+**Date:** 2026-08-26
+**Scope:** Fix the broken dialogs, fix the streaming failure, restructure the chat header, redesign the Focus Profile UI, and build a true daily accountability engine ("Life Ticker") so the AI becomes responsible for the user's growth.
 
 ---
 
-## 1. Current Architecture (verified by inspection)
+## 0. Executive Summary
 
-**Stack:** FastAPI + raw `sqlite3` (no ORM, no Alembic) at `app/db/memories.db`, ChromaDB for vectors, LiteLLM for model routing, five hand-rolled `asyncio` `while True` scheduler loops.
+I ran the full test suites and traced every issue you reported to a concrete root cause. Nothing you described is a "mystery" — there are **two single points of failure** behind almost all of it:
 
-**Wiring** — [app/main.py](app/main.py) mounts `task_router`, `routine_router`, `mentor_authority_router`, `life_audit_router`, and defines session/chat/goal endpoints inline. Schedulers are launched in the `lifespan` handler.
-
-**Persistence** — one god-class, [app/memory/memory_manager.py](app/memory/memory_manager.py), owns ~19 tables. Schema is created in `_init_db()` with `try/except` `ALTER TABLE` calls as ad-hoc migrations.
-
-Tables relevant to accountability today:
-
-| Table | Purpose | Gap |
-|---|---|---|
-| `user_goals` | id, title, category, status(`active`/`completed`), due_date, progress, checklist JSON, postpone_count, blockers | No habit/recurrence, no per-day record, binary status only |
-| `scheduled_tasks` | id, title, schedule_time, `cron_expression`, `is_completed` 0/1, postpone_count, blockers | `cron_expression` is **stored but never parsed**; `is_completed` is binary |
-| `mentor_directives` | directive, status(`assigned`/`verified`/`failed`) | LLM-assigned, LLM-verified |
-| `compliance_history` | daily compliance_score snapshot | Derived from directives only |
-| `daily_briefings` | one row per user per day | Text blob, not structured state |
-| `user_routines` | scheduled LLM personas | Unrelated to accountability |
-
-**Context assembly** — [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py) `generate_dynamic_prompt()` concatenates: base prompt → life audit style → life plan → cognitive profile → mentor reflections → adaptive meta-prompt → `format_memories_for_prompt()` blob → protocol → directives → routine → semantic memory → web search → session summaries → cognitive state → **full recent conversation**.
-
-**Schedulers** — summarization (120 s), memory consolidation (6 h), task reminders (60 s), routines (30 s), proactive intervention (300 s).
-
----
-
-## 2. Diagnosis — why the mentor got worse and costs more
-
-These are the concrete defects found. **Each one is fixed by a specific phase.**
-
-| # | Defect | Evidence | Fixed in |
+| # | Your report | Root cause found | Severity |
 |---|---|---|---|
-| **D1** | **Conversation history is sent twice per turn.** `chat_history` is embedded into the system prompt as `[RECENT CONVERSATION]` *and* passed separately as real messages to the provider. | [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py#L158-L163) builds the block; [app/main.py](app/main.py#L385-L390) also passes `chat_history=chat_history` to `get_response_stream`. | P8 |
-| **D2** | **History is hard-capped at 10 messages *and* the older ones are permanently `DELETE`d.** The mentor's mid-range memory is destroyed, leaving only a lossy summary. **This is the most likely cause of the quality regression.** | [app/main.py](app/main.py#L315) `limit=10`; [app/scheduler/summarization_scheduler.py](app/scheduler/summarization_scheduler.py#L92) `delete_old_messages(..., keep_recent=10)` → `DELETE FROM chat_messages` at [app/memory/memory_manager.py](app/memory/memory_manager.py#L743). | P8 |
-| **D3** | **Prefix-cache optimisation is a no-op.** The "static prefix" contains `memory_context`, which embeds the **exact current timestamp** and the live pending-task list. The prefix changes every single turn, so the provider cache never hits — you pay full price for the "cached" section. | `format_memories_for_prompt` appends `get_temporal_summary` ([app/memory/memory_retriever.py](app/memory/memory_retriever.py#L112-L121)) into the block placed at [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py#L89). | P8 |
-| **D4** | **A task is marked complete when the *reminder is sent*, not when the user does it.** | [app/scheduler/task_scheduler.py](app/scheduler/task_scheduler.py) sets `is_completed=1` right after `webpush`. | P10 |
-| **D5** | **No recurrence, no streaks, no daily instances.** `cron_expression` is dead code. There is no `skipped` vs `missed` vs `unknown`. | `scheduled_tasks` schema; no consumer of `cron_expression` anywhere. | P1–P3 |
-| **D6** | **Broken temporal lookup.** `get_session_history("current", limit=2)` queries a session hash that does not exist, so "time since last chat" is always unknown. | [app/memory/memory_retriever.py](app/memory/memory_retriever.py#L116) | P8 |
-| **D7** | **Goal progress unit mismatch.** Written as `0.0–1.0` (`add_user_goal(progress: float = 0.0)`) but rendered as `f"{round(float(progress))}% complete"` — a half-done goal prints as `0% complete`. | [app/memory/memory_manager.py](app/memory/memory_manager.py#L894) vs [app/memory/memory_retriever.py](app/memory/memory_retriever.py#L74-L79) | P1 + P8 |
-| **D8** | **No deterministic accountability query exists.** "What's due today", "what was missed", "is this a repeated failure" are all left to the LLM to infer from prose. | No such function in the repo. | P5 |
-| **D9** | **Every message pays for a second LLM call** (`CognitiveAnalyzer.analyze_state`) whose main job could be partly deterministic. | [app/services/cognitive_analyzer.py](app/services/cognitive_analyzer.py) | P7 (packet feeds it), P10 (flag) |
-| **D10** | **Add / Dismiss on chat action cards silently does nothing.** The frontend sends a React **array index**; the backend indexes into **all DB rows** for the session. The two are almost never aligned — and when the index is out of range the backend takes the `if 0 <= i < len(rows)` branch **falsely, does nothing, and still returns `{"status":"ok"}`**. The card reappears on reload. Made permanent by D2: `delete_old_messages` prunes the DB to 10 rows while the React array still holds 20–40, so *every* index is out of range. | frontend sends `message_index: index` ([frontend/src/App.tsx](frontend/src/App.tsx#L1196)); backend `SELECT ... ORDER BY id ASC` with no window then `rows[message_index]` ([app/memory/memory_manager.py](app/memory/memory_manager.py#L586-L595)); `/session/{hash}` loads with `limit=100` ([app/main.py](app/main.py#L216)). | **P11** |
-| **D11** | **The focus/cognitive profile is mostly empty by construction.** `capabilities`, `cognitive_style` and `life_balance` are **never written** — the reflection prompt doesn't ask for them — so the UI shows default `"unclassified"` / stale seed numbers forever. Of the 6 fields, only 3 reach the prompt. | `REFLECTION_PROMPT` output schema in [app/services/reflection_agent.py](app/services/reflection_agent.py); table defaults at [app/memory/memory_manager.py](app/memory/memory_manager.py#L165-L175); only `mindset` + `coaching_strategy` + `probing_questions[0]` are read at [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py#L58-L65). | **P12** |
+| 1 | "Settings & Memory won't open" | `Modal.tsx` renders CSS classes that **do not exist anywhere in the stylesheets** | 🔴 Critical |
+| 2 | "Scheduled Check-ins won't open" | Same as #1 (`CalendarDialog` wraps `Modal`) | 🔴 Critical |
+| 3 | "Lock App / Password won't open" | Same as #1 (routes into Settings → `Modal`) | 🔴 Critical |
+| 4 | "Calendar button near the Mentor AI logo won't open" | Same as #1 | 🔴 Critical |
+| 5 | "Focus Profile opens but the UI is bad" | 9 CSS classes used by the wizard are undefined | 🟠 High |
+| 6 | "Message streams for ~2s then says sorry / error" | **`re` module is used but never imported** in `app/main.py` | 🔴 Critical |
+| 7 | "Remove the 3-dots in chat, make it a Temporary Chat button" | Design change (no bug) | 🟡 Feature |
+| 8 | "Daily ticker / forced check-in / AI responsibility" | Backend engine exists but is unreachable and passive | 🟡 Feature |
 
-**Verdict on token optimisation:** the problem is **not** that context was reduced too aggressively in general — it is that the *wrong* context was cut (mid-range conversation, permanently deleted) while the *expensive* context was kept and duplicated (fat prose memory blob + double history + zero cache hits). The fix is redistribution, not inflation. **There is no hard token ceiling in this plan** (see §9) — a big turn is allowed when it earns its keep. What is banned is *waste*: duplication, dead prose, and cache-busting.
+**Test results:**
+- Backend: `103 collected → 100 passed, 3 failed` (all 3 are date-fragile tracker tests)
+- Frontend: `17 files → 76 passed, 0 failed`
+- TypeScript: clean
+- ESLint: `4 errors`
 
----
-
-## 3. What to reuse vs. what to change
-
-### Reuse as-is
-- `MemoryManager` connection pattern (`sqlite3.connect(self.db_path)`, `row_factory = sqlite3.Row`) — new modules must match it.
-- `user_goals` table — becomes the **outcome/objective** layer. Do **not** create a second goals table.
-- `push_subscriptions` + `pywebpush` delivery path.
-- `user_life_audit`, `user_life_plan`, `user_cognitive_profile`, `mentor_reflections` — identity/coaching context, unchanged.
-- ChromaDB semantic recall (`vector_store.py`) — keep, but demote to a smaller slice.
-- `llm_router` / LiteLLM fallback chains.
-- The five scheduler loops' *shape* (`asyncio.create_task` + `while True`). Do not introduce APScheduler.
-
-### Change
-- `scheduled_tasks` → keep the table for **one-off reminders only**. Recurrence moves to the new `commitments` table. **Existing rows with a non-empty `cron_expression` are migrated into `commitments` in P1** (decision Q6).
-- `mentor_directives` → keep, but a directive becomes a *commitment* with `source='mentor'` so it flows through the same tracker.
-- `compliance_score` → recomputed by the deterministic engine, not by directive verification alone.
-- `format_memories_for_prompt` → replaced by the compact state packet for the accountability portion; keeps identity memories only.
-- `delete_old_messages` → becomes soft-archive, never hard delete.
-- Message action status (`task_status`, `action_bridge.status`) → addressed by **stable row id**, never by array index.
-- `user_cognitive_profile` → fields that the LLM cannot reliably produce are **computed from tracker data** instead (P12).
-
-### Do not build
-- No new auth. `user_id=12345` stays for now.
-- No Alembic. Continue the `_init_db()` + guarded `ALTER` pattern.
-- No new Python dependencies. Schedule recurrence uses a small JSON DSL, not `croniter`/`dateutil`.
+The reason your tests are green while the app is broken is that **no test ever asserts that a rendered CSS class actually resolves to a rule**, and **no test exercises the real `/api/chat/stream` generator end-to-end**. Fixing those two test gaps is part of this plan.
 
 ---
 
-## 4. Target Architecture
+## 1. Root Cause Analysis (Evidence)
 
-```mermaid
-flowchart LR
-    A["User marks<br/>Done / Skipped / Missed"] --> B[("Structured state<br/>commitments +<br/>commitment_instances")]
-    S["Schedulers"] --> C
-    B --> C["Accountability Engine<br/>(pure Python, no LLM)"]
-    C --> D["Events<br/>accountability_events"]
-    C --> E["State Packet<br/>~400 tokens JSON"]
-    D --> F["Proactive Scheduler v2<br/>notify or escalate"]
-    E --> G["LLM Mentor<br/>reasoning only"]
-    F --> G
-    G --> H["Push / Chat message"]
+### 🔴 BUG-01 — Chat streaming dies mid-response (`NameError: re`)
+
+**This is your "sorry, cannot be generated" bug.**
+
+[app/main.py](app/main.py#L521) uses `re.findall(...)` and [app/main.py](app/main.py#L529) uses `re.sub(...)` inside the streaming generator, but `import re` **is not present anywhere in the file**. The imports at the top are only `uuid`, `json`, `datetime`, etc.
+
+Execution sequence today:
+
+```
+1. yield "[THOUGHT] Analyzing context..."     ✅ works
+2. yield "[CONTENT] "                          ✅ works
+3. yield <LLM tokens>                          ✅ works — this is the ~2s you see
+4. re.findall(...)   →  NameError: name 're' is not defined
+5. async generator raises → StreamingResponse aborts the chunked HTTP body
+6. Frontend reader.read() throws a network error
+7. catch block in App.tsx fires:
+   "Sorry, I lost my connection. Please check if the backend is running."
+8. streamApi.clear() wipes the partially typed text
+9. memory_manager.add_chat_message(...) NEVER RUNS → the reply is never saved
 ```
 
-**Principle:** `structured state → deterministic logic → compact AI context → AI only for judgment`.
+That last point explains why the answer is gone even after a page reload. Note it only affects **non-temporary** chats (the block is guarded by `if full_reply and not is_temporary`), which is why a Temporary Chat may appear to work.
+
+**Related weaknesses in the same block:**
+
+- **BUG-01a** — The whole post-stream persistence block ([app/main.py](app/main.py#L516-L553)) is **unguarded**. Any exception there (DB lock, Chroma failure, JSON error) silently kills the connection and loses the reply. It must be wrapped in `try/except` so a save failure never destroys a delivered response.
+- **BUG-01b** — `memory_manager.add_chat_message()` and `vector_memory.add_interaction()` are **blocking synchronous calls** made inside an `async` generator. `add_interaction` runs a sentence-transformer embedding, which stalls the entire FastAPI event loop for hundreds of ms → every other user request freezes.
+- **BUG-01c** — `suggested_bridge` is reassigned inside the `[CONFIRM_DONE]` loop ([app/main.py](app/main.py#L526)), overwriting the action-bridge object that was already streamed to the client. The DB then stores a different shape than the UI received.
+
+### 🔴 BUG-02 — Every `Modal`-based dialog is invisible
+
+[frontend/src/components/ui/Modal.tsx](frontend/src/components/ui/Modal.tsx#L48) renders:
+
+```tsx
+<div className="modal-backdrop-scrim">
+  <div className={`modal-container modal--${size}`}>
+```
+
+A workspace-wide search for `modal-backdrop-scrim`, `modal-container`, `modal--lg`, `modal--md`, `modal--sm`, `modal--full` returns **zero matches in any `.css` file**. The stylesheets define `.modal-overlay`, `.memory-panel-overlay`, `.modal-backdrop`, and `.goal-modal-container` — none of which the component uses.
+
+Consequence: the dialog mounts as an **unstyled block-level `<div>`** with no `position: fixed`, no `z-index`, no background. It is a sibling of `<AppShell>`, and [frontend/src/styles/layout.css](frontend/src/styles/layout.css#L4-L13) pins `.app-shell` to `height: 100vh; overflow: hidden`. The modal is therefore laid out **below the fold**, on a page that cannot scroll. It is technically in the DOM (which is why the tests pass) but is completely unreachable.
+
+Everything routed through `Modal` is affected:
+- `SettingsDialog` → **Settings & Memory, Personalization, Security/Lock App, Notifications, Speech, Routines, Insights**
+- `CalendarDialog` → **Scheduled Check-ins** (both the sidebar calendar icon and the 3-dots entry)
+
+`LifeAuditWizard` (Focus Profile) does **not** use `Modal` — it uses `.life-audit-overlay`, which *is* defined. That is exactly why it is the one thing that opens for you.
+
+`CommandPalette` and `ShortcutsDialog` also do not use `Modal`, so `Ctrl+K` still works.
+
+**BUG-02a** — `Modal` is not rendered through a React portal. Even once styled, it will be trapped by any future ancestor that creates a containing block (`transform`, `filter`, `contain`). It should portal to `document.body`.
+
+**BUG-02b** — `Modal` has no focus trap. `dialogRef` is declared but never used to scope Tab. Accessibility + usability gap on a dialog marked `aria-modal="true"`.
+
+**BUG-02c** — `Modal` sets `document.body.style.overflow = 'hidden'` and restores it to `''` unconditionally. `AppShell` does the same for the mobile drawer. Opening a modal while the drawer is open and closing them in the wrong order leaves the body permanently scroll-locked.
+
+### 🟠 BUG-03 — Focus Profile Setup has 9 undefined CSS classes
+
+[frontend/src/components/LifeAuditWizard.tsx](frontend/src/components/LifeAuditWizard.tsx) uses these classes; none exist in any stylesheet:
+
+| Class | Step | Visual symptom |
+|---|---|---|
+| `.audit-time-row` | 1 | Bedtime/wake time stack vertically instead of side-by-side |
+| `.time-field` | 1 | Labels collide with inputs, no spacing |
+| `.hours-lost-slider` | 2 | Bare browser range input, label unaligned |
+| `.goals-inputs` | 3 | No vertical rhythm between the 3 goal fields |
+| `.goal-input-field` | 3 | "Priority 1/2/3" labels sit inline against the input |
+| `.friction-options-list` | 4 | Radio list has no gaps |
+| `.friction-option-item` | 4 | No card, no hover, no selected state |
+| `.friction-radio-dot` | 4 | Renders as a zero-size invisible span |
+| `.audit-footer-left` / `.audit-footer-right` | all | Footer buttons not split left/right |
+| `.tab-label` | header | Step chip labels never hide on narrow screens |
+
+**BUG-03a** — `.custom-input-group` is declared **twice** in [frontend/src/styles/forms.css](frontend/src/styles/forms.css#L265) and again at line 294. Duplicate/conflicting rule.
+
+**BUG-03b** — Step 4's friction options are `<div onClick>` with no `role`, `tabIndex`, or keyboard handler → not selectable by keyboard, invisible to screen readers. Same for the Step 5 coaching-style cards.
+
+**BUG-03c** — `handleSubmit` only calls `onComplete()` when `res.ok`. On a network error the wizard silently swallows the failure and the user sees nothing.
+
+### 🟡 BUG-04 — `ChatHeader` has a dead prop
+
+`ChatHeaderProps.onOpenPasscodeModal` is declared and consumed, but [frontend/src/App.tsx](frontend/src/App.tsx#L1013) never passes it. The "Lock App / Passcode" entry in the 3-dots menu is therefore never rendered. (Moot once the 3-dots is removed — see Workstream C.)
+
+### 🟡 BUG-05 — 3 backend test failures (date-fragile)
+
+```
+FAILED tests/test_tracker.py::test_materialize_day_idempotent   - assert 0 == 1
+FAILED tests/test_tracker.py::test_get_day_view                 - assert 1 == 2
+FAILED tests/test_tracker_router.py::test_day_and_week_endpoints - assert 0 == 1
+```
+
+Root cause: [app/accountability/store.py](app/accountability/store.py#L48-L49) defaults `start_date` to `date.today()`. [app/accountability/schedule.py](app/accountability/schedule.py#L20-L21) returns `False` when `day < start_date`. The tests hard-code `"2026-08-25"`, but today is `2026-08-26` — so nothing materialises. **These tests will fail on every day except the one they were written on.** This is a test bug, not a product bug, but it is hiding real regressions in exactly the subsystem you want to build on.
+
+### 🟡 BUG-06 — 4 ESLint errors
+
+| File | Rule |
+|---|---|
+| [frontend/src/components/Calendar.tsx](frontend/src/components/Calendar.tsx#L151) | `react-hooks/set-state-in-effect` |
+| [frontend/src/components/settings/SettingsDialog.tsx](frontend/src/components/settings/SettingsDialog.tsx#L40) | `react-hooks/set-state-in-effect` |
+| [frontend/src/components/settings/sections/PersonalizationSection.tsx](frontend/src/components/settings/sections/PersonalizationSection.tsx#L43) | `react-hooks/set-state-in-effect` |
+| [frontend/src/__tests__/calendar.test.tsx](frontend/src/__tests__/calendar.test.tsx#L11) | `no-unused-vars` |
+
+### 🟡 BUG-07 — LLM stream fallback replays from scratch
+
+[app/services/gemini_service.py](app/services/gemini_service.py#L51-L86): the `try` block wraps the *entire* `async for` yield loop. If model A streams 300 characters and then errors, the loop moves to model B and streams a **complete second answer** — the client sees two concatenated replies. The fallback must only apply before the first token is emitted.
+
+Also: `RESPONSE_FALLBACK_MODELS` defaults to `gemini/gemini-2.5-flash,gemini/gemini-3-flash,gemini/gemini-3.5-flash,gemini/gemini-3.1-flash-lite`. Three of those four model IDs do not exist, so every fallback attempt burns a full round-trip failure before giving up.
+
+### 🟡 BUG-08 — Non-idempotent POST is retried
+
+[frontend/src/App.tsx](frontend/src/App.tsx#L505) calls `fetchWithRetry(... '/api/chat/stream' ..., { retries: 1 })`. `/api/chat/stream` **writes the user message to the DB and calls the LLM before streaming**. A 500/503 on the first attempt therefore produces a duplicated user message and a double LLM charge. Streaming POSTs must never be auto-retried.
+
+### 🔒 BUG-09 — Passcode security
+
+[frontend/src/components/PasscodeGate.tsx](frontend/src/components/PasscodeGate.tsx#L16) hard-codes `const CORRECT_PIN = '0808'`. The PIN and the `mentor_authenticated` flag live entirely in `localStorage`; there is **no backend auth at all**. Every API route (`/api/memories`, `/api/goals`, `/api/chat/stream`, …) is unauthenticated and takes `user_id` as a plain query parameter — anyone who can reach the host can read and write another user's memories (OWASP A01: Broken Access Control). CORS config in [app/main.py](app/main.py) must also be reviewed.
+
+### 🟢 Minor findings
+
+- `window.confirm` used for destructive session deletion in [frontend/src/App.tsx](frontend/src/App.tsx#L445) while a styled `ConfirmDialog` component already exists.
+- `aria-hidden` is set on the collapsed `sidebar-rail` while its buttons remain focusable — a known a11y violation.
+- `vector_store.retrieve_relevant_context` is another blocking call on the request path.
+- `pytest --collect-only` takes **61 seconds** because [app/memory/vector_store.py](app/memory/vector_store.py#L23) instantiates HuggingFace embeddings at import time.
+- Deprecation warnings: `langchain-community` sunset, `HuggingFaceEmbeddings` moved to `langchain-huggingface`, Starlette `HTTP_422_UNPROCESSABLE_ENTITY`.
 
 ---
 
-## 5. Proposed Data Models
+## 2. Workstream A — Make the dialogs open (🔴 P0)
 
-Three new tables. All created inside `MemoryManager._init_db()`.
+**Goal:** Settings & Memory, Scheduled Check-ins, Lock App / Passcode, and the sidebar calendar icon all open correctly on desktop and mobile.
 
-### 5.1 `commitments` — the recurring/one-off thing the user owes
+### A1. Add the missing modal stylesheet
+Add a `/* ── Unified Modal Primitive ── */` block to [frontend/src/styles/modal.css](frontend/src/styles/modal.css):
+
+- `.modal-backdrop-scrim` — `position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; padding: var(--space-4); background: var(--bg-overlay); backdrop-filter: blur(8px); animation: overlay-appear`
+- `.modal-container` — `background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); box-shadow: var(--shadow-xl); display: flex; flex-direction: column; width: 100%; max-height: 88dvh; overflow: hidden; animation: scale-in`
+- Size modifiers: `.modal--sm { max-width: 420px }`, `.modal--md { max-width: 560px }`, `.modal--lg { max-width: 900px }`, `.modal--full { max-width: 1200px; height: 88dvh }`
+- Mobile override in [frontend/src/styles/responsive.css](frontend/src/styles/responsive.css): below 768px, `.modal-backdrop-scrim { padding: 0; align-items: flex-end }` and `.modal-container { max-width: 100%; height: 100dvh; border-radius: 0 }` — full-screen sheet.
+- Respect `prefers-reduced-motion` for both animations.
+
+### A2. Portal the modal
+Wrap the return of [frontend/src/components/ui/Modal.tsx](frontend/src/components/ui/Modal.tsx) in `createPortal(..., document.body)` so it can never be clipped by an ancestor.
+
+### A3. Add a focus trap + scroll-lock refcount
+- Move initial focus into `dialogRef` on open; cycle Tab/Shift+Tab within it; restore focus on close.
+- Replace the raw `document.body.style.overflow` writes with a tiny shared `useScrollLock()` hook that keeps a reference count, so `Modal` + `AppShell` can nest safely (fixes BUG-02c).
+
+### A4. Wire the passcode entry properly
+Since the 3-dots menu is being removed (Workstream C), delete `onOpenPasscodeModal` from `ChatHeaderProps`. The sidebar account menu already routes it to `openSettings('security')` — verify end-to-end after A1.
+
+### A5. Fix the three `set-state-in-effect` lint errors
+- `SettingsDialog`: derive the section with the `key`-reset pattern or a `useMemo`, instead of syncing state in an effect.
+- `Calendar` / `PersonalizationSection`: keep the fetch effect, but move the `setState` into the async callback with an `AbortController` and an `ignore` flag for unmount safety.
+
+### A6. Guardrail test — *"every className used in TSX resolves to a CSS rule"*
+This is the test that would have caught BUG-02. Add `frontend/src/__tests__/css-contract.test.ts`:
+1. Glob all `src/**/*.tsx`, extract every static string in `className="…"` and in template literals.
+2. Glob all `src/styles/**/*.css` + `src/index.css`, extract every class selector.
+3. Assert the difference is empty (with a small explicit allow-list for third-party classes such as `hljs`).
+4. Also assert that `.modal-backdrop-scrim` specifically resolves to a rule containing `position: fixed` and `z-index`.
+
+### A7. Behavioural tests
+Extend [frontend/src/__tests__/settings.test.tsx](frontend/src/__tests__/settings.test.tsx) and add `dialogs.test.tsx`:
+- Rendering `<App/>` and clicking the sidebar account row → "Settings & Memory" mounts a node with `role="dialog"` **and** `aria-modal="true"` **and** a computed `position: fixed` ancestor.
+- Sidebar calendar icon → Calendar dialog with `aria-label="Calendar and Daily Task Tracker"` appears.
+- "Lock App / Passcode" → Settings opens on the `security` section.
+- Escape closes; backdrop click closes; focus returns to the trigger.
+
+**Acceptance:** all four entry points visibly open; `css-contract` test green; 0 ESLint errors.
+
+---
+
+## 3. Workstream B — Redesign the Focus Profile Setup (🟠 P1)
+
+**Goal:** the wizard should look and behave like the rest of the app, and be keyboard/screen-reader usable.
+
+### B1. Add the missing wizard styles
+Append to [frontend/src/styles/modal.css](frontend/src/styles/modal.css):
+
+- `.audit-time-row` — `display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4)` → single column below 480px.
+- `.time-field` — `display: flex; flex-direction: column; gap: 6px`; label styled with `--text-xs`, uppercase, `--text-secondary`.
+- `.hours-lost-slider` — card container with padding, border, `--radius-lg`; label row uses `display: flex; justify-content: space-between`; the `<strong>` value rendered as an accent pill.
+- `.audit-slider` — restyle the range track/thumb (`::-webkit-slider-runnable-track`, `::-moz-range-track`, `::-webkit-slider-thumb`) with accent gradient fill and a visible focus ring.
+- `.goals-inputs` — `display: flex; flex-direction: column; gap: var(--space-4)`.
+- `.goal-input-field` — same label/field stack as `.time-field`, with a numbered `::before` badge (1/2/3).
+- `.friction-options-list` — `display: flex; flex-direction: column; gap: 10px`.
+- `.friction-option-item` — full-width card: border, `--radius-lg`, padding, `cursor: pointer`, hover elevation, `.selected` → accent border + tinted background.
+- `.friction-radio-dot` — 16px circle, 2px border, accent-filled inner dot when `.selected`.
+- `.audit-footer-left` / `.audit-footer-right` — flex groups with `gap: 10px`, footer becomes `justify-content: space-between`.
+- `.tab-label` — hidden below 560px so only the emoji chip shows.
+
+### B2. Remove the duplicate `.custom-input-group`
+Delete the second declaration in [frontend/src/styles/forms.css](frontend/src/styles/forms.css#L294) and merge any unique properties into the first.
+
+### B3. Accessibility & semantics
+- Step 4: convert to a real radio group — container `role="radiogroup"` + `aria-labelledby`, items `role="radio"` with `aria-checked`, `tabIndex`, and Arrow/Space/Enter handling. Same treatment for the Step 5 coaching cards.
+- Step tabs: `role="tablist"` / `role="tab"` with `aria-selected` and `aria-controls`.
+- Progress bar: `role="progressbar"` with `aria-valuenow/min/max`.
+- Add `htmlFor`/`id` to every label-input pair.
+- The overlay should trap focus and close on Escape, matching `Modal`.
+
+### B4. UX polish
+- Sticky header + sticky footer with a scrollable body so the Continue button is always reachable on mobile.
+- Inline validation: warn (don't block) if bedtime == wake time, or if all 3 goals are empty on Step 3.
+- Surface save failures: on `!res.ok` or a throw, show an inline error banner and keep the wizard open (fixes BUG-03c).
+- "Saving…" spinner state on the submit button.
+- Show a "last updated" line when re-entering an already completed profile.
+
+### B5. Tests
+New `frontend/src/__tests__/lifeAudit.test.tsx`:
+- Renders all 5 steps; step chips navigate.
+- Friction options selectable with keyboard only.
+- Failed submit shows the error banner and does **not** call `onComplete`.
+- Successful submit posts the exact payload shape `/api/audit/submit` expects.
+
+---
+
+## 4. Workstream C — Chat header: kill the 3-dots, add Temporary Chat (🟡 P1)
+
+**Goal:** the chat header's top-right becomes a single Temporary Chat toggle; the sidebar's Temporary Chat button is removed.
+
+### C1. `ChatHeader` changes
+In [frontend/src/components/layout/ChatHeader.tsx](frontend/src/components/layout/ChatHeader.tsx):
+- Delete the entire `.chat-header-overflow-container` block (lines ~182–290), the `isOverflowMenuOpen` state, `overflowMenuRef`, and its outside-click branch.
+- Remove props `onOpenSettings`, `onOpenCalendar`, `onOpenPasscodeModal` (all four destinations remain reachable from the sidebar account menu and the Command Palette).
+- Replace with a single toggle button:
+  ```
+  className="chat-header-icon-btn temp-chat-toggle-btn"
+  aria-pressed={isTemporary}
+  aria-label={isTemporary ? 'Exit temporary chat' : 'Start temporary chat'}
+  title="Temporary chat — nothing is remembered"
+  onClick={onToggleTemporary}
+  ```
+  Use the same clock/ghost icon as the current sidebar button so it stays recognisable.
+- Keep the existing `Temporary Mode` badge; when `isTemporary` is true the toggle gets an `.is-active` accent state.
+- Keep "Switch to temporary chat" inside the **title dropdown** as a secondary path (harmless, and useful on mobile).
+
+### C2. `Sidebar` changes
+In [frontend/src/components/layout/Sidebar.tsx](frontend/src/components/layout/Sidebar.tsx#L140-L160):
+- Remove the `.temp-chat-btn` element.
+- Let `.new-chat-btn` occupy the full width of `.sidebar-action-buttons`.
+- Keep the `onNewTemporarySession` prop (still used by the header + Command Palette) — do **not** delete it from the interface, only from the rendered markup, to avoid breaking `sidebar.test.tsx`.
+
+### C3. Styles
+Add `.temp-chat-toggle-btn` and `.temp-chat-toggle-btn.is-active` to [frontend/src/styles/header.css](frontend/src/styles/header.css). Remove the now-dead `.temp-chat-btn` rules from [frontend/src/styles/sidebar.css](frontend/src/styles/sidebar.css) (the css-contract test from A6 will flag any orphan).
+
+### C4. Tests
+- Update [frontend/src/__tests__/shell.test.tsx](frontend/src/__tests__/shell.test.tsx) and [frontend/src/__tests__/sidebar.test.tsx](frontend/src/__tests__/sidebar.test.tsx) for the removed elements.
+- New assertions: header has **no** `aria-label="More actions"` button; header has a button with `aria-pressed` that flips on click; sidebar has no "Temporary Chat" text.
+
+---
+
+## 5. Workstream D — Streaming reliability (🔴 P0)
+
+**Goal:** a reply is never lost, never truncated, and never replaced by an error after it has already been delivered.
+
+### D1. Fix the crash
+Add `import re` to the top of [app/main.py](app/main.py). *(One line. This alone fixes your reported symptom.)*
+
+### D2. Make persistence non-fatal
+Wrap the whole post-stream block in [app/main.py](app/main.py#L516-L553) in `try/except Exception`. Log and continue. **A failure to save must never break an already-delivered stream.**
+
+### D3. Stop blocking the event loop
+Move `memory_manager.add_chat_message`, `vector_memory.add_interaction`, and `vector_memory.retrieve_relevant_context` off the loop with `await asyncio.to_thread(...)` (or `run_in_executor`). Same treatment in `research_execute`.
+
+### D4. Emit a terminal sentinel
+Have `event_generator` finish with an explicit `\n[STREAM_END]` marker (or switch to real SSE `event:`/`data:` framing). The frontend then distinguishes:
+- **clean end** → commit the message,
+- **abrupt end without sentinel** → keep the partial text, append a small "⚠ Connection interrupted — Retry" affordance instead of deleting everything.
+
+### D5. Never delete delivered text on error
+Rework the `catch` in [frontend/src/App.tsx](frontend/src/App.tsx#L590-L600):
+- If `stream.rawContent.length > 0`, **persist the partial reply** into history and attach a retry chip.
+- Only show the "lost connection" bubble when zero bytes arrived.
+- Distinguish `AbortError` (user pressed stop) / `TypeError` (network) / `ApiError` (HTTP status) with distinct copy.
+
+### D6. Don't retry the stream endpoint
+Change `/api/chat/stream` and `/api/chat/research_execute` calls to `retries: 0`, or add an `idempotent` flag to `fetchWithRetry` that refuses to retry non-GET requests by default (fixes BUG-08).
+
+### D7. Fix LLM fallback replay
+In [app/services/gemini_service.py](app/services/gemini_service.py) (and the OpenRouter/Ollama equivalents):
+- Track `emitted_any = False`; set it on the first yielded chunk.
+- On exception, only fall through to the next model if `emitted_any` is `False`; otherwise re-raise so D4/D5 handle it as a partial.
+- Add a per-model connect timeout so a dead model ID fails fast.
+- Prune `RESPONSE_FALLBACK_MODELS` / `REASONING_FALLBACK_MODELS` in [app/config/settings.py](app/config/settings.py) to model IDs that actually exist, and log a warning at startup for any unresolvable ID.
+
+### D8. Fix the action-bridge overwrite
+Use a separate local (e.g. `confirm_done_payload`) inside the `[CONFIRM_DONE]` parser so `suggested_bridge` keeps the object that was streamed to the client (fixes BUG-01c).
+
+### D9. Tests
+New `tests/test_chat_stream.py` using `fastapi.testclient`:
+- `test_stream_emits_thought_content_and_end_sentinel` — patch `llm_router.get_response_stream` to a fixed generator; assert the full byte sequence.
+- `test_stream_survives_persistence_failure` — patch `memory_manager.add_chat_message` to raise; assert the client still receives the complete body **and** the sentinel.
+- `test_confirm_done_is_stripped_from_saved_reply` — the regression test for BUG-01.
+- `test_stream_does_not_fallback_after_first_token` — model A yields 2 chunks then raises; assert no second full answer.
+- `test_temporary_session_is_not_persisted`.
+
+Frontend, in [frontend/src/__tests__/streaming.test.tsx](frontend/src/__tests__/streaming.test.tsx):
+- Mid-stream network failure preserves the partial text and renders a Retry chip.
+- Stop button aborts without producing an error bubble.
+
+**Acceptance:** send 20 consecutive messages on a persistent session — 20 replies rendered, 20 rows in `chat_messages`, 0 error bubbles.
+
+---
+
+## 6. Workstream E — The Daily Accountability Engine ("Life Ticker") (🟡 P2, the big one)
+
+> *"The calendar should show the time ticking and let me mark my daily tasks done; if I don't do it, the AI should push me. The AI should be responsible for my growth."*
+
+### E0. What already exists (reuse, don't rebuild)
+
+You already have a strong backend that is simply **unreachable and passive**:
+
+| Layer | Exists | Gap |
+|---|---|---|
+| `commitments` + `commitment_instances` tables | ✅ | — |
+| `tracker.materialize_day` / `record_status` / streaks / 02:00 rollover | ✅ | — |
+| `schedule.py` DSL (once/daily/weekdays/weekly/monthly/n_per_week) | ✅ | — |
+| `engine.compute_state()` — 11 accountability sections | ✅ | — |
+| `events.py` — `no_checkin`, `repeated_miss`, `streak_broken`, … | ✅ | — |
+| `context_packet.py` — 450-token state summary injected into every prompt | ✅ | — |
+| `accountability_scheduler` — 5-min tick, quiet hours, push | ✅ | Passive; capped at 3/day |
+| `CalendarView` UI — date strip, day view, check buttons, streaks | ✅ | **Invisible (BUG-02)** |
+| **Live ticking clock / countdown** | ❌ | New |
+| **Mandatory nightly close-out ritual** | ❌ | New |
+| **Escalating unanswered-check-in loop** | ❌ | New |
+| **Blocking in-chat check-in card** | ❌ | New |
+
+**The single highest-leverage action is Workstream A** — it makes the whole existing tracker visible again. Everything below is layered on top.
+
+### E1. Data model additions
+
+Add to [app/memory/memory_manager.py](app/memory/memory_manager.py) `_init_db()` (all `CREATE TABLE IF NOT EXISTS`, additive, zero migration risk):
 
 ```sql
-CREATE TABLE IF NOT EXISTS commitments (
-    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id           INTEGER NOT NULL,
-    goal_id           INTEGER,               -- FK -> user_goals.id, nullable
-    title             TEXT    NOT NULL,
-    description       TEXT    DEFAULT '',
-    kind              TEXT    NOT NULL DEFAULT 'habit',   -- habit | task | directive
-    source            TEXT    NOT NULL DEFAULT 'user',    -- user | mentor | system
-    schedule_json     TEXT    NOT NULL DEFAULT '{"freq":"daily"}',
-    time_of_day       TEXT    DEFAULT '',    -- "HH:MM" IST, '' = anytime
-    grace_minutes     INTEGER DEFAULT 0,
-    start_date        TEXT    NOT NULL,      -- YYYY-MM-DD
-    end_date          TEXT    DEFAULT '',    -- '' = open ended
-    deadline_date     TEXT    DEFAULT '',    -- hard deadline for kind='task'
-    is_active         INTEGER DEFAULT 1,
-    priority          INTEGER DEFAULT 2,     -- 1 high, 2 normal, 3 low
-    current_streak    INTEGER DEFAULT 0,
-    longest_streak    INTEGER DEFAULT 0,
-    last_completed_on TEXT    DEFAULT '',
-    created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE IF NOT EXISTS daily_checkins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  checkin_date TEXT NOT NULL,          -- accountability day, YYYY-MM-DD
+  status TEXT DEFAULT 'pending',       -- pending | partial | complete | missed
+  opened_at TEXT,
+  completed_at TEXT,
+  energy_score INTEGER,                -- 1..5
+  mood_score INTEGER,                  -- 1..5
+  focus_hours REAL,
+  wins TEXT,
+  blockers TEXT,
+  tomorrow_intent TEXT,
+  items_total INTEGER DEFAULT 0,
+  items_done INTEGER DEFAULT 0,
+  completion_rate REAL DEFAULT 0,
+  nudge_count INTEGER DEFAULT 0,
+  last_nudge_at TEXT,
+  source TEXT DEFAULT 'user',          -- user | chat | auto_closed
+  UNIQUE(user_id, checkin_date)
 );
-CREATE INDEX IF NOT EXISTS idx_commitments_user_active ON commitments(user_id, is_active);
-```
 
-**`schedule_json` DSL** (deliberately tiny — no cron parser needed):
-
-| Value | Meaning |
-|---|---|
-| `{"freq":"once"}` | single occurrence on `start_date` |
-| `{"freq":"daily"}` | every day |
-| `{"freq":"weekly","days":[0,2,4]}` | Mon/Wed/Fri (`0`=Monday … `6`=Sunday) |
-| `{"freq":"weekdays"}` | Mon–Fri |
-| `{"freq":"n_per_week","count":3}` | 3× per week, day chosen by user (instances materialised lazily on completion) |
-| `{"freq":"monthly","day_of_month":1}` | 1st of each month |
-
-### 5.2 `commitment_instances` — one row per (commitment, date). The source of truth.
-
-```sql
-CREATE TABLE IF NOT EXISTS commitment_instances (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    commitment_id   INTEGER NOT NULL,
-    user_id         INTEGER NOT NULL,
-    due_date        TEXT    NOT NULL,        -- YYYY-MM-DD (IST)
-    due_time        TEXT    DEFAULT '',      -- HH:MM
-    status          TEXT    NOT NULL DEFAULT 'pending',
-    -- pending | done | skipped | missed | unknown
-    completed_at    TIMESTAMP,
-    recorded_by     TEXT    DEFAULT '',      -- user | system | mentor
-    note            TEXT    DEFAULT '',      -- user's reason for skip/miss
-    notified_at     TIMESTAMP,
-    reminder_count  INTEGER DEFAULT 0,
-    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(commitment_id, due_date)
+CREATE TABLE IF NOT EXISTS checkin_nudges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  checkin_date TEXT NOT NULL,
+  tier INTEGER NOT NULL,               -- 1=gentle 2=firm 3=confrontational 4=auto-close
+  channel TEXT NOT NULL,               -- push | chat | banner
+  sent_at TEXT NOT NULL,
+  acknowledged_at TEXT,
+  dedupe_key TEXT UNIQUE
 );
-CREATE INDEX IF NOT EXISTS idx_ci_user_date ON commitment_instances(user_id, due_date);
-CREATE INDEX IF NOT EXISTS idx_ci_status ON commitment_instances(user_id, status, due_date);
-```
 
-**Status semantics — this is the reliability contract (requirement #7):**
-
-| Status | Set by | Meaning |
-|---|---|---|
-| `pending` | system, at materialisation | Due, window still open. |
-| `done` | **user only** — never the system, never the LLM | Verified complete. |
-| `skipped` | **user only, and only via an explicit confirm step** | A deliberate decision not to do it today. Requires passing through the skip confirmation (§6.1). Freezes the streak; never counted as a failure. |
-| `missed` | system, at the **02:00 IST day rollover**, if the user was notified and never recorded anything | The window closed with no record. Breaks the streak. |
-| `unknown` | system, at the same rollover, if the user was **never notified** | Window closed but the user was never reachable. **The mentor must never treat this as done or as missed.** Freezes the streak. |
-
-**Day boundary (decision Q2):** the accountability day for date `D` runs from `D 00:00` to `D+1 02:00` IST. Something logged at 01:30 AM still counts for the previous day. `ACC_DAY_ROLLOVER_HOUR = 2`.
-
-### 5.3 `accountability_events` — deterministic signals for the proactive layer
-
-```sql
-CREATE TABLE IF NOT EXISTS accountability_events (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id       INTEGER NOT NULL,
-    event_type    TEXT    NOT NULL,
-    severity      INTEGER DEFAULT 2,        -- 1 critical, 2 normal, 3 info
-    subject_type  TEXT    DEFAULT '',       -- commitment | goal | session
-    subject_id    INTEGER,
-    payload_json  TEXT    DEFAULT '{}',
-    dedupe_key    TEXT    NOT NULL,         -- e.g. "repeated_miss:14:2026-08-25"
-    status        TEXT    DEFAULT 'new',    -- new | handled | suppressed
-    handled_at    TIMESTAMP,
-    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(user_id, dedupe_key)
+CREATE TABLE IF NOT EXISTS accountability_streaks (
+  user_id INTEGER PRIMARY KEY,
+  current_checkin_streak INTEGER DEFAULT 0,
+  longest_checkin_streak INTEGER DEFAULT 0,
+  last_checkin_date TEXT,
+  total_checkins INTEGER DEFAULT 0,
+  missed_checkins_30d INTEGER DEFAULT 0,
+  reliability_score REAL DEFAULT 0     -- 0..100 rolling 30-day
 );
 ```
 
-**Event types:** `due_today`, `overdue_instance`, `repeated_miss`, `repeated_skip`, `streak_broken`, `streak_milestone`, `deadline_approaching`, `deadline_passed`, `no_checkin`, `goal_stalled`, `goal_completed`, `unresolved_commitment`.
+Add settings to [app/config/settings.py](app/config/settings.py):
+`CHECKIN_ENABLED=True`, `CHECKIN_WINDOW_START="20:00"`, `CHECKIN_HARD_DEADLINE="23:59"`, `CHECKIN_NUDGE_TIERS="20:00,21:30,22:45"`, `CHECKIN_AUTO_CLOSE_AT="02:00"`, `CHECKIN_BYPASS_QUIET_HOURS=True`, `TICKER_ENABLED=True`.
 
-### 5.4 Additive columns on existing tables
+### E2. Backend — new `app/routers/checkin_router.py` (`/api/checkin`)
 
-| Table | Column | Reason |
+| Method | Path | Purpose |
 |---|---|---|
-| `user_goals` | `progress_pct INTEGER DEFAULT 0` | Fixes **D7** unambiguously (0–100). Backfill from `progress` (`<=1.0 → ×100`). Keep the old column; stop reading it. |
-| `user_goals` | `last_activity_at TIMESTAMP` | Enables `goal_stalled` without an LLM. |
-| `user_goals` | `archived INTEGER DEFAULT 0` | Retire goals without deleting. |
-| `scheduled_tasks` | `status TEXT DEFAULT 'pending'` | Replaces the misused `is_completed` (**D4**). Keep `is_completed` in sync for the existing frontend. |
-| `scheduled_tasks` | `notified_at TIMESTAMP` | Records "reminder sent", which is what the scheduler actually knows. |
-| `scheduled_tasks` | `migrated_commitment_id INTEGER` | Set by the P1 cron migration so it is never migrated twice. |
-| `chat_messages` | `archived INTEGER DEFAULT 0` | Soft-archive instead of `DELETE` (**D2**). |
-| `commitment_instances` | `skip_reason TEXT DEFAULT ''` | Captured by the skip confirmation flow (§6.1). |
+| `GET` | `/today?user_id=` | Current check-in row + day view + open items + `is_due`, `is_overdue`, `seconds_to_deadline`, `nudge_tier` |
+| `POST` | `/open` | Marks `opened_at`, creates the row if absent |
+| `POST` | `/submit` | Full close-out: per-item statuses, energy, mood, focus hours, wins, blockers, tomorrow's intent |
+| `POST` | `/quick-complete` | One-tap "all done" |
+| `GET` | `/streak?user_id=` | Streak + reliability score |
+| `GET` | `/history?user_id=&days=30` | Heat-map data for the weekly review |
+
+New service `app/services/checkin_service.py` holding the domain logic (open / submit / auto-close / streak recompute / reliability), so the router stays thin and the logic is unit-testable — mirroring the existing `tracker.py` style.
+
+### E3. Backend — new `app/scheduler/checkin_scheduler.py` (60-second tick)
+
+Escalation ladder, per user, per accountability day:
+
+| Tier | Trigger | Channel | Tone |
+|---|---|---|---|
+| 0 | Any item due within 30 min | push | *"'Morning Run' is up in 30 minutes."* |
+| 1 | `CHECKIN_WINDOW_START` and status = `pending` | push + in-app banner | *"Time to close out the day — 3 items still open."* |
+| 2 | +90 min, still pending | push + **message written into the main chat** | LLM, direct, references the specific open items |
+| 3 | +75 min, still pending | push (**bypasses quiet hours** if `CHECKIN_BYPASS_QUIET_HOURS`) + chat | LLM, confrontational, names the streak at risk |
+| 4 | `CHECKIN_AUTO_CLOSE_AT` (02:00 rollover) | none | Auto-close: open items → `missed`, check-in → `missed`, streak reset, `no_checkin` event emitted |
+
+Rules:
+- Idempotent via `checkin_nudges.dedupe_key = "{tier}:{user_id}:{date}"`.
+- Tier 1–3 are **exempt** from `ACC_MAX_PROACTIVE_PER_DAY` (this is the mandatory ritual, not an optional nudge) — but hard-capped at 3 total per day so it can never spam.
+- Any user activity (opening the check-in, marking an item, sending a chat message) sets `acknowledged_at` and cancels the remaining tiers for that day.
+- Add a per-user "pause accountability for N days" escape hatch in Settings → Notifications, so this is firm but never abusive.
+
+### E4. Frontend — Calendar becomes the Accountability Hub
+
+Restructure [frontend/src/components/Calendar.tsx](frontend/src/components/Calendar.tsx) into three tabs: **Today** (new) · **Daily Tasks & Habits** (existing) · **Scheduled Reminders** (existing).
+
+**The "Today" tab — your ticker:**
+
+1. **Live clock header** — new `useTicker()` hook driving a 1-second `setInterval` (paused via the Page Visibility API when the tab is hidden):
+   - Current time, large, monospace.
+   - `Day closes in 04:12:33` countdown to `CHECKIN_HARD_DEADLINE`, turning amber under 2h and red under 30 min.
+   - Next-item countdown: `Next: Evening Read in 01:20`.
+2. **Progress ring** — SVG circle showing `items_done / items_total`, with the completion % in the centre and a streak flame badge.
+3. **Open items list** — large tap-friendly rows, one-tap complete with optimistic update + haptic-style micro-animation; swipe/long-press for Skip (which already routes through the existing `skip-intent` friction flow that demands a reason).
+4. **Close-out card** — appears after `CHECKIN_WINDOW_START`, or any time via a "Close out my day" button:
+   - Energy 1–5, Mood 1–5 (segmented controls, already in the design system).
+   - Focus hours (slider).
+   - "Biggest win today" / "What blocked you" (short textareas).
+   - "One thing for tomorrow" → optionally auto-creates a commitment for tomorrow.
+   - Submit → confetti-free, honest feedback: streak count, reliability delta, one AI line.
+5. **7-day strip** already exists — extend each pill with a small completion bar so the week is readable at a glance.
+
+**Blocking check-in card in chat:** when `GET /api/checkin/today` returns `is_overdue`, render a `DailyCheckinCard` at the bottom of the message list (reusing the existing `DailyBriefingCard` pattern) with "Close out my day" / "Snooze 30 min" / "I'm skipping today (tell the mentor why)". Snooze is limited to twice.
+
+**Notification hardening:**
+- Re-verify VAPID setup via the existing `GET /api/tasks/push-debug`.
+- Add a "Test notification" button in Settings → Notifications.
+- Show subscription state (granted / denied / unsupported) with a fix-it hint.
+- Extend [frontend/public/sw.js](frontend/public/sw.js) with notification **actions** (`Mark done`, `Open check-in`) so a habit can be completed straight from the notification via a `fetch` in the `notificationclick` handler.
+- Register a Periodic Background Sync fallback for browsers where push is unreliable.
+
+### E5. Making the AI genuinely responsible
+
+This is the part that turns tracking into mentorship. Four concrete mechanisms:
+
+**1. Richer state packet.** Extend [app/accountability/context_packet.py](app/accountability/context_packet.py) to include (still within the 450-token budget):
+```
+CHECK-IN: last=2026-08-25 complete | streak=6d | reliability=78%
+TODAY: 4 due, 1 done, 3 open (Morning Run 07:00 OVERDUE, Deep Work 14:00, Read 21:00)
+TREND: energy 3.2/5 (7d avg, ↓0.4) | completion 71% (7d) vs 84% (prev 7d)
+PATTERN: evening items missed 5 of last 7 days
+BLOCKER (self-reported, 2026-08-25): "too tired after work"
+```
+
+**2. Mandatory acknowledgement rule in the system prompt.** Add to [app/prompts/mentor_prompt.py](app/prompts/mentor_prompt.py):
+> Before answering anything else, if there are overdue items or an unclosed check-in, acknowledge it in **one sentence** — specific, factual, no lecture. Never open with generic encouragement while a commitment is overdue. If the user reports a blocker, propose exactly one smaller next action.
+
+**3. Pattern-detection pass.** Extend [app/services/reflection_agent.py](app/services/reflection_agent.py) to run a weekly analysis over `daily_checkins` and write pattern memories such as *"user's evening commitments fail 70% of the time; morning slots succeed 90%"* into `user_memories` (category `pattern`). The next time the user schedules an evening task, the mentor can say *"Your evening slot has a 30% hit rate — want to move this to the morning?"*
+
+**4. Weekly Review ritual.** New `app/services/weekly_review_service.py` + a Sunday-evening trigger in `checkin_scheduler`:
+- Completion %, streak movement, best/worst day, energy trend.
+- One thing that worked, one thing that didn't, one adjustment proposed for next week.
+- Delivered as a chat message plus a card in Settings → Insights.
+
+### E6. Ripple-effect changes (do not miss these)
+
+- `tracker_router` `/day` must include the check-in status so the UI can render the ticker state in one round trip.
+- `engine.compute_state()` gains a `checkin` section; `test_engine.py` and `test_context_packet.py` need updating for the new field.
+- `token_baseline.json` in [docs/token_baseline.json](docs/token_baseline.json) must be re-baselined after the packet grows — [tests/test_token_budget.py](tests/test_token_budget.py) has a `test_soft_regression_alarm` that will fire otherwise.
+- `main.py` lifespan must start (and cleanly cancel) `checkin_scheduler`.
+- `CommandPalette` gains "Close out my day" and "Open today's tracker".
+
+### E7. Tests for E
+
+Backend `tests/test_checkin.py` + `tests/test_checkin_scheduler.py`:
+- Open → submit → streak increments once; re-submit is idempotent.
+- Auto-close at 02:00 marks open items `missed`, resets the streak, emits `no_checkin`.
+- Nudge tiers fire in order and are deduped by `dedupe_key`.
+- Acknowledgement cancels remaining tiers for the day.
+- Quiet-hours bypass only applies to tier ≥ 3 and only when the flag is on.
+- Reliability score maths over a synthetic 30-day history.
+- **All date-sensitive tests take an injected `now`/`today` — never `date.today()`.**
+
+Frontend `frontend/src/__tests__/checkin.test.tsx`:
+- Ticker counts down with fake timers and stops when the document is hidden.
+- One-tap complete does an optimistic update and rolls back on a failed request.
+- Overdue state renders the blocking card in chat; Snooze is capped at 2.
+- Progress ring reflects `items_done / items_total`.
 
 ---
 
-## 6. Daily Tracker Design
+## 7. Workstream F — Test & QA hardening (🟡 P1)
 
-`app/accountability/tracker.py`
+### F1. Fix the 3 failing tracker tests
+Refactor [tests/test_tracker.py](tests/test_tracker.py) and [tests/test_tracker_router.py](tests/test_tracker_router.py) to pass an explicit `start_date` when creating commitments (or freeze `date.today()` with a fixture). Add a shared `frozen_today` fixture in [tests/conftest.py](tests/conftest.py) alongside the existing `frozen_now`. **Ban bare `date.today()` in tests** via a lint rule or a grep-based meta-test.
 
-```python
-def materialize_day(user_id: int, day: str) -> int:
-    """Insert-or-ignore a commitment_instance for every active commitment
-    whose schedule fires on `day`. Idempotent (UNIQUE constraint).
-    Returns number of rows created."""
+### F2. Speed up collection
+`pytest --collect-only` currently takes 61s because [app/memory/vector_store.py](app/memory/vector_store.py#L23) builds the embedding model at import. Make `VectorMemoryManager` lazy (`@property` / `functools.cached_property` on `embeddings` and `vector_store`) so importing `app.main` is cheap. This also speeds up real server startup.
 
-def get_day_view(user_id: int, day: str) -> dict:
-    """{
-        'date': '2026-08-25',
-        'items': [
-            {'instance_id': 1, 'commitment_id': 4, 'title': 'Gym',
-             'due_time': '07:00', 'status': 'pending', 'kind': 'habit',
-             'streak': 12, 'goal_title': 'Get fit', 'note': ''}
-        ],
-        'counts': {'total': 5, 'done': 2, 'pending': 2, 'skipped': 1,
-                   'missed': 0, 'unknown': 0},
-        'completion_rate': 0.4
-    }"""
+### F3. New test files (summary)
 
-def record_status(instance_id: int, status: str, note: str = "",
-                  recorded_by: str = "user", skip_confirmed: bool = False) -> dict:
-    """Validates status ∈ {done,skipped,missed,pending}. Sets completed_at.
-    status='skipped' requires skip_confirmed=True (see 6.1).
-    Recomputes the parent commitment's streak. Returns the updated instance."""
-
-def close_expired_instances(user_id: int, now_ist: datetime) -> int:
-    """Runs at the 02:00 IST rollover for the *previous* accountability day.
-       pending -> missed  if notified_at IS NOT NULL
-       pending -> unknown if notified_at IS NULL"""
-
-def accountability_day(now_ist: datetime) -> str:
-    """The active accountability date. Before ACC_DAY_ROLLOVER_HOUR (02:00),
-       returns yesterday. This is the ONLY place the day boundary is decided —
-       every other module must call this, never date.today()."""
-```
-
-### 6.1 Skip is a deliberate choice (decision Q1)
-
-Skipping must never be a one-tap escape hatch. `record_status(status='skipped')` raises unless `skip_confirmed=True`, and the API enforces a two-step flow:
-
-1. `POST /api/tracker/instances/{id}/skip-intent` → returns a **friction payload**, no write:
-   ```json
-   {
-     "instance_id": 42, "title": "Gym", "current_streak": 12,
-     "skips_last_30d": 4,
-     "prompt": "You're on a 12-day streak. Skipping freezes it, it won't reset.",
-     "warning": "You've skipped this 4 times in the last 30 days.",
-     "reason_required": true,
-     "options": ["not_today", "rest_day", "blocked", "changed_plan", "other"]
-   }
-   ```
-2. `POST /api/tracker/instances/{id}/status` with `{"status":"skipped","skip_reason":"rest_day","note":"...","confirmed":true}` — the write. A non-empty `skip_reason` is mandatory.
-
-`warning` is populated when `skips_last_30d >= ACC_SKIP_WARN_COUNT` (default 3). This is deterministic text — **no LLM call**. Repeated skipping raises its own `repeated_skip` event (§5.3) so the mentor can ask whether the commitment itself is wrong, rather than nagging.
-
-**Materialisation trigger points** (all idempotent, so over-calling is safe):
-1. Scheduler, at the `02:00` IST rollover — close out the previous day, then materialise the new one.
-2. On `GET /api/tracker/day` — materialise the requested day before reading.
-3. On commitment create/update — materialise today if the schedule fires today.
-
-**Streak rule (deterministic, no LLM):**
-- `done` → `current_streak += 1`; `longest_streak = max(longest, current)`; set `last_completed_on`.
-- `missed` → `current_streak = 0`, emit `streak_broken` if the prior streak was ≥ 3.
-- `skipped` → streak **frozen** (unchanged), and the freeze is surfaced to the user as such. Tracked separately as `skip_count_30d`.
-- `unknown` → streak frozen. Never counted as success or failure.
-
----
-
-## 7. Accountability / Event Logic
-
-`app/accountability/engine.py` — **pure Python, zero LLM calls, zero network.**
-
-```python
-@dataclass
-class AccountabilityState:
-    date: str
-    due_today: list          # pending instances for today
-    completed_today: list
-    missed_yesterday: list
-    overdue: list            # pending instances with due_date < today
-    repeated_failures: list  # [{'commitment_id','title','misses_14d','streak'}]
-    streaks: list            # [{'title','current','longest'}] top 5
-    upcoming_deadlines: list # goals/tasks due within 7 days
-    stalled_goals: list      # no activity ≥ 10 days, status active
-    completed_goals_recent: list
-    last_checkin_hours: float | None
-    compliance_7d: float     # done / (done + missed) over 7 days, 0..1
-    unresolved: list         # instances with status 'unknown'
-
-def compute_state(user_id: int, now_ist: datetime | None = None) -> AccountabilityState
-```
-
-**Deterministic thresholds** — put these in `app/config/settings.py` so they are tunable without code edits:
-
-| Setting | Default | Used for |
-|---|---|---|
-| `ACC_DAY_ROLLOVER_HOUR` | `2` | the accountability day ends at 02:00 IST (Q2) |
-| `ACC_REPEATED_MISS_WINDOW_DAYS` | `14` | window for `repeated_miss` |
-| `ACC_REPEATED_MISS_COUNT` | `3` | ≥ N misses in window → event |
-| `ACC_SKIP_WARN_COUNT` | `3` | ≥ N skips in 30 d → friction warning + `repeated_skip` |
-| `ACC_DEADLINE_WARN_DAYS` | `3` | `deadline_approaching` |
-| `ACC_GOAL_STALL_DAYS` | `10` | `goal_stalled` |
-| `ACC_NO_CHECKIN_HOURS` | `36` | `no_checkin` (matches today's anti-ghosting) |
-| `ACC_STREAK_MILESTONES` | `"3,7,14,30,60,100"` | `streak_milestone` |
-| `ACC_MAX_PROACTIVE_PER_DAY` | `3` | rate limit (Q4) |
-| `ACC_QUIET_HOURS` | `"22:30-07:00"` | no pushes in this window |
-
-`app/accountability/events.py`:
-
-```python
-def detect_events(user_id: int, state: AccountabilityState) -> list[dict]
-def persist_events(user_id: int, events: list[dict]) -> int   # INSERT OR IGNORE on dedupe_key
-def get_new_events(user_id: int, limit: int = 20) -> list[dict]
-def mark_handled(event_ids: list[int]) -> None
-```
-
-`dedupe_key` format: `f"{event_type}:{subject_id}:{scope}"` where `scope` is the day (`2026-08-25`) for daily events or the milestone value for streaks. The `UNIQUE(user_id, dedupe_key)` constraint makes re-running the detector free of duplicates.
-
----
-
-## 8. AI Integration & Context Strategy
-
-### 8.1 The State Packet
-
-`app/accountability/context_packet.py`
-
-```python
-def build_state_packet(user_id: int, state: AccountabilityState,
-                       max_tokens: int = 450) -> str
-```
-
-Renders `AccountabilityState` as a **compact, fixed-shape block**. Target ≤ 450 tokens; degrade by dropping lowest-priority sections in this order: `completed_goals_recent` → `streaks` (keep top 2) → `upcoming_deadlines` (keep 2) → `overdue` (keep 3).
-
-Example output:
-
-```
-[ACCOUNTABILITY STATE | 2026-08-25 Mon]
-TODAY 2/5 done | 7d compliance 68%
-DUE NOW: Gym 07:00 (pending, streak 12) | Read 30m (pending) | Journal (pending)
-DONE TODAY: Standup | Water 3L
-SKIPPED TODAY: Yoga (rest_day, streak frozen at 6)
-MISSED YESTERDAY: Gym
-REPEATED MISS (14d): Gym x4
-REPEATED SKIP (30d): Yoga x5 - the commitment may be wrong, ask
-STREAKS: Water 21d | Standup 9d
-DEADLINES: "Ship portfolio" in 3d (40%) | "Tax filing" in 6d
-STALLED: "Learn Rust" no activity 12d
-UNVERIFIED: Read 30m (2026-08-23) - never confirmed, do NOT assume
-LAST CHECK-IN: 5h ago
-```
-
-### 8.2 Mandatory mentor rules (append to `BASE_PROMPT`)
-
-```
-ACCOUNTABILITY RULES:
-- [ACCOUNTABILITY STATE] is ground truth. Never contradict it.
-- Never infer completion from conversation. Only 'DONE TODAY' means done.
-- Items marked UNVERIFIED are unknown. Ask; do not congratulate or accuse.
-- 'skipped' is a deliberate choice, not a failure. The streak is frozen, not lost.
-  Say so. Only push back if it shows under REPEATED SKIP.
-- You may PROPOSE marking something done, never assert it. To propose, emit
-  [CONFIRM_DONE]{"instance_id": N}[/CONFIRM_DONE] and the user gets a tap-to-confirm
-  card. You have no other way to change a status.
-- Do not restate the whole state back to the user. Reference at most 1-2 items.
-```
-
-**Propose-only enforcement (decision Q5)** is structural, not just prompt text: no LLM code path is wired to `record_status`, and P10 adds a source-scan test proving it. The `[CONFIRM_DONE]` marker is parsed by the stream handler into an action card; the write happens only when the user taps it, with `recorded_by='user'`.
-
-### 8.3 Where it plugs in
-
-- `/stream/chat` — packet replaces the tasks/goals prose in `format_memories_for_prompt`.
-- Proactive scheduler — packet + the triggering event is the *only* context sent.
-- `CognitiveAnalyzer` — receives `compliance_7d` and `repeated_failures` count so protocol selection (`enforcement`/`standard`/`recovery`) becomes largely deterministic.
-
-**Protocol selection becomes rule-first, LLM-fallback:**
-
-| Condition | Protocol |
+| File | Covers |
 |---|---|
-| `compliance_7d < 0.4` **and** `len(repeated_failures) >= 1` | `enforcement` |
-| Cognitive analyzer reports high emotional intensity / distress | `recovery` (always wins) |
-| otherwise | `standard` |
+| `frontend/src/__tests__/css-contract.test.ts` | **BUG-02** — every className resolves to a rule |
+| `frontend/src/__tests__/dialogs.test.tsx` | All 4 dialog entry points open |
+| `frontend/src/__tests__/lifeAudit.test.tsx` | Focus Profile wizard |
+| `frontend/src/__tests__/checkin.test.tsx` | Ticker + check-in card |
+| `tests/test_chat_stream.py` | **BUG-01** — streaming contract |
+| `tests/test_checkin.py` | Check-in service |
+| `tests/test_checkin_scheduler.py` | Escalation ladder |
+| `tests/test_imports.py` | Meta-test: `importlib` every module under `app/`, catching missing imports like `re` |
+
+`tests/test_imports.py` is cheap insurance — it would have caught BUG-01 instantly.
+
+### F4. CI
+Add `.github/workflows/ci.yml`: `pytest`, `npm run test`, `npx tsc -b --noEmit`, `npm run lint` — all four must be green. Fail the build on any new ESLint error.
+
+### F5. Manual smoke checklist
+1. Fresh load → Passcode → chat renders.
+2. Send message → full reply, no error bubble, persists after reload.
+3. Sidebar calendar icon → Calendar opens.
+4. Account menu → Settings & Memory / Focus Profile / Scheduled Check-ins / Lock App — all four open.
+5. Chat header top-right → single Temporary Chat toggle, no 3-dots.
+6. Sidebar has no Temporary Chat button.
+7. Focus Profile → all 5 steps render correctly, keyboard-navigable.
+8. Create a habit → appears in Today → complete it → streak increments.
+9. Force `CHECKIN_WINDOW_START` to a near time → nudge push arrives.
+10. Mobile viewport (375px) → dialogs are full-screen sheets.
 
 ---
 
-## 9. Token Optimisation Plan
+## 8. Workstream G — Security hardening (🔒 P2)
 
-**Policy (decision Q9): there is no hard per-turn token ceiling.** A turn is allowed to be large when the context genuinely earns it. What this plan bans is **waste** — the same bytes sent twice, prose that says what a table could, and a "cache" that never hits. Every change below removes waste; none of them cap usefulness.
+The app currently has **no server-side authentication**. Before this is exposed beyond localhost:
 
-| Change | Mechanism | Expected effect |
+1. **Real auth** — replace the hard-coded `'0808'` PIN with a server-verified credential: store a `bcrypt`/`argon2` hash server-side, issue a short-lived signed session token (httpOnly cookie), and add rate limiting + lockout on failed attempts.
+2. **Derive `user_id` from the session**, never from a query parameter. Every route currently trusts `user_id=12345` from the client — this is OWASP A01 Broken Access Control.
+3. **Lock down CORS** in [app/main.py](app/main.py) to an explicit origin allow-list; no wildcard with credentials.
+4. **Validate & rate-limit** `/api/chat/stream` (message length cap, per-user request budget) to prevent cost-drain abuse.
+5. **Secrets** — confirm `.env` is gitignored (it is) and that no API key is ever logged. Audit the `logger.info` calls that echo prompt content.
+6. **Web Push** — validate subscription payload shape before storing; prune subscriptions that return `410 Gone`.
+7. **Dependency audit** — `npm audit` flagged an outdated transitive `glob@10.5.0`; run `npm audit fix` and `pip-audit`.
+8. Replace `window.confirm` with the existing `ConfirmDialog` so destructive actions are consistent and testable.
+
+---
+
+## 9. Sequencing
+
+| Phase | Workstream | Outcome |
 |---|---|---|
-| **Remove double history** (D1) | Delete the `[RECENT CONVERSATION]` block from `generate_dynamic_prompt`; keep only the real `chat_history` messages parameter. | **~40–50 % cut** on the per-turn variable cost, with **zero** information loss. Do this first. |
-| **Stop deleting messages** (D2) | `delete_old_messages` → `UPDATE chat_messages SET archived = 1`. | Restores recoverable context. |
-| **Token-aware history window** | New `select_history(session_hash, token_budget)`: walk backwards from newest, accumulate until budget. Use `litellm.token_counter` (already a dependency). Default budget `HISTORY_TOKEN_BUDGET = 2500` (≈ 30–40 turns, vs. today's blind 10). Raise it freely — it is a knob, not a limit. | Better recall **at similar or lower** total cost, because D1's savings pay for it. |
-| **Make the prefix actually static** (D3) | Move `[TEMPORAL]`, `[ACCOUNTABILITY STATE]`, protocol, cognitive state, directives **below** a `=== VOLATILE ===` marker. Identity/profile/style stay above and never change within a day. | Real provider prefix-cache hits on the ~1 200-token identity block. |
-| **Prose → structured** | Accountability facts move from paragraphs to the terse packet. | ~600–900 tokens → ~400, and more reliable parsing by the model. |
-| **Cap semantic recall** | `retrieve_relevant_context(k=3)` → keep `k=3` but drop results below a similarity floor and truncate each to 240 chars. | Removes low-value noise. |
-| **Skip the analyzer call more often** | Extend the `MAX_SIMPLE_WORDS = 6` fast path with a deterministic protocol decision (§8.3); only call the LLM analyzer when the message is ≥ 7 words *and* emotionally ambiguous. | Removes one LLM round-trip on many turns. |
+| **1 — Unblock** | D1, D2, A1 | Chat works. All dialogs open. *(Smallest possible change set with the biggest effect — `import re` + one CSS block.)* |
+| **2 — Stabilise** | A2–A7, D3–D9, F1, F2 | Portal + focus trap, streaming contract tests, green suite |
+| **3 — Polish** | B (all), C (all), F3, F4 | Focus Profile redesigned, header restructured, CI green |
+| **4 — Build** | E1, E2, E3 | Check-in data model, API, escalation scheduler |
+| **5 — Surface** | E4, E7 | Ticker UI, close-out ritual, notification actions |
+| **6 — Intelligence** | E5, E6 | Richer state packet, prompt rules, pattern detection, weekly review |
+| **7 — Harden** | G | Real auth, CORS, rate limiting |
 
-**Guardrail — detect waste, not volume.** `tests/test_token_budget.py` asserts:
-1. **No duplication** — no block of ≥ 40 characters appears twice in the assembled prompt. *(hard fail)*
-2. **Cache stability** — everything above `=== VOLATILE` is byte-identical across two builds an hour apart. *(hard fail)*
-3. **Budget attribution** — the composition is logged per section (`identity`, `packet`, `semantic`, `history`, `volatile`) so growth is always traceable to a section. *(informational)*
-4. **Soft regression alarm** — the fixture's total is compared against `docs/token_baseline.json`; a **> 40 % jump** fails the test **with a message telling you to accept the new baseline if it was intentional**. This flags accidental bloat without ever blocking a deliberate increase.
+Phase 1 is small enough to ship on its own and immediately resolves 6 of your 8 complaints.
 
 ---
 
-## 10. Notifications & Background Jobs
+## 10. Acceptance Criteria
 
-**New scheduler:** `app/scheduler/accountability_scheduler.py` (same `asyncio` loop shape as the existing five). Interval **300 s**.
-
-Per tick, per user:
-1. `materialize_day(user_id, accountability_day(now))`
-2. `close_expired_instances(user_id, now)` — only past the **02:00 rollover** → `missed` / `unknown`
-3. `state = compute_state(user_id)`
-4. `events = detect_events(user_id, state)` → `persist_events`
-5. `dispatch(events)`
-6. once per day, refresh the derived focus-profile metrics (P12)
-
-**Dispatch policy** — this is where token spend is controlled:
-
-| Severity | Action | LLM? |
-|---|---|---|
-| 3 (info) — `due_today`, `streak_milestone` | Templated push only | ❌ No |
-| 2 (normal) — `deadline_approaching`, `overdue_instance`, `repeated_skip` | Templated push, escalate on 2nd occurrence | ❌ No |
-| 1 (critical) — `repeated_miss`, `goal_stalled`, `no_checkin`, `streak_broken` | Generate a mentor message via LLM using *packet + event only*, write to `main_chat_{user_id}`, push | ✅ Yes |
-
-**Rate limiting:** at most `ACC_MAX_PROACTIVE_PER_DAY` (default 3) dispatches/day/user; none during `ACC_QUIET_HOURS`; suppressed events are marked `status='suppressed'`, not dropped.
-
-**Reuse existing delivery:** `task_service.get_push_subscriptions(user_id)` + `pywebpush.webpush`. Extend the payload with `{"tag": event_type}` so the service worker collapses duplicates — [frontend/public/sw.js](frontend/public/sw.js) already forwards `event.data.json()` to `showNotification`.
-
-**Existing schedulers to adjust:**
-- `task_scheduler.py` — **stop** setting `is_completed=1`; set `notified_at` + `status='awaiting_confirmation'` instead (**D4**).
-- `proactive_intervention_scheduler.py` — hand `no_checkin` / anti-ghosting over to the new scheduler to avoid double-nudging; keep the daily briefing but feed it the packet.
+- [ ] Sending a message returns a complete reply; the reply survives a page reload; zero "Sorry, I lost my connection" bubbles across 20 consecutive sends.
+- [ ] A mid-stream failure preserves the partial text and offers Retry — it never deletes what was already shown.
+- [ ] Settings & Memory, Focus Profile Setup, Scheduled Check-ins, Lock App / Passcode, and the sidebar calendar icon all open on desktop **and** mobile.
+- [ ] Escape closes every dialog; focus returns to the trigger; Tab is trapped inside.
+- [ ] Focus Profile Setup renders correctly on all 5 steps and is fully keyboard operable.
+- [ ] The chat header shows a single Temporary Chat toggle; the 3-dots menu is gone; the sidebar has no Temporary Chat button.
+- [ ] The Today tab shows a live clock, a countdown to the day's close, and a progress ring.
+- [ ] Marking an item done updates optimistically and increments the streak exactly once.
+- [ ] Missing the check-in produces tiered nudges and, at 02:00, an auto-close that resets the streak.
+- [ ] The mentor's first sentence acknowledges any overdue item before anything else.
+- [ ] A Sunday weekly review is generated with a concrete adjustment for the coming week.
+- [ ] `pytest` → 0 failed. `npm run test` → 0 failed. `tsc -b --noEmit` → clean. `npm run lint` → 0 errors.
+- [ ] The `css-contract` test proves no component references an undefined CSS class.
 
 ---
 
-## 11. Files Likely to Change
+## 11. Risks & Mitigations
 
-**New**
-
-| File | Purpose |
+| Risk | Mitigation |
 |---|---|
-| `app/accountability/__init__.py` | package |
-| `app/accountability/models.py` | dataclasses + status enums |
-| `app/accountability/store.py` | all SQL for the 3 new tables |
-| `app/accountability/schedule.py` | `schedule_json` DSL → "does it fire on this date?" |
-| `app/accountability/tracker.py` | materialise / day view / record / close |
-| `app/accountability/engine.py` | `compute_state` |
-| `app/accountability/events.py` | detect / persist / dispatch-queue |
-| `app/accountability/context_packet.py` | `build_state_packet` |
-| `app/accountability/profile_metrics.py` | deterministic focus-profile metrics (P12) |
-| `app/accountability/cron_migration.py` | one-shot `cron_expression` → `schedule_json` (P1) |
-| `app/routers/tracker_router.py` | `/api/tracker/*` |
-| `app/scheduler/accountability_scheduler.py` | the 300 s loop |
-| `app/utils/tokens.py` | `count_tokens` wrapper |
-| `docs/token_baseline.json` | soft token-regression baseline |
-| `tests/test_schedule.py`, `test_tracker.py`, `test_engine.py`, `test_events.py`, `test_context_packet.py`, `test_token_budget.py`, `test_message_actions.py`, `test_profile_metrics.py` | |
+| Nudges feel like nagging | Hard cap 3/day; acknowledgement cancels the ladder; "pause accountability" toggle in Settings; tone rules in the prompt |
+| Quiet-hours bypass wakes the user | Only tier ≥ 3, only when explicitly enabled, never after `CHECKIN_HARD_DEADLINE` |
+| Larger state packet blows the token budget | `test_token_budget.py` already guards this; re-baseline `docs/token_baseline.json` deliberately, not accidentally |
+| Web Push unreliable on iOS Safari | In-app blocking card is the primary channel; push is an enhancement, not a dependency |
+| SQLite write contention from a 60s scheduler + chat writes | Enable WAL mode; keep scheduler transactions short; move blocking writes to `asyncio.to_thread` |
+| New tables break existing installs | All additive `CREATE TABLE IF NOT EXISTS`; no column drops; back up via the existing [scripts/backup_db.py](scripts/backup_db.py) before Phase 4 |
+| Removing the 3-dots orphans a feature | Audit first: Settings, Settings & Memory, Cognitive Mirror, Scheduled Check-ins all remain reachable from the sidebar account menu and `Ctrl+K` |
 
-**Modified**
+---
+
+## Appendix A — File Change Map
+
+### Backend
 
 | File | Change |
 |---|---|
-| [app/memory/memory_manager.py](app/memory/memory_manager.py) | new tables in `_init_db()`, `_safe_add_column` helper, `delete_old_messages` → archive, `select_history`, **`get_session_history` returns `id`**, **`update_message_status` keyed by `message_id`** |
-| [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py) | remove duplicate history, add `=== VOLATILE ===` split, inject packet, accountability rules |
-| [app/memory/memory_retriever.py](app/memory/memory_retriever.py) | drop tasks/goals prose, fix `"current"` bug, fix `%` bug |
-| [app/main.py](app/main.py) | mount `tracker_router`, start new scheduler, token-aware history, pass packet, `/api/messages/status` by id, parse `[CONFIRM_DONE]` |
-| [app/config/settings.py](app/config/settings.py) | `ACC_*` + `HISTORY_TOKEN_BUDGET` + feature flags |
-| [app/scheduler/task_scheduler.py](app/scheduler/task_scheduler.py) | stop false completion |
-| [app/scheduler/summarization_scheduler.py](app/scheduler/summarization_scheduler.py) | archive instead of delete |
-| [app/services/cognitive_analyzer.py](app/services/cognitive_analyzer.py) | rule-first protocol |
-| [app/services/reflection_agent.py](app/services/reflection_agent.py) | reflection prompt emits the fields the profile actually stores (P12) |
-| [app/routers/mentor_authority_router.py](app/routers/mentor_authority_router.py) | directives create a `commitment` |
-| [frontend/src/types/index.ts](frontend/src/types/index.ts) | add `id` to `Message`, tracker types (**types only — no UI work**) |
-| [frontend/src/App.tsx](frontend/src/App.tsx) | **P11 only:** send `message_id` instead of `message_index`, check the response |
+| [app/main.py](app/main.py) | 🔴 `import re`; guard the post-stream block; `to_thread` the blocking calls; `[STREAM_END]` sentinel; fix `suggested_bridge` overwrite; register `checkin_router` + `checkin_scheduler`; tighten CORS |
+| [app/services/gemini_service.py](app/services/gemini_service.py) | No-replay fallback (`emitted_any`), per-model timeout |
+| [app/services/openrouter_service.py](app/services/openrouter_service.py) · [app/services/ollama_service.py](app/services/ollama_service.py) | Same fallback fix |
+| [app/config/settings.py](app/config/settings.py) | Prune fake model IDs; add `CHECKIN_*` / `TICKER_*` settings |
+| [app/memory/memory_manager.py](app/memory/memory_manager.py) | 3 new tables + accessors; WAL mode |
+| [app/memory/vector_store.py](app/memory/vector_store.py) | Lazy embedding init; migrate to `langchain-huggingface` |
+| `app/routers/checkin_router.py` | **NEW** — `/api/checkin/*` |
+| `app/services/checkin_service.py` | **NEW** — check-in domain logic |
+| `app/scheduler/checkin_scheduler.py` | **NEW** — 60s escalation ladder |
+| `app/services/weekly_review_service.py` | **NEW** — Sunday review |
+| [app/accountability/context_packet.py](app/accountability/context_packet.py) | Add check-in / trend / blocker lines |
+| [app/accountability/engine.py](app/accountability/engine.py) | Add `checkin` section to `AccountabilityState` |
+| [app/prompts/mentor_prompt.py](app/prompts/mentor_prompt.py) | Mandatory-acknowledgement rule |
+| [app/services/reflection_agent.py](app/services/reflection_agent.py) | Weekly pattern extraction into `user_memories` |
+| [app/routers/tracker_router.py](app/routers/tracker_router.py) | Include check-in status in `/day` |
+
+### Frontend
+
+| File | Change |
+|---|---|
+| [frontend/src/styles/modal.css](frontend/src/styles/modal.css) | 🔴 Add `.modal-backdrop-scrim` / `.modal-container` / `.modal--*`; add the 10 missing `audit-*` wizard classes |
+| [frontend/src/styles/forms.css](frontend/src/styles/forms.css) | Remove duplicate `.custom-input-group` |
+| [frontend/src/styles/responsive.css](frontend/src/styles/responsive.css) | Mobile full-screen sheet for `.modal-container` |
+| [frontend/src/styles/header.css](frontend/src/styles/header.css) | `.temp-chat-toggle-btn` states |
+| [frontend/src/styles/sidebar.css](frontend/src/styles/sidebar.css) | Remove `.temp-chat-btn`; full-width `.new-chat-btn` |
+| [frontend/src/styles/calendar.css](frontend/src/styles/calendar.css) | Ticker, progress ring, close-out card, tab styles |
+| [frontend/src/components/ui/Modal.tsx](frontend/src/components/ui/Modal.tsx) | Portal, focus trap, refcounted scroll lock |
+| [frontend/src/components/layout/ChatHeader.tsx](frontend/src/components/layout/ChatHeader.tsx) | 🟡 Remove overflow menu; add Temporary Chat toggle |
+| [frontend/src/components/layout/Sidebar.tsx](frontend/src/components/layout/Sidebar.tsx) | Remove Temporary Chat button |
+| [frontend/src/components/LifeAuditWizard.tsx](frontend/src/components/LifeAuditWizard.tsx) | a11y roles, sticky header/footer, error banner, validation |
+| [frontend/src/components/Calendar.tsx](frontend/src/components/Calendar.tsx) | Today tab, ticker, ring, close-out card; fix lint |
+| [frontend/src/components/settings/SettingsDialog.tsx](frontend/src/components/settings/SettingsDialog.tsx) | Fix `set-state-in-effect` |
+| [frontend/src/components/settings/sections/PersonalizationSection.tsx](frontend/src/components/settings/sections/PersonalizationSection.tsx) | Fix `set-state-in-effect` |
+| [frontend/src/components/settings/sections/NotificationsSection.tsx](frontend/src/components/settings/sections/NotificationsSection.tsx) | Permission state, Test notification, pause-accountability toggle |
+| [frontend/src/App.tsx](frontend/src/App.tsx) | Partial-reply preservation; `retries: 0` on stream; `DailyCheckinCard`; drop `onOpenPasscodeModal` |
+| [frontend/src/utils/apiClient.ts](frontend/src/utils/apiClient.ts) | Refuse to retry non-idempotent methods |
+| `frontend/src/hooks/useTicker.ts` | **NEW** — 1s tick, visibility-aware |
+| `frontend/src/hooks/useScrollLock.ts` | **NEW** — refcounted body scroll lock |
+| `frontend/src/components/DailyCheckinCard.tsx` | **NEW** — blocking in-chat check-in |
+| [frontend/public/sw.js](frontend/public/sw.js) | Notification actions (`Mark done`, `Open check-in`) |
 
 ---
 
-# PHASES
-
-> Each phase below is self-contained. Read *Do*, *Contract*, *Acceptance*, *Test*, then implement. Stop at the end of the phase and update §0.
-
----
-
-## ☑ P0 — Baseline, DB backup & test harness
-
-**Why:** every later phase mutates a live SQLite file with real user data. Get a safety net first.
-
-**Do**
-1. Add `scripts/backup_db.py` — copies `app/db/memories.db` to `app/db/backups/memories_<UTC timestamp>.db` using `sqlite3.Connection.backup()` (safe while the app runs). Print the path.
-2. Run it once. Confirm the backup file exists and is non-zero.
-3. In [tests/conftest.py](tests/conftest.py), add a `temp_db` fixture: `tmp_path / "test.db"`, instantiate `MemoryManager(db_path=str(...))` so `_init_db()` builds a fresh schema, yield it. Add a `frozen_now` fixture returning a fixed IST `datetime(2026, 8, 25, 9, 0)`.
-4. Add `requirements-dev.txt` entry for `freezegun` **only if** it is not already present — otherwise pass `now_ist` explicitly everywhere and skip the dep.
-5. **Record the token baseline.** Write `docs/token_baseline.json` containing the current assembled-prompt token count for a standard fixture user. This is the reference for the §9 soft regression alarm. Format: `{"standard_fixture_tokens": 3820, "recorded": "2026-08-25", "note": "pre-P8 baseline"}`.
-6. Run `python -m pytest -q`.
-
-**Acceptance**
-- `python -m pytest -q` passes with the same or greater test count than before.
-- A backup file exists under `app/db/backups/`.
-- The `temp_db` fixture creates a DB with the existing tables and never touches `app/db/memories.db`.
-- `docs/token_baseline.json` exists with a non-zero count.
-
-**Test:** `tests/test_conftest_fixtures.py::test_temp_db_is_isolated` — asserts `memory_manager.db_path != "app/db/memories.db"` and that `chat_sessions` exists.
-
-**Rollback:** delete the new files.
-
----
-
-## ☑ P1 — Schema + safe migrations (incl. cron → commitments)
-
-**Why:** everything else needs the tables.
-
-**Do**
-1. In [app/memory/memory_manager.py](app/memory/memory_manager.py), add a private helper next to `_init_db`:
-   ```python
-   def _safe_add_column(self, conn, table: str, column: str, ddl: str):
-       try:
-           conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-       except sqlite3.OperationalError:
-           pass  # column already exists
-   ```
-   Replace the existing ad-hoc `try/except` ALTER blocks with calls to it (behaviour-preserving cleanup).
-2. Add the three `CREATE TABLE IF NOT EXISTS` statements from §5.1–5.3 plus their indexes, inside `_init_db()`.
-3. Add the additive columns from §5.4 via `_safe_add_column`.
-4. Add a one-time backfill, guarded so it runs at most once (write a row into `user_profiles` or a tiny `schema_meta` table):
-   - `user_goals.progress_pct = CAST(ROUND(progress * 100) AS INTEGER)` **where** `progress <= 1.0`, else `CAST(progress AS INTEGER)`.
-   - `user_goals.last_activity_at = COALESCE(updated_at, created_at)`.
-   - `scheduled_tasks.status = CASE WHEN is_completed = 1 THEN 'done' ELSE 'pending' END`.
-5. **Cron migration (decision Q6).** Create `app/accountability/cron_migration.py`:
-   ```python
-   def cron_to_schedule(expr: str) -> tuple[dict, str] | None:
-       """5-field cron 'm h dom mon dow' -> ({schedule_json}, 'HH:MM').
-          Returns None if the expression cannot be represented."""
-
-   def migrate_cron_tasks(user_id: int | None = None, dry_run: bool = False) -> dict:
-       """For every scheduled_tasks row with a non-empty cron_expression and a
-          NULL migrated_commitment_id: create a commitment, then stamp
-          migrated_commitment_id so it is never migrated twice.
-          Returns {'migrated': n, 'skipped': n, 'unparseable': [...]}"""
-   ```
-   Mapping rules (no `croniter` dependency — hand-parse the 5 fields):
-
-   | cron pattern | → `schedule_json` |
-   |---|---|
-   | `m h * * *` | `{"freq":"daily"}` |
-   | `m h * * 1-5` | `{"freq":"weekdays"}` |
-   | `m h * * 1,3,5` | `{"freq":"weekly","days":[0,2,4]}` |
-   | `m h D * *` | `{"freq":"monthly","day_of_month":D}` |
-   | anything else | unparseable → leave the task untouched, log it, list it in the report |
-
-   **Day-of-week conversion is the trap:** cron uses `0`=Sunday, our DSL uses `0`=Monday. Convert with `(cron_dow + 6) % 7`. Write a test for exactly this.
-   `time_of_day = f"{int(h):02d}:{int(m):02d}"`. Ranges/steps (`*/2`, `1-5` outside the weekday case) count as unparseable — do not guess.
-   The migrated commitment gets `kind='habit'`, `source='user'`, `start_date=today`, `title`/`description` copied from the task.
-   Run it once from `_init_db()` behind the same one-time guard, and expose it as `python -m app.accountability.cron_migration --dry-run` for inspection first.
-
-**Contract:** existing reads must be unaffected. Do **not** drop or rename any column. The original `scheduled_tasks` rows are **kept** — migration is additive, never destructive.
-
-**Acceptance**
-- Starting the app twice in a row produces no errors, no duplicate tables, and **no duplicate commitments** from the migration.
-- `PRAGMA table_info(commitments)` returns all 20 columns.
-- `progress_pct` is `0–100` for every existing goal.
-- `--dry-run` prints a report and writes nothing.
-- All P0 tests still pass.
-
-**Test:** `tests/test_migrations.py` — build a `temp_db`, insert a legacy goal with `progress=0.5`, re-run `_init_db()`, assert `progress_pct == 50` and that a second `_init_db()` call is a no-op. Plus `tests/test_cron_migration.py` — one case per cron pattern in the table above, the Sunday→Monday index conversion, an unparseable expression, and double-run idempotency. ~10 tests.
-
-**Rollback:** restore the P0 backup.
-
----
-
-## ☑ P2 — Accountability store (repository layer)
-
-**Why:** isolate SQL so later phases contain zero raw queries.
-
-**Do**
-1. Create `app/accountability/__init__.py`.
-2. Create `app/accountability/models.py`:
-   ```python
-   class InstanceStatus(str, Enum):
-       PENDING = "pending"; DONE = "done"; SKIPPED = "skipped"
-       MISSED = "missed";  UNKNOWN = "unknown"
-
-   class CommitmentKind(str, Enum):
-       HABIT = "habit"; TASK = "task"; DIRECTIVE = "directive"
-
-   @dataclass
-   class Commitment: ...
-   @dataclass
-   class CommitmentInstance: ...
-   @dataclass
-   class AccountabilityState: ...   # fields exactly as in §7
-   ```
-3. Create `app/accountability/store.py` — mirror `MemoryManager`'s connection style (`DB_PATH = "app/db/memories.db"`, module-level default, every function takes an optional `db_path`). Functions:
-   ```
-   create_commitment(...) -> int
-   update_commitment(commitment_id, **fields) -> None
-   get_commitment(commitment_id) -> dict | None
-   list_active_commitments(user_id) -> list[dict]
-   deactivate_commitment(commitment_id) -> None
-
-   upsert_instance(commitment_id, user_id, due_date, due_time) -> int   # INSERT OR IGNORE
-   get_instance(instance_id) -> dict | None
-   list_instances(user_id, start_date, end_date, statuses=None) -> list[dict]
-   set_instance_status(instance_id, status, note, recorded_by, completed_at) -> None
-   mark_instance_notified(instance_id) -> None
-
-   insert_events(user_id, events) -> int     # INSERT OR IGNORE on dedupe_key
-   list_events(user_id, status='new', limit=20) -> list[dict]
-   set_events_status(event_ids, status) -> None
-   count_dispatched_today(user_id) -> int
-   ```
-
-**Contract:** no LLM imports, no `app.main` import, no scheduler import. `store.py` depends only on `sqlite3`, `json`, `datetime`, `app.utils.logger`.
-
-**Acceptance**
-- `python -c "import app.accountability.store"` succeeds.
-- Every function has a type hint and wraps SQL in `try/except` + `logger.error`, matching existing style.
-- `upsert_instance` called twice with identical args creates exactly one row.
-
-**Test:** `tests/test_store.py` — 8 tests covering create/read/update/list for each table, the `INSERT OR IGNORE` idempotency of `upsert_instance`, and `dedupe_key` uniqueness for events.
-
----
-
-## ☑ P3 — Daily tracker
-
-**Do**
-1. Create `app/accountability/schedule.py`:
-   ```python
-   def fires_on(schedule_json: str, day: date, start_date: date,
-                end_date: date | None) -> bool
-   def next_occurrence(schedule_json: str, after: date, ...) -> date | None
-   ```
-   Implement the six `freq` values from §5.1. `n_per_week` → `fires_on` returns `False` (those instances are created on demand, not pre-materialised). Unknown `freq` → `False` + `logger.warning`.
-2. Create `app/accountability/tracker.py` with the five functions from §6, including `accountability_day()`.
-3. `record_status` must:
-   - reject a status not in `{done, skipped, missed, pending}` with `ValueError`;
-   - refuse `recorded_by='system'` for `done` (log + raise) — enforces requirement #7;
-   - refuse `status='skipped'` unless `skip_confirmed=True` **and** `skip_reason` is non-empty (§6.1);
-   - recompute streaks per the §6 rule;
-   - be idempotent (recording `done` twice must not double-count the streak — compare against `last_completed_on`).
-4. Add `get_skip_intent(instance_id) -> dict` returning the §6.1 friction payload. Pure DB reads, no LLM.
-5. `close_expired_instances` decides `missed` vs `unknown` purely on `notified_at IS NULL`, and only acts on instances whose accountability day has passed the **02:00 rollover**.
-6. `accountability_day()` is the single source of truth for "what day is it". Every other module calls it — never `date.today()`.
-
-**Acceptance**
-- `fires_on('{"freq":"weekly","days":[0,2,4]}', ...)` is `True` for a Monday/Wednesday/Friday and `False` otherwise (`0`=Monday).
-- `accountability_day(datetime(2026,8,26,1,30))` returns `'2026-08-25'`; at `02:00` it returns `'2026-08-26'`.
-- An instance completed at 01:30 AM counts for the previous day.
-- `materialize_day` run twice for the same day creates rows only once.
-- `record_status(status='skipped')` without confirmation raises; with `skip_confirmed=True` and a reason it succeeds and leaves `current_streak` unchanged.
-- Marking `done` → `skipped` → `done` leaves `current_streak` correct, not inflated.
-
-**Test:** `tests/test_schedule.py` (~10 cases, one per `freq` incl. boundaries at `start_date`/`end_date`) and `tests/test_tracker.py` (~14 cases: materialise idempotency, each status transition, the 02:00 rollover boundary in both directions, streak increment/break/freeze, `unknown` vs `missed`, the `system`-cannot-mark-done rule, the skip-confirmation requirement).
-
----
-
-## ☑ P4 — Tracker API + status recording
-
-**Do**
-1. Create `app/routers/tracker_router.py`, `APIRouter(prefix="/api/tracker", tags=["tracker"])`:
-
-   | Method | Path | Body / Query | Returns |
-   |---|---|---|---|
-   | GET | `/day` | `user_id`, `date?` (default `accountability_day()`) | `get_day_view(...)` |
-   | GET | `/week` | `user_id`, `start?` | 7 × day counts, for a heatmap |
-   | POST | `/instances/{instance_id}/skip-intent` | — | friction payload (§6.1), **writes nothing** |
-   | POST | `/instances/{instance_id}/status` | `{status, note?, skip_reason?, confirmed?}` | updated instance |
-   | GET | `/commitments` | `user_id`, `include_inactive?` | list |
-   | POST | `/commitments` | `{user_id,title,kind,schedule_json,time_of_day?,goal_id?,deadline_date?,priority?}` | `{id}` |
-   | PUT | `/commitments/{id}` | partial | `{status:"ok"}` |
-   | DELETE | `/commitments/{id}` | — | soft-deactivate, **never** hard delete |
-   | GET | `/state` | `user_id` | `AccountabilityState` as JSON (stub until P5) |
-
-2. Pydantic request models mirroring the existing routers' style.
-3. `POST /instances/{id}/status` forces `recorded_by="user"`. There is no API path that lets a client or the LLM mark something `done` on the user's behalf.
-4. `status="skipped"` requires `confirmed=true` **and** a non-empty `skip_reason`; otherwise return **409** with the `skip-intent` payload in the body, so a caller that skipped the friction step gets told exactly what to show.
-5. Mount in [app/main.py](app/main.py) next to the other `include_router` calls.
-6. Add the request/response types to [frontend/src/types/index.ts](frontend/src/types/index.ts). **No UI work — backend only (decision Q7).**
-
-**Acceptance**
-- `uvicorn app.main:app` starts; `/docs` lists all 9 endpoints.
-- `POST /api/tracker/instances/1/status {"status":"done"}` flips the row and bumps the streak.
-- `{"status":"skipped"}` without `confirmed` → 409 + friction payload; with `confirmed` + reason → 200 and the streak is unchanged.
-- Invalid status → HTTP 422 or 400 with a clear message, never a 500.
-
-**Test:** `tests/test_tracker_router.py` using `fastapi.testclient.TestClient` against a `temp_db`-patched app — happy path per endpoint, the 409 skip-without-confirmation case, and 3 validation-failure cases.
-
----
-
-## ☑ P5 — Accountability engine
-
-**Do**
-1. Create `app/accountability/engine.py` with `compute_state(user_id, now_ist=None) -> AccountabilityState`.
-2. Add the `ACC_*` settings from §7 to [app/config/settings.py](app/config/settings.py).
-3. Implement each field with a single indexed query; **no LLM, no network, no `import app.services`.**
-4. `compliance_7d = done / (done + missed)` over the last 7 days; `skipped` and `unknown` are excluded from **both** numerator and denominator. If the denominator is 0, return `None` (not `1.0` — absence of data is not success).
-5. `last_checkin_hours` — read the newest `chat_messages.created_at` where `role='user'` for the user's sessions. **This also fixes D6**: expose it as `store.get_last_user_message_at(user_id)` and have [app/memory/memory_retriever.py](app/memory/memory_retriever.py) call it instead of `get_session_history("current", limit=2)`.
-
-**Acceptance**
-- `compute_state` on an empty DB returns a fully-populated state with empty lists and `compliance_7d is None` — no exceptions.
-- `grep -n "llm\|litellm\|router" app/accountability/engine.py` returns nothing.
-- Runs in < 50 ms on a DB with 1 000 instances.
-
-**Test:** `tests/test_engine.py` — seed a `temp_db` with a deterministic 14-day fixture, then assert exact values for `due_today`, `missed_yesterday`, `repeated_failures`, `compliance_7d`, `upcoming_deadlines`, `stalled_goals`, and the `compliance_7d is None` empty case. ~12 tests.
-
----
-
-## ☑ P6 — Event detection + dedup
-
-**Do**
-1. Create `app/accountability/events.py` with the four functions from §7.
-2. Implement one small pure function per event type: `_detect_repeated_miss(state) -> list[dict]`, etc. Each returns dicts of shape `{event_type, severity, subject_type, subject_id, payload, dedupe_key}`.
-3. `persist_events` → `store.insert_events` (`INSERT OR IGNORE`). Log how many were new vs. deduped.
-4. Do **not** send anything here. Detection and dispatch are separate (dispatch is P9).
-
-**Acceptance**
-- Running `detect_events` → `persist_events` three times in a row inserts rows only on the first call.
-- Every event type from §5.3 has a detector and at least one test.
-- `severity` matches the dispatch table in §10.
-
-**Test:** `tests/test_events.py` — one test per event type asserting it fires exactly at the threshold and not one below it (e.g. 2 misses → no event, 3 misses → event), plus a dedup test. ~13 tests.
-
----
-
-## ☑ P7 — Compact state packet + token accounting
-
-**Do**
-1. Create `app/accountability/context_packet.py` with `build_state_packet(user_id, state, max_tokens=450) -> str` producing exactly the §8.1 shape.
-2. Add `app/utils/tokens.py`:
-   ```python
-   def count_tokens(text: str, model: str | None = None) -> int
-   def section_report(sections: dict[str, str]) -> dict[str, int]
-   ```
-   `count_tokens` wraps `litellm.token_counter` (already installed) in `try/except` and falls back to `len(text) // 4`. `section_report` returns a per-section token map for the §9 attribution log.
-3. Implement the degradation ladder from §8.1. Never truncate mid-line — drop whole sections.
-4. Add `HISTORY_TOKEN_BUDGET: int = 2500` and `STATE_PACKET_TOKEN_BUDGET: int = 450` to settings. These are **knobs, not caps** — raising them is a supported action.
-5. Omit empty sections entirely — never emit `MISSED YESTERDAY: none`.
-
-**Acceptance**
-- A packet built from a heavy fixture (20 commitments, 8 goals) is ≤ `STATE_PACKET_TOKEN_BUDGET`.
-- An empty state yields a 2-line packet, not an empty string.
-- `UNVERIFIED:` appears whenever any instance has status `unknown`; `SKIPPED TODAY:` shows the frozen streak value.
-- `section_report` sums to the same total as `count_tokens` on the joined text (±2 %).
-
-**Test:** `tests/test_context_packet.py` — packet budget under light/medium/heavy fixtures, degradation order, `unknown` surfacing, skip rendering, and empty-section omission. ~9 tests.
-
----
-
-## ☑ P8 — Prompt/context refactor (the token-quality fix)
-
-**Why:** this phase alone should recover the lost output quality **and** reduce cost. Do the sub-steps in order and measure after each.
-
-**Do**
-1. **Remove the duplicate history (D1).** Delete the `if per_chat_history:` `[RECENT CONVERSATION]` block from [app/prompts/dynamic_prompt.py](app/prompts/dynamic_prompt.py). The `chat_history` argument passed to `llm_router.get_response_stream` in [app/main.py](app/main.py) already delivers those turns as real messages. Keep the `per_chat_history` parameter in the signature (unused) so nothing breaks, or remove it from both call sites — but not one of them.
-2. **Stop deleting messages (D2).** In [app/memory/memory_manager.py](app/memory/memory_manager.py), change `delete_old_messages` to `UPDATE chat_messages SET archived = 1 WHERE ...` and rename it `archive_old_messages` (keep a thin `delete_old_messages` alias calling it, so [app/scheduler/summarization_scheduler.py](app/scheduler/summarization_scheduler.py) keeps working). Add `archived = 0` to the `WHERE` clause of `get_session_history`.
-3. **Token-aware history.** Add `MemoryManager.select_history(session_hash, token_budget)` that walks newest → oldest, accumulating with `count_tokens`, stopping at the budget, and returns chronological order. In [app/main.py](app/main.py) replace `get_session_history(req.session_hash, limit=10)` with `select_history(req.session_hash, settings.HISTORY_TOKEN_BUDGET)`.
-4. **Fix the cache order (D3).** Restructure `generate_dynamic_prompt` into two explicit halves separated by a literal `\n=== VOLATILE CONTEXT (changes each turn) ===\n`:
-   - **Above:** `BASE_PROMPT` + accountability rules (§8.2) + audit style + life plan + cognitive profile + reflections + adaptive style + **identity memories only** (stable + pattern).
-   - **Below:** temporal context, `[ACCOUNTABILITY STATE]` packet, protocol, active directives, routine, semantic memory, web search, session summaries, cognitive state.
-5. **Slim the retriever.** In [app/memory/memory_retriever.py](app/memory/memory_retriever.py): remove the tasks/goals/summaries prose (now in the packet), **fix D6** (use `store.get_last_user_message_at`), **fix D7** (read `progress_pct`), and move `get_temporal_summary` out of this function so it can be placed in the volatile half.
-6. Wire `compute_state` + `build_state_packet` into `/stream/chat`, guarded by a new setting `ACC_ENABLED: bool = True`.
-7. Log the per-section token report (§9 guardrail 3) at INFO on every turn: `prompt tokens: identity=1180 packet=390 semantic=210 history=2100 volatile=340 total=4220`.
-
-**Acceptance**
-- No block of ≥ 40 characters appears twice in the assembled prompt.
-- **Waste is down, not volume:** the *identity + packet + semantic* portion drops ≥ 25 % vs. the P0 baseline. The total may go **up** if history recall increased — that is acceptable and expected.
-- Effective conversation recall increases from 10 messages to ≥ 25 for typical turns.
-- The per-section token line appears in the logs on every chat turn.
-- Manual smoke: send 3 chat messages, confirm the mentor references a real accountability item and does not claim anything was done that wasn't.
-
-**Test:** `tests/test_token_budget.py`
-- `test_no_duplicate_history_block` — `"[RECENT CONVERSATION]" not in prompt`.
-- `test_no_repeated_blocks` — no 40-char window occurs twice. *(hard fail)*
-- `test_static_prefix_is_stable` — build the prompt twice, 1 hour apart (injected clock); everything above `=== VOLATILE` must be byte-identical. *(hard fail)*
-- `test_history_respects_token_budget`.
-- `test_section_report_sums_to_total`.
-- `test_soft_regression_alarm` — compares against `docs/token_baseline.json`; fails only on a **> 40 %** jump, and the failure message says how to accept a new baseline. *(soft)*
-- `test_archive_not_delete` — after `archive_old_messages`, `SELECT COUNT(*)` is unchanged but `get_session_history` returns fewer rows.
-
-**Rollback:** `ACC_ENABLED=False` restores the old context path; keep the old assembly behind the flag until P10 signs off.
-
----
-
-## ☑ P9 — Proactive mentoring scheduler v2
-
-**Do**
-1. Create `app/scheduler/accountability_scheduler.py` with `start_accountability_scheduler()` returning an `asyncio.Task`, matching the shape of [app/scheduler/routine_scheduler.py](app/scheduler/routine_scheduler.py). Interval 300 s. Wrap the whole tick body in `try/except` so one bad user never kills the loop.
-2. Implement the 5-step tick from §10.
-3. Implement `dispatch(user_id, events)` with the severity table, `ACC_MAX_PROACTIVE_PER_DAY` cap, and `ACC_QUIET_HOURS` suppression. Severity-1 events call the LLM with **only** `build_state_packet(...)` + the event payload — never the conversation history.
-4. Reuse the existing push path: `task_service.get_push_subscriptions(user_id)` + `pywebpush.webpush`, adding `"tag": event_type` to the JSON payload.
-5. **Fix D4:** in [app/scheduler/task_scheduler.py](app/scheduler/task_scheduler.py), replace `update_task_status(task_id, 1)` with `mark_notified(task_id)` → sets `notified_at = now`, `status = 'awaiting_confirmation'`, leaves `is_completed = 0`.
-6. Move the anti-ghosting branch out of [app/scheduler/proactive_intervention_scheduler.py](app/scheduler/proactive_intervention_scheduler.py) — it is now the `no_checkin` event. Leave the daily briefing there but pass it the packet.
-7. Register the new scheduler in the `lifespan` handler in [app/main.py](app/main.py), including cancellation on shutdown.
-
-**Acceptance**
-- App starts, logs `Background accountability scheduler started.`, and shuts down cleanly with no `Task was destroyed but it is pending` warnings.
-- With `ACC_MAX_PROACTIVE_PER_DAY=1` and 5 critical events, exactly 1 push is sent and 4 events become `suppressed`.
-- During quiet hours, 0 pushes are sent and no events are marked `handled`.
-- A due task reminder no longer marks the task complete.
-
-**Test:** `tests/test_accountability_scheduler.py` — monkeypatch `webpush` and `llm_router` with mocks (follow the `sys.modules` faking pattern already used in [tests/test_backend.py](tests/test_backend.py)), then assert dispatch counts, rate-limit behaviour, quiet-hours suppression, and that severity-3 events never invoke the LLM mock. ~8 tests.
-
----
-
-## ☑ P10 — Reliability guardrails, flags & full test pass
-
-**Do**
-1. **Directives become commitments.** In [app/routers/mentor_authority_router.py](app/routers/mentor_authority_router.py), `create_directive` also creates a `commitment` with `kind='directive'`, `source='mentor'`, `schedule_json='{"freq":"once"}'`. `verify_directive` records the *instance* status. The mentor can propose; only the user can confirm `done`.
-2. **Rule-first protocol.** In [app/services/cognitive_analyzer.py](app/services/cognitive_analyzer.py), apply §8.3 before the LLM call; keep the LLM only for emotional intensity / mode. Extend the `MAX_SIMPLE_WORDS` fast path.
-3. **Feature flags** in [app/config/settings.py](app/config/settings.py): `ACC_ENABLED`, `ACC_PROACTIVE_ENABLED`, `ACC_PACKET_IN_PROMPT`, `ACC_LEGACY_CONTEXT_FALLBACK`. Default all `True` except the legacy fallback.
-4. **`[CONFIRM_DONE]` propose-only flow (decision Q5).** In the `/stream/chat` `event_generator`, parse `[CONFIRM_DONE]{"instance_id":N}[/CONFIRM_DONE]` out of the model output, strip it from the visible text, and emit it as a `[CONFIRM_ACTION] {...}` stream event stored on the message. Confirming it calls the normal `POST /api/tracker/instances/{id}/status` with `recorded_by='user'`. **No server-side auto-write.** Reuse the `task_proposal` persistence pattern so P11's stable-id fix covers this card too.
-5. **Assumption guard.** Add `tests/test_reliability.py` asserting that `build_state_packet` never labels an `unknown` or `pending` instance as done, and that no code path outside `tracker.record_status` writes `status='done'` — implement as a `grep`-style source scan test over `app/`, with `app/accountability/tracker.py` as the only allowed match.
-6. Remove the legacy context assembly path once the flags have been on for a full manual soak.
-7. Run the full suite + a manual end-to-end checklist:
-   - create a daily habit → appears in `/api/tracker/day`
-   - mark `done` → streak becomes 1
-   - skip → friction prompt appears, reason required, streak freezes (does not reset)
-   - ignore a day → status `missed` after the 02:00 rollover (or `unknown` if never notified)
-   - 3 misses → `repeated_miss` event → one mentor push
-   - mentor emits `[CONFIRM_DONE]` → card appears → tapping it is the only thing that writes `done`
-   - chat → mentor references the real state and does not fabricate completion
-
-**Acceptance**
-- `python -m pytest -q` fully green.
-- The identity + packet + semantic portion for the standard fixture is ≥ 25 % below the P0 baseline; no duplicated blocks remain.
-- The source scan finds exactly one writer of `status='done'`.
-- Manual checklist passes end to end.
-- §0 tracker shows 13/13 and `[████████████████████] 100%`.
-
----
-
-## ☑ P11 — Fix chat action Add/Dismiss persistence (D10)
-
-**Why:** this is the bug you reported — clicking **Add** or **Dismiss** on an AI-proposed goal/task appears to do nothing, and the card comes back. Independent of everything else; safe to do right after P0.
-
-**What is actually happening** (three stacked faults):
-1. The frontend passes a **React array index** (`message_index: index`, [frontend/src/App.tsx](frontend/src/App.tsx#L1196)). The backend indexes into **every row** of the session with no matching window ([app/memory/memory_manager.py](app/memory/memory_manager.py#L586-L595)). `/session/{hash}` loads only the last 100 ([app/main.py](app/main.py#L216)), and `delete_old_messages` prunes the DB to 10 rows while the React array still holds far more — so the index is routinely out of range or points at the **wrong message**.
-2. When it is out of range, `if 0 <= message_index < len(rows)` is simply false: the backend writes nothing and **still returns `{"status":"ok"}`**. Total silent failure.
-3. `handleApproveActionBridge` only clears the card inside `if (response.ok)` for the *goal-creation* call ([frontend/src/App.tsx](frontend/src/App.tsx#L1242)) — and `add_user_goal` de-duplicates by title, so re-proposing an existing goal can fail the card open.
-
-**Do (backend — the real fix)**
-1. In [app/memory/memory_manager.py](app/memory/memory_manager.py), add `id` to the `SELECT` in `get_session_history` and include `"id": row["id"]` in each returned dict. Do the same for any other history read used by `/session/{hash}`.
-2. Make `add_chat_message` return `cursor.lastrowid` so streamed messages carry their real id.
-3. Replace `update_message_status(session_hash, message_index, ...)` with:
-   ```python
-   def update_message_status(self, message_id: int, task_status=None,
-                             action_bridge_status=None) -> bool:
-       """Returns True only if a row was actually updated."""
-   ```
-   Use `WHERE id = ?`. Return `cursor.rowcount > 0`.
-4. **Fix the `action_bridge` dead end:** if `action_bridge` is NULL but a status was requested, write a minimal `{"status": "..."}` object rather than silently skipping — the current `if raw_bridge:` guard makes the status unrecoverable.
-5. In [app/main.py](app/main.py), change `MessageStatusUpdateRequest` to accept `message_id: Optional[int]` **and** keep `message_index: Optional[int]` for one release. Resolution order:
-   - `message_id` present → use it;
-   - else resolve `message_index` against **the same 100-row window `/session/{hash}` serves**, not the whole table.
-   Return **404** when no row matched. Never return `ok` for a no-op.
-6. Add `GET /api/messages/{message_id}` returning the stored `task_status` / `action_bridge` so a client can verify.
-
-**Do (frontend — 3 lines, the only UI change in this plan)**
-7. Add `id?: number` to `Message` in [frontend/src/types/index.ts](frontend/src/types/index.ts).
-8. In [frontend/src/App.tsx](frontend/src/App.tsx), have `updateMessageStatusOnServer` send `message_id: currentMessages[index].id` and **check `response.ok`**; on failure, revert the optimistic state change and surface a toast ([frontend/src/components/Toast.tsx](frontend/src/components/Toast.tsx) already exists).
-9. In `handleApproveActionBridge`, treat a duplicate-goal response as success — the user's intent was "add it", and it is already there.
-
-**Acceptance**
-- Clicking **Dismiss**, hard-refreshing, and reopening the session: the card stays gone.
-- Clicking **Add** on a goal that already exists: the card still clears and the goal is not duplicated.
-- Updating a non-existent `message_id` returns 404, not 200.
-- Works on a session with > 100 messages and on one that has been pruned by the summarizer.
-
-**Test:** `tests/test_message_actions.py`
-- `test_update_by_id_persists` — write then read back through `get_session_history`.
-- `test_update_unknown_id_returns_false`.
-- `test_action_bridge_status_persists_when_column_was_null`.
-- `test_index_fallback_matches_session_window` — seed 150 messages, confirm `message_index=5` resolves to the same row the client sees.
-- `test_status_survives_archiving` — archive old messages, confirm the surviving row keeps its status.
-~7 tests.
-
----
-
-## ☑ P12 — Focus profile upgrade (D11)
-
-**Why:** the Cognitive/Focus profile shows `"unclassified"` and seed numbers forever. Of its six fields, **three are never written by anything**. The fix is not a bigger LLM prompt — it is to compute what can be computed and only ask the LLM for what genuinely needs judgment.
-
-**Current state**
-
-| Field | Written today? | Used in prompt? | Fix |
-|---|---|---|---|
-| `mindset` | rarely | ✅ | keep LLM, add to the reflection output schema |
-| `coaching_strategy` | sometimes | ✅ | keep LLM |
-| `probing_questions` | sometimes | ✅ (only `[0]`) | keep LLM, rotate instead of always using index 0 |
-| `capabilities` | **never** | ❌ | **derive** friction points from tracker data; LLM for strengths |
-| `cognitive_style` | **never** | ❌ | LLM, added to the output schema; drop `abstraction_level` if it stays meaningless |
-| `life_balance` | **never** | ❌ | **derive** from per-category completion rates |
-
-**Do**
-1. Create `app/accountability/profile_metrics.py` — pure Python, no LLM:
-   ```python
-   def compute_life_balance(user_id: int, days: int = 30) -> dict[str, int]
-       """Per goal-category completion rate over `days`, scaled 0-100.
-          Categories with no data are omitted, NOT defaulted to 70."""
-
-   def compute_friction_points(user_id: int) -> list[str]
-       """Derived from repeated_failures + repeated_skip:
-          e.g. 'Morning commitments: 4 of last 6 missed'."""
-
-   def compute_consistency(user_id: int) -> dict
-       """{'best_time_of_day': '07:00', 'worst_weekday': 'Saturday',
-           'avg_streak': 6.2} - all from commitment_instances."""
-   ```
-2. Fix the reflection prompt in [app/services/reflection_agent.py](app/services/reflection_agent.py): its JSON output schema must list **every** field the profile stores. Today it asks for `coaching_strategy`, `reflection_insights`, `probing_questions`, `deduced_goals` — add `mindset`, `capabilities.strengths`, `capabilities.emerging_skills`, `cognitive_style.problem_solving_style`, `cognitive_style.motivation_profile`. A field the prompt never requests can never be populated.
-3. **Merge, never clobber.** `update_cognitive_profile` currently overwrites every column on each call, so one weak LLM response wipes good data. Change it to a field-wise merge: skip empty strings, skip empty lists, skip `"unclassified"`. Machine-derived fields (`life_balance`, `capabilities.friction_points`) are **always** written from `profile_metrics` and are never overwritten by the LLM.
-4. Add `last_derived_at` so the UI can distinguish "computed 2 h ago" from "never analysed". Nothing should render as `unclassified` when the real answer is *not enough data yet* — return `null` and let the UI say "needs a few more days".
-5. Surface the useful parts in the prompt's **static** half (P8): `mindset`, `coaching_strategy`, top 2 `friction_points`, and the 2 lowest `life_balance` categories. Rotate `probing_questions` by day index instead of always `[0]`.
-6. Recompute the derived metrics in the P9 accountability tick, not per chat turn.
-7. Add `GET /api/profile/focus` returning the merged profile plus `last_derived_at` and a `data_sufficiency` flag per field.
-
-**Acceptance**
-- After 7 days of tracker data, `life_balance` reflects real completion rates and `friction_points` is non-empty.
-- With **zero** tracker data, fields return `null` + `data_sufficiency: "insufficient"` — never fake seed numbers.
-- A reflection run that returns only `coaching_strategy` leaves every other field intact.
-- No field displayed in the UI is permanently `"unclassified"`.
-
-**Test:** `tests/test_profile_metrics.py`
-- `test_life_balance_from_completion_rates` — seeded fixture, exact expected numbers.
-- `test_empty_data_returns_null_not_defaults`.
-- `test_merge_does_not_clobber` — partial LLM response preserves existing fields.
-- `test_derived_fields_win_over_llm`.
-- `test_probing_question_rotates_by_day`.
-~8 tests.
-
----
-
-## 12. Test Summary
-
-| File | Phase | ~Tests | Covers |
-|---|---|---|---|
-| `tests/test_conftest_fixtures.py` | P0 | 2 | fixture isolation |
-| `tests/test_migrations.py` | P1 | 4 | idempotent `_init_db`, backfill correctness |
-| `tests/test_store.py` | P2 | 8 | CRUD + `INSERT OR IGNORE` idempotency |
-| `tests/test_schedule.py` | P3 | 10 | every `freq`, date boundaries |
-| `tests/test_tracker.py` | P3 | 14 | statuses, streaks, 02:00 rollover, skip confirmation |
-| `tests/test_tracker_router.py` | P4 | 12 | all endpoints, 409 skip-without-confirm, validation |
-| `tests/test_engine.py` | P5 | 12 | each state field, empty DB, `compliance_7d is None` |
-| `tests/test_events.py` | P6 | 14 | threshold-exact firing + dedup |
-| `tests/test_context_packet.py` | P7 | 9 | packet budget, degradation order, skip/unknown rendering |
-| `tests/test_token_budget.py` | P8 | 7 | no duplication, cache stability, section report, soft alarm, archive-not-delete |
-| `tests/test_accountability_scheduler.py` | P9 | 8 | dispatch, rate limit, quiet hours |
-| `tests/test_reliability.py` | P10 | 4 | no fabricated completion, single `done` writer |
-| `tests/test_cron_migration.py` | P1 | 10 | each cron pattern, Sun→Mon index shift, idempotency |
-| `tests/test_message_actions.py` | P11 | 7 | status persists by id, 404 on miss, survives archiving |
-| `tests/test_profile_metrics.py` | P12 | 8 | derived life balance, no fake defaults, merge-not-clobber |
-
-**Run:** `python -m pytest -q` (config already in [pytest.ini](pytest.ini), `asyncio_mode = auto`).
-
----
-
-## 13. Decisions (confirmed — do not re-ask)
-
-| # | Question | **Decision** |
-|---|---|---|
-| **Q1** | Does `skipped` break a streak or freeze it? | **Freeze** — and skipping must be *deliberate*. A confirm step shows the streak at stake and the recent skip count, and requires a reason before it writes. Repeated skips raise `repeated_skip` so the mentor questions the commitment, not the person. (§6.1) |
-| **Q2** | When does `pending` become `missed`? | **02:00 IST the next day**, not end of day. `ACC_DAY_ROLLOVER_HOUR = 2`. Anything logged at 01:30 AM still counts for the previous day. |
-| **Q3** | Multi-user? | **Single user.** All new tables still carry `user_id`, so multi-user stays a cheap later change. |
-| **Q4** | Max proactive messages per day? | **3**, quiet hours `22:30–07:00`. |
-| **Q5** | Can the mentor mark things done? | **Propose only.** It emits `[CONFIRM_DONE]`, the user taps to confirm. No LLM path is wired to `record_status`, and P10 proves it with a source scan. |
-| **Q6** | Migrate existing `cron_expression` tasks into `commitments`? | **Yes.** P1 ships `cron_migration.py` with a `--dry-run`. Additive — original rows are kept and stamped so they never migrate twice. |
-| **Q7** | Frontend in scope? | **Backend only.** The single exception is the 3-line `message_id` change in P11, without which the bug cannot be fully fixed. |
-| **Q8** | Retention for archived `chat_messages`? | **Keep indefinitely**; revisit if the DB exceeds ~500 MB. |
-| **Q9** | Prompt-token ceiling per turn? | **No hard ceiling.** Big turns are fine when earned. The tests block **waste** (duplicated blocks, cache-busting) and raise a *soft* alarm on a > 40 % jump vs. `docs/token_baseline.json`, which you can accept. (§9) |
-| **Q10** | Rules-first protocol selection? | **Yes** (P10). LLM only for ambiguous emotional signals. |
-
-### Added after review
-
-| # | Item | Decision |
-|---|---|---|
-| **Q11** | Add/Dismiss on chat action cards does nothing | Root-caused as **D10** — array-index vs. row-ordinal mismatch, plus a silent `200 OK` on a no-op write. Fixed in **P11** via stable message ids. |
-| **Q12** | Focus profile is weak | Root-caused as **D11** — 3 of 6 fields are never written by any code path. Fixed in **P12** by *computing* what is computable and only asking the LLM for judgment calls. |
-
----
-
-## 14. Sequencing note for the executing agent
-
-**Fast track (do these first — immediate, low-risk wins):**
-1. **P0** — backup + fixtures + token baseline.
-2. **P11** — fixes the Add/Dismiss bug. Independent of the whole rebuild.
-3. **P8 steps 1–2 only** — remove the duplicated history block and stop hard-deleting messages. Independent of the new schema, and step 2 is also what makes P11's index fallback reliable.
-
-**Main line:** P1 → P2 → P3 are strictly sequential. After P3:
-
-- **P4** (API) and **P5** (engine) can be done in either order.
-- **P6** needs P5. **P7** needs P5. **P8** (full) needs P7. **P9** needs P6.
-- **P12** needs P5 (it reads tracker data) and should land before P10's final soak.
-- **P10** is last — it removes the legacy fallback path and runs the end-to-end checklist.
-
-```mermaid
-flowchart LR
-    P0 --> P11
-    P0 --> P1 --> P2 --> P3
-    P3 --> P4
-    P3 --> P5
-    P5 --> P6 --> P9
-    P5 --> P7 --> P8
-    P5 --> P12
-    P8 --> P10
-    P9 --> P10
-    P12 --> P10
-    P11 --> P10
+## Appendix B — Verified Baseline (2026-08-26)
+
+```
+Backend   : 103 collected → 100 passed, 3 failed, 4 warnings (76.5s)
+            (collection alone: 61.3s — see F2)
+Frontend  : 17 files → 76 passed, 0 failed (128.5s)
+TypeScript: tsc -b --noEmit → clean
+ESLint    : 4 errors, 0 warnings
+```
+
+Failing backend tests:
+```
+tests/test_tracker.py::test_materialize_day_idempotent    assert 0 == 1
+tests/test_tracker.py::test_get_day_view                  assert 1 == 2
+tests/test_tracker_router.py::test_day_and_week_endpoints assert 0 == 1
 ```

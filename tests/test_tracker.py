@@ -22,8 +22,8 @@ def test_accountability_day_rollover():
 
 def test_materialize_day_idempotent(temp_db):
     """materialize_day creates instances for active commitments and is idempotent."""
-    c1 = store.create_commitment(201, "Habit Daily", schedule_json='{"freq":"daily"}', db_path=temp_db.db_path)
-    c2 = store.create_commitment(201, "Habit Inactive", schedule_json='{"freq":"daily"}', db_path=temp_db.db_path)
+    c1 = store.create_commitment(201, "Habit Daily", schedule_json='{"freq":"daily"}', start_date="2026-08-25", db_path=temp_db.db_path)
+    c2 = store.create_commitment(201, "Habit Inactive", schedule_json='{"freq":"daily"}', start_date="2026-08-25", db_path=temp_db.db_path)
     store.deactivate_commitment(c2, db_path=temp_db.db_path)
 
     # First call materializes 1 active instance
@@ -40,8 +40,8 @@ def test_materialize_day_idempotent(temp_db):
 
 def test_get_day_view(temp_db):
     """get_day_view returns formatted items, counts, and completion rate."""
-    c1 = store.create_commitment(202, "Morning Run", time_of_day="07:00", db_path=temp_db.db_path)
-    c2 = store.create_commitment(202, "Evening Read", time_of_day="21:00", db_path=temp_db.db_path)
+    c1 = store.create_commitment(202, "Morning Run", time_of_day="07:00", start_date="2026-08-25", db_path=temp_db.db_path)
+    c2 = store.create_commitment(202, "Evening Read", time_of_day="21:00", start_date="2026-08-25", db_path=temp_db.db_path)
 
     # Mark c1 as done
     inst1_id = store.upsert_instance(c1, 202, "2026-08-25", "07:00", db_path=temp_db.db_path)

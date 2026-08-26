@@ -63,7 +63,7 @@ def test_commitment_crud_endpoints(client, temp_db):
 
 def test_day_and_week_endpoints(client, temp_db):
     """Test GET /api/tracker/day and GET /api/tracker/week."""
-    c_id = store.create_commitment(302, "Hydrate 3L", schedule_json='{"freq":"daily"}', db_path=temp_db.db_path)
+    c_id = store.create_commitment(302, "Hydrate 3L", schedule_json='{"freq":"daily"}', start_date="2026-08-20", db_path=temp_db.db_path)
 
     # GET /api/tracker/day
     day_res = client.get("/api/tracker/day", params={"user_id": 302, "date": "2026-08-25"})

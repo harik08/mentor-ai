@@ -72,3 +72,12 @@ def frozen_now():
     2026-08-25 09:00:00.
     """
     return datetime(2026, 8, 25, 9, 0)
+
+
+@pytest.fixture
+def frozen_today():
+    """
+    Returns a fixed date for predictable date testing: 2026-08-25.
+    """
+    return datetime(2026, 8, 25).date()
+

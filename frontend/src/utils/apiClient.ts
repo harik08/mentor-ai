@@ -13,6 +13,7 @@ export class ApiError extends Error {
 export interface RetryOptions {
     retries?: number;
     retryDelayMs?: number;
+    idempotent?: boolean;
 }
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -61,7 +62,11 @@ export async function fetchWithRetry(
     init: RequestInit = {},
     options: RetryOptions = {},
 ): Promise<Response> {
-    const retries = options.retries ?? 1;
+    const method = (init.method || 'GET').toUpperCase();
+    const isIdempotentMethod = method === 'GET' || method === 'HEAD';
+    const isExplicitlyIdempotent = options.idempotent === true;
+    const defaultRetries = (isIdempotentMethod || isExplicitlyIdempotent) ? 1 : 0;
+    const retries = options.retries !== undefined ? options.retries : defaultRetries;
     const retryDelayMs = options.retryDelayMs ?? 500;
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {

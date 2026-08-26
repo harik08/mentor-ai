@@ -506,7 +506,7 @@ export default function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: webSearchEnabled, deep_search: deepSearchEnabled }),
         signal: abortControllerRef.current.signal,
-      }, { retries: 1 });
+      }, { retries: 0 });
       if (!response.body) { throw new Error('No readable response body'); }
 
       const reader = response.body.getReader();
@@ -571,8 +571,22 @@ export default function App() {
               } catch { /* Not fully streamed yet */ }
             }
           }
-          if (accumulatedText.includes('[CONTENT]')) { stream.rawContent = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9); stream.phase = 'streaming'; }
-          else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]') && !accumulatedText.includes('[ACTION_BRIDGE]')) { stream.rawContent = accumulatedText; stream.phase = 'streaming'; }
+          if (accumulatedText.includes('[CONTENT]')) {
+            let contentStr = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9);
+            if (contentStr.includes('[STREAM_END]')) {
+              contentStr = contentStr.replace('[STREAM_END]', '').trimEnd();
+            }
+            stream.rawContent = contentStr;
+            stream.phase = 'streaming';
+          }
+          else if (!accumulatedText.includes('[THOUGHT]') && !accumulatedText.includes('[TASK_PROPOSAL]') && !accumulatedText.includes('[ACTION_BRIDGE]')) {
+            let contentStr = accumulatedText;
+            if (contentStr.includes('[STREAM_END]')) {
+              contentStr = contentStr.replace('[STREAM_END]', '').trimEnd();
+            }
+            stream.rawContent = contentStr;
+            stream.phase = 'streaming';
+          }
 
           processStreamingText(stream.rawContent, false);
           streamApi.set(capturedHash, { ...stream });
@@ -581,7 +595,10 @@ export default function App() {
 
       const stream = streamApi.get(capturedHash);
       if (stream) {
-        const finalContent = stream.rawContent || accumulatedText;
+        let finalContent = stream.rawContent || accumulatedText;
+        if (finalContent.includes('[STREAM_END]')) {
+          finalContent = finalContent.replace('[STREAM_END]', '').trimEnd();
+        }
         stream.rawContent = finalContent;
         stream.isNetworkDone = true;
         streamApi.set(capturedHash, { ...stream });
@@ -589,12 +606,32 @@ export default function App() {
       }
     } catch (err: unknown) {
       const error = err as Error;
-      if (error.name === 'AbortError') { streamApi.clear(capturedHash); return; }
+      if (error.name === 'AbortError') {
+        const stream = streamApi.get(capturedHash);
+        if (stream && stream.rawContent && stream.rawContent.trim().length > 0) {
+          const partialMsg: Message = { role: 'ai', content: stream.rawContent };
+          if (isTemp) { setTempHistory((prev) => [...prev, partialMsg]); }
+          else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, partialMsg]); }
+        }
+        streamApi.clear(capturedHash);
+        return;
+      }
       console.error('Error in chat stream:', err);
-      pushToast(getErrorMessage(err, 'Connection lost while streaming. Please retry.'));
-      const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
-      if (isTemp) { setTempHistory((prev) => [...prev, errMsg]); }
-      else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, errMsg]); }
+      pushToast(getErrorMessage(err, 'Connection lost while streaming.'));
+      
+      const stream = streamApi.get(capturedHash);
+      if (stream && stream.rawContent && stream.rawContent.trim().length > 0) {
+        const partialMsg: Message = {
+          role: 'ai',
+          content: `${stream.rawContent}\n\n*[Connection interrupted]*`
+        };
+        if (isTemp) { setTempHistory((prev) => [...prev, partialMsg]); }
+        else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, partialMsg]); }
+      } else {
+        const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
+        if (isTemp) { setTempHistory((prev) => [...prev, errMsg]); }
+        else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, errMsg]); }
+      }
       streamApi.clear(capturedHash);
     }
   }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, deepSearchEnabled, autoSpeakEnabled, processStreamingText, pushToast, streamApi]);
@@ -623,7 +660,7 @@ export default function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, session_hash: capturedHash, query, plan }),
         signal: abortControllerRef.current.signal,
-      }, { retries: 1 });
+      }, { retries: 0 });
       if (!response.body) { throw new Error('No readable response body'); }
 
       const reader = response.body.getReader();
@@ -642,17 +679,36 @@ export default function App() {
             if (accumulatedText.includes('[CONTENT]')) { thoughtEnd = accumulatedText.indexOf('[CONTENT]'); }
             stream.thought = accumulatedText.substring(accumulatedText.indexOf('[THOUGHT]') + 9, thoughtEnd).trim();
           }
-          if (accumulatedText.includes('[CONTENT]')) { stream.rawContent = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9); stream.phase = 'streaming'; }
-          else if (!accumulatedText.includes('[THOUGHT]')) { stream.rawContent = accumulatedText; stream.phase = 'streaming'; }
+          if (accumulatedText.includes('[CONTENT]')) {
+            let contentStr = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9);
+            if (contentStr.includes('[STREAM_END]')) {
+              contentStr = contentStr.replace('[STREAM_END]', '').trimEnd();
+            }
+            stream.rawContent = contentStr;
+            stream.phase = 'streaming';
+          }
+          else if (!accumulatedText.includes('[THOUGHT]')) {
+            let contentStr = accumulatedText;
+            if (contentStr.includes('[STREAM_END]')) {
+              contentStr = contentStr.replace('[STREAM_END]', '').trimEnd();
+            }
+            stream.rawContent = contentStr;
+            stream.phase = 'streaming';
+          }
           processStreamingText(stream.rawContent, false);
           streamApi.set(capturedHash, { ...stream });
         }
       }
       const stream = streamApi.get(capturedHash);
       if (stream) {
+        let finalContent = stream.rawContent || accumulatedText;
+        if (finalContent.includes('[STREAM_END]')) {
+          finalContent = finalContent.replace('[STREAM_END]', '').trimEnd();
+        }
+        stream.rawContent = finalContent;
         stream.isNetworkDone = true;
         streamApi.set(capturedHash, { ...stream });
-        processStreamingText(stream.rawContent, true);
+        processStreamingText(finalContent, true);
       }
     } catch (err: unknown) {
       const error = err as Error;
@@ -1007,10 +1063,6 @@ export default function App() {
               }
             }}
             onToggleTemporary={handleNewTemporarySession}
-            onOpenSettings={(tab) => {
-              openSettings((tab as SettingsSectionId) || 'general');
-            }}
-            onOpenCalendar={() => setCalendarOpen(true)}
           />
         }
       >

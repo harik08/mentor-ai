@@ -173,6 +173,23 @@
   font-weight: 600;
 }
 
+.temp-chat-toggle-btn {
+  color: var(--text-secondary);
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.temp-chat-toggle-btn:hover {
+  background: var(--bg-surface-hover);
+  color: var(--amber-400);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.temp-chat-toggle-btn.is-active {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: var(--amber-400);
+}
+
 /* ── Legacy Header Classes (compatibility) ── */
 .active-chat-title {
   font-family: var(--font-display);

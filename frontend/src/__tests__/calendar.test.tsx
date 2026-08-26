@@ -8,7 +8,7 @@ describe('Calendar & Daily Task Tracker', () => {
     vi.restoreAllMocks();
 
     // Mock global fetch for tracker, tasks, and goals
-    global.fetch = vi.fn().mockImplementation((url: string, _options?: RequestInit) => {
+    global.fetch = vi.fn().mockImplementation((url: string | URL | Request) => {
       const urlStr = String(url);
 
       if (urlStr.includes('/api/tracker/day')) {

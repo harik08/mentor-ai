@@ -18,6 +18,9 @@ class MemoryManager:
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_db()
 
+    def _get_connection(self):
+        return sqlite3.connect(self.db_path)
+
     def _safe_add_column(self, conn, table: str, column: str, ddl: str):
         try:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
@@ -321,6 +324,54 @@ class MemoryManager:
                     handled_at    TIMESTAMP,
                     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(user_id, dedupe_key)
+                )
+            ''')
+
+            # ─────────────────────────────────────────────────────────────
+            # Daily Accountability & Life Ticker Tables (Workstream E)
+            # ─────────────────────────────────────────────────────────────
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS daily_checkins (
+                    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id                 INTEGER NOT NULL,
+                    date                    TEXT NOT NULL,
+                    checkin_type            TEXT NOT NULL,
+                    completed_at            TEXT NOT NULL,
+                    day_score               INTEGER DEFAULT 5,
+                    primary_win             TEXT DEFAULT '',
+                    primary_blocker         TEXT DEFAULT '',
+                    tomorrow_top_priority   TEXT DEFAULT '',
+                    hours_slept             REAL DEFAULT 0.0,
+                    energy_level            INTEGER DEFAULT 3,
+                    notes                   TEXT DEFAULT '',
+                    UNIQUE(user_id, date, checkin_type)
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_daily_checkins_user_date ON daily_checkins(user_id, date)')
+
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS checkin_nudges (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id         INTEGER NOT NULL,
+                    date            TEXT NOT NULL,
+                    nudge_type      TEXT NOT NULL,
+                    scheduled_time  TEXT NOT NULL,
+                    delivered_at    TEXT DEFAULT NULL,
+                    responded_at    TEXT DEFAULT NULL,
+                    status          TEXT DEFAULT 'pending'
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_nudges_user_date ON checkin_nudges(user_id, date)')
+
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS accountability_streaks (
+                    user_id                 INTEGER PRIMARY KEY,
+                    current_streak          INTEGER DEFAULT 0,
+                    longest_streak          INTEGER DEFAULT 0,
+                    last_checkin_date       TEXT DEFAULT '',
+                    total_checkins          INTEGER DEFAULT 0,
+                    perfect_days_count      INTEGER DEFAULT 0,
+                    updated_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
             

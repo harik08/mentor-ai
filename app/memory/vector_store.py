@@ -1,7 +1,6 @@
 import os
 import chromadb
 from langchain_chroma import Chroma
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -13,32 +12,50 @@ class VectorMemoryManager:
     """
     def __init__(self, persist_directory="app/db/chroma"):
         self.persist_directory = persist_directory
+        self._embeddings = None
+        self._client = None
+        self._vector_store = None
+        self._initialized = False
+
+    def _ensure_initialized(self):
+        if self._initialized:
+            return
         os.makedirs(self.persist_directory, exist_ok=True)
-        
-        # Load a lightweight, local, open-source embedding model
-        # all-MiniLM-L6-v2 is fast and excellent for semantic similarity mapping
         try:
-            # Use the local model path to prevent re-downloading/checking the hub on startup
+            try:
+                from langchain_huggingface import HuggingFaceEmbeddings
+            except ImportError:
+                from langchain_community.embeddings import HuggingFaceEmbeddings
+
             model_path = os.path.join(os.getcwd(), "app", "models", "all-MiniLM-L6-v2")
-            self.embeddings = HuggingFaceEmbeddings(
+            self._embeddings = HuggingFaceEmbeddings(
                 model_name=model_path,
                 cache_folder=os.path.join(os.getcwd(), "app", "models")
             )
-            
-            # Initialize Chroma Persistent Client
-            self.client = chromadb.PersistentClient(path=self.persist_directory)
+            self._client = chromadb.PersistentClient(path=self.persist_directory)
             self.collection_name = "user_conversations"
-            
-            # Hook up LangChain's Chroma wrapper
-            self.vector_store = Chroma(
-                client=self.client,
+            self._vector_store = Chroma(
+                client=self._client,
                 collection_name=self.collection_name,
-                embedding_function=self.embeddings
+                embedding_function=self._embeddings
             )
             logger.info("ChromaDB VectorMemoryManager initialized successfully.")
         except Exception as e:
             logger.error(f"Failed to initialize VectorMemoryManager: {e}")
-            self.vector_store = None
+            self._vector_store = None
+        finally:
+            self._initialized = True
+
+    @property
+    def vector_store(self):
+        self._ensure_initialized()
+        return self._vector_store
+
+    @property
+    def embeddings(self):
+        self._ensure_initialized()
+        return self._embeddings
+
 
     def add_interaction(self, user_id: int, user_msg: str, ai_msg: str, session_hash: str = None):
         """Embeds and stores the conversation turn."""

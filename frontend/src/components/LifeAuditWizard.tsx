@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { API_BASE } from '../config';
 
 interface LifeAuditWizardProps {
@@ -22,6 +22,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
   const [coachingStyle, setCoachingStyle] = useState<'encouraging' | 'accountable'>('accountable');
   const [submitting, setSubmitting] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(true);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Pre-load existing Focus Profile / Life Audit data if user is revisiting/editing
   useEffect(() => {
@@ -57,6 +60,17 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
     fetchExistingAudit();
     return () => { isMounted = false; };
   }, [userId]);
+
+  // Handle Escape key to close
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && onClose) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const distractionOptions = [
     'Social Media / Reels',
@@ -100,6 +114,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
 
   const handleSubmit = async () => {
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const core_goals = [goal1, goal2, goal3].filter(g => g.trim().length > 0);
       const payload = {
@@ -121,9 +136,13 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
 
       if (res.ok) {
         onComplete();
+      } else {
+        const errData = await res.json().catch(() => ({ detail: 'Failed to save focus profile' }));
+        setSubmitError(errData.detail || 'Could not save profile. Please try again.');
       }
     } catch (err) {
       console.error('Error submitting Focus Profile:', err);
+      setSubmitError('Network error connecting to backend. Please check your connection.');
     } finally {
       setSubmitting(false);
     }
@@ -146,15 +165,15 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
   };
 
   return (
-    <div className={`life-audit-overlay ${isModal ? 'is-modal' : ''}`}>
-      <div className="life-audit-container">
+    <div className={`life-audit-overlay ${isModal ? 'is-modal' : ''}`} role="dialog" aria-modal="true" aria-label="Personalize Your AI Mentor">
+      <div className="life-audit-container" ref={containerRef}>
         <div className="audit-wizard-header">
           <div className="audit-step-header-row">
             <div className="audit-step-indicator">
               STEP {step} OF 5
             </div>
             {onClose && (
-              <button className="audit-close-btn" onClick={onClose} title="Close & skip setup">
+              <button className="audit-close-btn" onClick={onClose} title="Close & skip setup" aria-label="Close setup">
                 ✕ Close
               </button>
             )}
@@ -165,11 +184,15 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           </p>
 
           {/* Interactive Step Navigation Tabs */}
-          <div className="audit-step-tabs">
+          <div className="audit-step-tabs" role="tablist" aria-label="Setup steps">
             {stepTabs.map((t) => (
               <button
                 key={t.num}
                 type="button"
+                role="tab"
+                id={`audit-tab-${t.num}`}
+                aria-selected={step === t.num}
+                aria-controls={`audit-step-pane-${t.num}`}
                 className={`audit-tab-chip ${step === t.num ? 'active' : ''}`}
                 onClick={() => setStep(t.num)}
                 title={`Jump to ${t.label}`}
@@ -181,12 +204,24 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
           </div>
         </div>
 
-        <div className="audit-wizard-progress-bar">
-          {/* Allowed exception: dynamic progress percentage calculation */}
+        <div
+          className="audit-wizard-progress-bar"
+          role="progressbar"
+          aria-valuenow={step}
+          aria-valuemin={1}
+          aria-valuemax={5}
+          aria-label="Setup progress"
+        >
           <div className="audit-progress-fill" style={{ width: `${(step / 5) * 100}%` }} />
         </div>
 
-        <div className="audit-wizard-body">
+        <div className="audit-wizard-body" id={`audit-step-pane-${step}`} role="tabpanel" aria-labelledby={`audit-tab-${step}`}>
+          {submitError && (
+            <div className="audit-error-banner" role="alert">
+              ⚠️ {submitError}
+            </div>
+          )}
+
           {loadingProfile ? (
             <div className="audit-loading-pane">
               Loading profile data...
@@ -201,8 +236,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                   
                   <div className="audit-time-row">
                     <div className="time-field">
-                      <label>Target Bedtime</label>
+                      <label htmlFor="audit-bedtime-input">Target Bedtime</label>
                       <input 
+                        id="audit-bedtime-input"
                         type="time" 
                         value={bedtime} 
                         onChange={(e) => setBedtime(e.target.value)}
@@ -210,8 +246,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                       />
                     </div>
                     <div className="time-field">
-                      <label>Target Wake Time</label>
+                      <label htmlFor="audit-waketime-input">Target Wake Time</label>
                       <input 
+                        id="audit-waketime-input"
                         type="time" 
                         value={waketime} 
                         onChange={(e) => setWaketime(e.target.value)}
@@ -235,6 +272,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                         key={opt}
                         className={`audit-chip ${distractions.includes(opt) ? 'selected' : ''}`}
                         onClick={() => toggleDistraction(opt)}
+                        aria-pressed={distractions.includes(opt)}
                       >
                         {opt}
                       </button>
@@ -249,13 +287,17 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                       onChange={(e) => setCustomDistraction(e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomDistraction(); } }}
                       className="audit-input"
+                      aria-label="Add custom distraction"
                     />
                     <button type="button" onClick={addCustomDistraction} className="audit-add-btn">Add</button>
                   </div>
 
                   <div className="hours-lost-slider">
-                    <label>Estimated hours lost to friction daily: <strong>{hoursLost}h</strong></label>
+                    <label htmlFor="audit-hours-lost">
+                      Estimated hours lost to friction daily: <strong>{hoursLost}h</strong>
+                    </label>
                     <input
+                      id="audit-hours-lost"
                       type="range"
                       min="0.5"
                       max="8"
@@ -276,8 +318,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
 
                   <div className="goals-inputs">
                     <div className="goal-input-field">
-                      <label>Priority 1</label>
+                      <label htmlFor="audit-goal-1">Priority 1</label>
                       <input
+                        id="audit-goal-1"
                         type="text"
                         placeholder="e.g. Complete React Frontend Migration"
                         value={goal1}
@@ -286,8 +329,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                       />
                     </div>
                     <div className="goal-input-field">
-                      <label>Priority 2</label>
+                      <label htmlFor="audit-goal-2">Priority 2</label>
                       <input
+                        id="audit-goal-2"
                         type="text"
                         placeholder="e.g. Exercise 4x weekly & sleep 8h"
                         value={goal2}
@@ -296,8 +340,9 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                       />
                     </div>
                     <div className="goal-input-field">
-                      <label>Priority 3</label>
+                      <label htmlFor="audit-goal-3">Priority 3</label>
                       <input
+                        id="audit-goal-3"
                         type="text"
                         placeholder="e.g. Read 2 books per month"
                         value={goal3}
@@ -315,17 +360,29 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                   <h3>4. Main Behavioral Bottleneck</h3>
                   <p className="step-desc">Identify the recurring friction pattern that most often derails your progress:</p>
 
-                  <div className="friction-options-list">
-                    {frictionOptions.map(opt => (
-                      <div
-                        key={opt}
-                        className={`friction-option-item ${frictionPattern === opt ? 'selected' : ''}`}
-                        onClick={() => setFrictionPattern(opt)}
-                      >
-                        <span className="friction-radio-dot" />
-                        <span>{opt}</span>
-                      </div>
-                    ))}
+                  <div className="friction-options-list" role="radiogroup" aria-label="Behavioral friction patterns">
+                    {frictionOptions.map(opt => {
+                      const isSelected = frictionPattern === opt;
+                      return (
+                        <div
+                          key={opt}
+                          role="radio"
+                          tabIndex={0}
+                          aria-checked={isSelected}
+                          className={`friction-option-item ${isSelected ? 'selected' : ''}`}
+                          onClick={() => setFrictionPattern(opt)}
+                          onKeyDown={(e) => {
+                            if (e.key === ' ' || e.key === 'Enter') {
+                              e.preventDefault();
+                              setFrictionPattern(opt);
+                            }
+                          }}
+                        >
+                          <span className="friction-radio-dot" />
+                          <span>{opt}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -336,10 +393,19 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                   <h3>5. Coaching Style Preference</h3>
                   <p className="step-desc">How would you like your AI Mentor to communicate and guide you?</p>
 
-                  <div className="coaching-style-selector">
+                  <div className="coaching-style-selector" role="radiogroup" aria-label="Coaching style preferences">
                     <div 
+                      role="radio"
+                      tabIndex={0}
+                      aria-checked={coachingStyle === 'encouraging'}
                       className={`coaching-style-card ${coachingStyle === 'encouraging' ? 'selected' : ''}`}
                       onClick={() => setCoachingStyle('encouraging')}
+                      onKeyDown={(e) => {
+                        if (e.key === ' ' || e.key === 'Enter') {
+                          e.preventDefault();
+                          setCoachingStyle('encouraging');
+                        }
+                      }}
                     >
                       <div className="coaching-style-title">
                         🌱 Supportive & Encouraging
@@ -350,8 +416,17 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                     </div>
 
                     <div 
+                      role="radio"
+                      tabIndex={0}
+                      aria-checked={coachingStyle === 'accountable'}
                       className={`coaching-style-card ${coachingStyle === 'accountable' ? 'selected' : ''}`}
                       onClick={() => setCoachingStyle('accountable')}
+                      onKeyDown={(e) => {
+                        if (e.key === ' ' || e.key === 'Enter') {
+                          e.preventDefault();
+                          setCoachingStyle('accountable');
+                        }
+                      }}
                     >
                       <div className="coaching-style-title">
                         ⚡ Direct & High-Accountability

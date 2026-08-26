@@ -3,6 +3,7 @@ import { API_BASE } from '../config';
 import { Modal } from './ui/Modal';
 import { fetchJsonWithRetry, getErrorMessage } from '../utils/apiClient';
 import type { GoalData } from '../types';
+import { useTicker } from '../hooks/useTicker';
 
 export interface TrackerItem {
   instance_id: number;
@@ -72,6 +73,8 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const { tickerData } = useTicker(userId);
 
   // New Commitment State
   const [showAddForm, setShowAddForm] = useState(false);
@@ -148,8 +151,51 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   }, [userId, selectedDate]);
 
   useEffect(() => {
-    loadDayData();
-  }, [loadDayData, refreshTick]);
+    let ignore = false;
+    async function fetchCalendar() {
+      setLoading(true);
+      setError('');
+      try {
+        const [dayData, schedData, goalsData] = await Promise.all([
+          fetchJsonWithRetry<DayTrackerView>(
+            `${API_BASE}/api/tracker/day?user_id=${userId}&date=${selectedDate}`,
+            {},
+            { retries: 1 }
+          ),
+          fetchJsonWithRetry<{ tasks?: ScheduledTask[] }>(
+            `${API_BASE}/api/tasks/?user_id=${userId}`,
+            {},
+            { retries: 1 }
+          ).catch(() => ({ tasks: [] })),
+          fetchJsonWithRetry<GoalData[]>(
+            `${API_BASE}/api/goals?user_id=${userId}`,
+            {},
+            { retries: 1 }
+          ).catch(() => []),
+        ]);
+
+        if (!ignore) {
+          setDayView(dayData);
+          setScheduledTasks(schedData.tasks || []);
+          setGoals(goalsData || []);
+        }
+      } catch (err) {
+        if (!ignore) {
+          console.error('Error fetching calendar data:', err);
+          setError(getErrorMessage(err, 'Could not load daily tasks.'));
+        }
+      } finally {
+        if (!ignore) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchCalendar();
+    return () => {
+      ignore = true;
+    };
+  }, [userId, selectedDate, refreshTick]);
 
   // Toggle Task / Habit status
   const handleToggleTaskStatus = async (item: TrackerItem) => {
@@ -305,6 +351,39 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
 
       {activeTab === 'tasks' ? (
         <>
+          {/* ── Life Ticker Hero (Workstream E) ── */}
+          {tickerData && (
+            <div className="life-ticker-hero" role="region" aria-label="Life Ticker">
+              <div className="ticker-left">
+                <div className="ticker-phase-tag">{tickerData.phase_label}</div>
+                <div className="ticker-time-left">{tickerData.time_left_label}</div>
+                <div className="ticker-meta-line">
+                  <span>⏰ Wake: <strong>{tickerData.waketime}</strong></span>
+                  <span>🌙 Bed: <strong>{tickerData.bedtime}</strong></span>
+                  <span>⏳ Waking Window: <strong>{tickerData.total_waking_hours}h</strong></span>
+                </div>
+              </div>
+              <div className="ticker-ring-container">
+                <svg width="90" height="90" viewBox="0 0 100 100">
+                  <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke="var(--purple-500)"
+                    strokeWidth="8"
+                    strokeDasharray="251.2"
+                    strokeDashoffset={251.2 * (1 - Math.min(100, Math.max(0, tickerData.progress_pct)) / 100)}
+                    strokeLinecap="round"
+                    transform="rotate(-90 50 50)"
+                  />
+                </svg>
+                <span className="ticker-ring-text">{Math.round(tickerData.progress_pct)}%</span>
+              </div>
+            </div>
+          )}
+
           {/* ── 7-Day Date Selector Strip ── */}
           <div className="calendar-date-strip-wrapper">
             <div className="calendar-date-nav">

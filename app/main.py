@@ -6,6 +6,8 @@ from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 import uuid
 import json
+import re
+import asyncio
 from datetime import datetime
 
 from app.utils.logger import get_logger
@@ -29,6 +31,8 @@ from app.routers.routine_router import routine_router
 from app.routers.mentor_authority_router import router as mentor_authority_router
 from app.routers.life_audit_router import router as life_audit_router
 from app.routers.tracker_router import router as tracker_router
+from app.routers.checkin_router import router as checkin_router
+from app.scheduler.checkin_scheduler import start_checkin_scheduler
 
 logger = get_logger(__name__)
 
@@ -64,6 +68,10 @@ async def lifespan(app: FastAPI):
     # Start accountability scheduler (P9)
     accountability_task = start_accountability_scheduler(memory_manager)
     logger.info("Background accountability scheduler started.")
+
+    # Start daily check-in scheduler (Workstream E)
+    checkin_task = start_checkin_scheduler(memory_manager)
+    logger.info("Background daily check-in scheduler started.")
     
     yield  # The app is running
     
@@ -77,6 +85,7 @@ async def lifespan(app: FastAPI):
     routine_scheduler_task.cancel()
     proactive_intervention_task.cancel()
     accountability_task.cancel()
+    checkin_task.cancel()
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
@@ -87,9 +96,19 @@ app = FastAPI(
 )
 
 # CORS middleware configuration
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "*"
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # React app runs on http://localhost:5173
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -100,6 +119,7 @@ app.include_router(routine_router)
 app.include_router(mentor_authority_router)
 app.include_router(life_audit_router)
 app.include_router(tracker_router)
+app.include_router(checkin_router)
 
 
 # --- Request/Response Schemas ---
@@ -351,13 +371,13 @@ async def chat_stream(req: ChatStreamRequest):
         # 3. Retrieve Semantic Vector Memories (skip for temporary to isolate it)
         semantic_history = ""
         if not is_temporary:
-            semantic_history = vector_memory.retrieve_relevant_context(req.user_id, req.message)
+            semantic_history = await asyncio.to_thread(vector_memory.retrieve_relevant_context, req.user_id, req.message)
         
         # 4. Fetch per-chat history (token-aware selection for persistent chats)
         if is_temporary:
             chat_history = req.chat_history or []
         else:
-            chat_history = memory_manager.select_history(req.session_hash, token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 2500))
+            chat_history = await asyncio.to_thread(memory_manager.select_history, req.session_hash, token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 2500))
         
         # 4.5 Accountability State Packet & Temporal Summary
         state_packet = ""
@@ -492,7 +512,6 @@ async def chat_stream(req: ChatStreamRequest):
                 yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
                 
             # Send the action bridge proposal if exists
-            suggested_bridge = cognitive_state.get("suggested_action_bridge")
             if suggested_bridge and not is_temporary:
                 yield f"[ACTION_BRIDGE] {json.dumps(suggested_bridge)}\n"
                 
@@ -516,40 +535,51 @@ async def chat_stream(req: ChatStreamRequest):
             # Save the final compiled AI response with metadata (skip for temporary)
             full_reply = "".join(accumulated_response)
             if full_reply and not is_temporary:
-                # Propose-only confirmation parser (P10 / Q5)
-                clean_reply = full_reply
-                confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
-                if confirm_matches:
-                    for cm in confirm_matches:
-                        try:
-                            cm_data = json.loads(cm)
-                            suggested_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
-                        except Exception:
-                            pass
-                    clean_reply = re.sub(r'\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]', '', full_reply, flags=re.DOTALL).strip()
-
-                task_prop_json = json.dumps(extracted_task) if extracted_task else None
-                task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
-                action_br_json = json.dumps(suggested_bridge) if suggested_bridge else None
-                
-                memory_manager.add_chat_message(
-                    req.session_hash, "ai", clean_reply,
-                    task_proposal=task_prop_json,
-                    task_status=task_stat,
-                    action_bridge=action_br_json
-                )
-                vector_memory.add_interaction(req.user_id, req.message, clean_reply, session_hash=req.session_hash)
-                logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
-                
-                # Proactively check and run summarization in the background
                 try:
-                    import asyncio
-                    from app.scheduler.summarization_scheduler import check_and_summarize_active_session
-                    asyncio.create_task(
-                        check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
+                    # Propose-only confirmation parser (P10 / Q5)
+                    clean_reply = full_reply
+                    final_action_bridge = suggested_bridge
+                    confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
+                    if confirm_matches:
+                        for cm in confirm_matches:
+                            try:
+                                cm_data = json.loads(cm)
+                                final_action_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
+                            except Exception:
+                                pass
+                        clean_reply = re.sub(r'\s*\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]\s*', ' ', full_reply, flags=re.DOTALL).strip()
+
+
+                    task_prop_json = json.dumps(extracted_task) if extracted_task else None
+                    task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
+                    action_br_json = json.dumps(final_action_bridge) if final_action_bridge else None
+                    
+                    await asyncio.to_thread(
+                        memory_manager.add_chat_message,
+                        req.session_hash, "ai", clean_reply,
+                        task_proposal=task_prop_json,
+                        task_status=task_stat,
+                        action_bridge=action_br_json
                     )
-                except Exception as bg_err:
-                    logger.error(f"Failed to start background active-session summarization task: {bg_err}")
+                    await asyncio.to_thread(
+                        vector_memory.add_interaction,
+                        req.user_id, req.message, clean_reply, session_hash=req.session_hash
+                    )
+                    logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
+                    
+                    # Proactively check and run summarization in the background
+                    try:
+                        from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+                        asyncio.create_task(
+                            check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
+                        )
+                    except Exception as bg_err:
+                        logger.error(f"Failed to start background active-session summarization task: {bg_err}")
+                except Exception as save_err:
+                    logger.error(f"Error saving chat reply: {save_err}")
+            
+            # Emit stream completion sentinel
+            yield "\n[STREAM_END]\n"
                 
         return StreamingResponse(
             event_generator(),
@@ -590,13 +620,22 @@ async def execute_deep_research(req: ResearchExecuteRequest):
                 
             full_reply = "".join(accumulated_response)
             if full_reply and req.session_hash != "temporary":
-                memory_manager.add_chat_message(
-                    req.session_hash, "ai", full_reply,
-                    task_proposal=None,
-                    task_status=None,
-                    action_bridge=None
-                )
-                vector_memory.add_interaction(req.user_id, req.query, full_reply, session_hash=req.session_hash)
+                try:
+                    await asyncio.to_thread(
+                        memory_manager.add_chat_message,
+                        req.session_hash, "ai", full_reply,
+                        task_proposal=None,
+                        task_status=None,
+                        action_bridge=None
+                    )
+                    await asyncio.to_thread(
+                        vector_memory.add_interaction,
+                        req.user_id, req.query, full_reply, session_hash=req.session_hash
+                    )
+                except Exception as save_err:
+                    logger.error(f"Error saving research response: {save_err}")
+
+            yield "\n[STREAM_END]\n"
 
         return StreamingResponse(
             research_generator(),

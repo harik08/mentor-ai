@@ -40,8 +40,32 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   }, [userId]);
 
   useEffect(() => {
-    fetchMemories();
-  }, [fetchMemories]);
+    let ignore = false;
+    const load = async () => {
+      try {
+        const memRes = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
+        if (memRes.ok) {
+          const data = await memRes.json();
+          if (!ignore) {
+            setMemoryState(data.memories || data);
+            if (data.meta_prompt !== undefined) {
+              setMetaPrompt(data.meta_prompt);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (!ignore) {
+          setLoadingMemories(false);
+        }
+      }
+    };
+    load();
+    return () => {
+      ignore = true;
+    };
+  }, [userId]);
 
   const handleSaveMeta = async () => {
     setSavingMeta(true);

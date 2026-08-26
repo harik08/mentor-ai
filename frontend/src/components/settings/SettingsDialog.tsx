@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Modal } from '../ui/Modal';
 import { SettingsNav, type SettingsSectionId } from './SettingsNav';
 import { GeneralSection } from './sections/GeneralSection';
@@ -32,17 +32,19 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onRoutinesUpdated,
   onNotify,
 }) => {
-  const [selectedSection, setSelectedSection] = useState<SettingsSectionId | null>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsSectionId>(initialSection);
   const [mobileViewingSection, setMobileViewingSection] = useState<boolean>(false);
+  const [prevProps, setPrevProps] = useState({ isOpen, initialSection });
 
-  useEffect(() => {
+  if (isOpen !== prevProps.isOpen || initialSection !== prevProps.initialSection) {
+    setPrevProps({ isOpen, initialSection });
     if (isOpen) {
       setSelectedSection(initialSection);
       setMobileViewingSection(false);
     }
-  }, [isOpen, initialSection]);
+  }
 
-  const activeSection = selectedSection ?? initialSection;
+  const activeSection = selectedSection;
 
   const handleSelectSection = (id: SettingsSectionId) => {
     setSelectedSection(id);
