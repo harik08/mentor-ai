@@ -15,6 +15,8 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+from app.utils.tz import now_ist_naive
+
 def compute_state(
     user_id: int,
     now_ist: Optional[datetime] = None,
@@ -27,7 +29,7 @@ def compute_state(
     if db_path is None:
         db_path = store.DB_PATH
     if now_ist is None:
-        now_ist = datetime.now()
+        now_ist = now_ist_naive()
         
     active_day_str = tracker.accountability_day(now_ist)
     active_date = date.fromisoformat(active_day_str)

@@ -2,6 +2,7 @@ import os
 import sqlite3
 from typing import Dict, List, Any, Optional
 from datetime import datetime
+from app.config.paths import DB_PATH
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -12,14 +13,18 @@ class MemoryManager:
     Handles stable, dynamic, and pattern memories for users.
     Supports cooldown-based conversation summarization.
     """
-    def __init__(self, db_path="app/db/memories.db"):
-        self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = db_path or DB_PATH
         if os.path.dirname(self.db_path):
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_db()
 
     def _get_connection(self):
-        return sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        return conn
 
     def _safe_add_column(self, conn, table: str, column: str, ddl: str):
         try:
@@ -222,6 +227,32 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            # Migration: add endpoint column + unique index for push dedupe
+            try:
+                cols = [r[1] for r in conn.execute("PRAGMA table_info(push_subscriptions)").fetchall()]
+                if "endpoint" not in cols:
+                    conn.execute("ALTER TABLE push_subscriptions ADD COLUMN endpoint TEXT")
+                    conn.execute("""
+                        UPDATE push_subscriptions
+                        SET endpoint = json_extract(subscription_info, '$.endpoint')
+                        WHERE endpoint IS NULL
+                    """)
+                # Collapse pre-existing duplicates before the unique index is created
+                conn.execute("""
+                    DELETE FROM push_subscriptions
+                    WHERE id NOT IN (
+                        SELECT MAX(id) FROM push_subscriptions
+                        WHERE endpoint IS NOT NULL
+                        GROUP BY user_id, endpoint
+                    )
+                    AND endpoint IS NOT NULL
+                """)
+                conn.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_push_sub_user_endpoint
+                    ON push_subscriptions(user_id, endpoint)
+                """)
+            except Exception as mig_err:
+                logger.error(f"push_subscriptions migration failed: {mig_err}")
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS user_routines (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -374,6 +405,18 @@ class MemoryManager:
                     updated_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS user_notification_prefs (
+                    user_id           INTEGER PRIMARY KEY,
+                    quiet_start       TEXT DEFAULT '22:00',
+                    quiet_end         TEXT DEFAULT '08:00',
+                    max_per_day       INTEGER DEFAULT 3,
+                    checkin_deadline  TEXT DEFAULT '23:59',
+                    push_enabled      INTEGER DEFAULT 1,
+                    updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
             
             # Safe additive columns
             self._safe_add_column(conn, "user_goals", "postpone_count", "INTEGER DEFAULT 0")
@@ -395,7 +438,14 @@ class MemoryManager:
             self._safe_add_column(conn, "chat_sessions", "manually_named", "INTEGER DEFAULT 0")
             self._safe_add_column(conn, "chat_sessions", "auto_named", "INTEGER DEFAULT 0")
             self._safe_add_column(conn, "chat_sessions", "routine_id", "INTEGER DEFAULT NULL")
+            self._safe_add_column(conn, "chat_messages", "message_kind", "TEXT DEFAULT 'chat'")
+            self._safe_add_column(conn, "chat_messages", "proactive_type", "TEXT DEFAULT ''")
             
+            try:
+                conn.execute("UPDATE chat_messages SET role = 'ai' WHERE role = 'assistant'")
+            except Exception as e:
+                logger.error(f"role normalisation failed: {e}")
+
             # Guarded one-time backfill
             cursor = conn.execute("SELECT key FROM schema_meta WHERE key = 'p1_backfill'")
             if not cursor.fetchone():
@@ -520,6 +570,64 @@ class MemoryManager:
                 (meta_prompt, user_id)
             )
             conn.commit()
+
+    def get_user_notification_prefs(self, user_id: int) -> Dict[str, Any]:
+        """Retrieves user notification preferences or defaults."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled FROM user_notification_prefs WHERE user_id = ?",
+                    (user_id,)
+                )
+                row = cursor.fetchone()
+                if row:
+                    return {
+                        "user_id": row["user_id"],
+                        "quiet_start": row["quiet_start"] or "22:00",
+                        "quiet_end": row["quiet_end"] or "08:00",
+                        "max_per_day": row["max_per_day"] if row["max_per_day"] is not None else 3,
+                        "checkin_deadline": row["checkin_deadline"] or "23:59",
+                        "push_enabled": bool(row["push_enabled"]),
+                    }
+        except Exception as e:
+            logger.error(f"Error fetching notification prefs for user {user_id}: {e}")
+
+        return {
+            "user_id": user_id,
+            "quiet_start": "22:00",
+            "quiet_end": "08:00",
+            "max_per_day": 3,
+            "checkin_deadline": "23:59",
+            "push_enabled": True,
+        }
+
+    def set_user_notification_prefs(self, user_id: int, prefs: Dict[str, Any]) -> None:
+        """Upserts user notification preferences."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("""
+                    INSERT INTO user_notification_prefs (user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        quiet_start = excluded.quiet_start,
+                        quiet_end = excluded.quiet_end,
+                        max_per_day = excluded.max_per_day,
+                        checkin_deadline = excluded.checkin_deadline,
+                        push_enabled = excluded.push_enabled,
+                        updated_at = CURRENT_TIMESTAMP
+                """, (
+                    user_id,
+                    prefs.get("quiet_start", "22:00"),
+                    prefs.get("quiet_end", "08:00"),
+                    int(prefs.get("max_per_day", 3)),
+                    prefs.get("checkin_deadline", "23:59"),
+                    1 if prefs.get("push_enabled", True) else 0,
+                ))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error updating notification prefs for user {user_id}: {e}")
             
     def increment_interaction(self, user_id: int):
         """Increments the total interaction count for the user."""
@@ -655,11 +763,13 @@ class MemoryManager:
     def add_chat_message(self, session_hash: str, role: str, content: str, 
                          task_proposal: Optional[str] = None, 
                          task_status: Optional[str] = None, 
-                         action_bridge: Optional[str] = None) -> int:
+                         action_bridge: Optional[str] = None,
+                         message_kind: str = "chat",
+                         proactive_type: str = "") -> int:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.execute(
-                "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge) VALUES (?, ?, ?, ?, ?, ?)",
-                (session_hash, role, content, task_proposal, task_status, action_bridge)
+                "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type)
             )
             conn.execute(
                 "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP, last_message_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
@@ -675,19 +785,26 @@ class MemoryManager:
             conn.row_factory = sqlite3.Row
             if limit:
                 cursor = conn.execute(
-                    "SELECT id, role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC LIMIT ?",
+                    "SELECT id, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC LIMIT ?",
                     (session_hash, limit)
                 )
             else:
                 cursor = conn.execute(
-                    "SELECT id, role, content, task_proposal, task_status, action_bridge FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC",
+                    "SELECT id, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC",
                     (session_hash,)
                 )
             rows = cursor.fetchall()
             
             result = []
             for row in reversed(rows):
-                item = {"id": row["id"], "role": row["role"], "content": row["content"]}
+                row_keys = row.keys()
+                item = {
+                    "id": row["id"],
+                    "role": row["role"],
+                    "content": row["content"],
+                    "message_kind": row["message_kind"] if "message_kind" in row_keys and row["message_kind"] else "chat",
+                    "proactive_type": row["proactive_type"] if "proactive_type" in row_keys and row["proactive_type"] else "",
+                }
                 if row["task_proposal"]:
                     try:
                         item["task_proposal"] = json.loads(row["task_proposal"])
@@ -703,10 +820,11 @@ class MemoryManager:
                 result.append(item)
             return result
 
-    def select_history(self, session_hash: str, token_budget: int = 2500) -> list:
+    def select_history(self, session_hash: str, token_budget: int = 6000, min_turns: int = 0) -> list:
         """
         Token-aware history selection: walks newest to oldest messages, accumulating
-        tokens until token_budget is reached, and returns messages in chronological order.
+        tokens until token_budget is reached, ensuring a minimum floor of min_turns (min_turns * 2 messages).
+        Returns messages in chronological order.
         """
         from app.utils.tokens import count_tokens
         # Fetch up to 100 recent non-archived messages
@@ -716,11 +834,12 @@ class MemoryManager:
             
         selected = []
         accumulated_tokens = 0
+        min_messages = min_turns * 2
         
         # Walk backwards (newest to oldest)
         for msg in reversed(all_recent):
             msg_tokens = count_tokens(msg.get("content", ""))
-            if accumulated_tokens + msg_tokens > token_budget and selected:
+            if accumulated_tokens + msg_tokens > token_budget and len(selected) >= min_messages:
                 break
             selected.append(msg)
             accumulated_tokens += msg_tokens

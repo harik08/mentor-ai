@@ -179,33 +179,33 @@
   color-scheme: dark;
 
   /* Surfaces & Backgrounds */
-  --bg-app: #212121;
-  --bg-sidebar: #171717;
-  --bg-sidebar-hover: #212121;
-  --bg-sidebar-active: #2f2f2f;
-  --bg-elevated: #2f2f2f;
-  --bg-surface: #2f2f2f;
-  --bg-surface-hover: #383838;
-  --bg-surface-active: #424242;
-  --bg-input: #2f2f2f;
-  --bg-bubble-user: #2f2f2f;
+  --bg-app: #000000;
+  --bg-sidebar: #000000;
+  --bg-sidebar-hover: #0d0d0d;
+  --bg-sidebar-active: #161616;
+  --bg-elevated: #0a0a0a;
+  --bg-surface: #0d0d0d;
+  --bg-surface-hover: #161616;
+  --bg-surface-active: #1e1e1e;
+  --bg-input: #0a0a0a;
+  --bg-bubble-user: #161616;
   --bg-bubble-ai: transparent;
-  --bg-modal: #212121;
-  --bg-card: rgba(255, 255, 255, 0.04);
-  --bg-tooltip: #000000;
+  --bg-modal: #050505;
+  --bg-card: rgba(255, 255, 255, 0.028);
+  --bg-tooltip: #161616;
 
   /* Typography Colors */
-  --text-primary: #ececec;
-  --text-secondary: #b4b4b4;
-  --text-muted: #8e8e8e;
-  --text-inverse: #0d0d0d;
-  --text-link: #60a5fa;
+  --text-primary: #f2f2f2;
+  --text-secondary: #a8a8a8;
+  --text-muted: #737373;
+  --text-inverse: #000000;
+  --text-link: #7aa7ff;
 
   /* Borders & Dividers */
-  --border-subtle: rgba(255, 255, 255, 0.1);
-  --border-medium: rgba(255, 255, 255, 0.15);
-  --border-strong: rgba(255, 255, 255, 0.25);
-  --border-focus: rgba(255, 255, 255, 0.2);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-medium: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-focus: rgba(255, 255, 255, 0.28);
 
   /* Shadows */
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);

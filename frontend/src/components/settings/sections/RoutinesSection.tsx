@@ -13,9 +13,7 @@ export const RoutinesSection: React.FC<RoutinesSectionProps> = ({
   return (
     <div className="settings-section-pane">
       <h3 className="settings-section-title">Automated Routines</h3>
-      <p className="settings-section-subtitle">
-        Configure automated morning briefings, midday focus check-ins, and evening reflection workflows.
-      </p>
+      <p className="settings-section-subtitle">Named mentoring modes you can launch from the sidebar.</p>
 
       <div className="settings-routine-embed">
         <RoutineSettings

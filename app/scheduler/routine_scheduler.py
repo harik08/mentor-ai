@@ -2,11 +2,12 @@ import asyncio
 import json
 from datetime import datetime
 import uuid
-from pywebpush import webpush, WebPushException
+from app.services.notification_service import send_push
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
 from app.services.router import llm_router
 from app.config.settings import settings
+from app.utils.tz import now_ist_naive
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,7 +25,7 @@ async def process_routine_schedules(memory_manager: MemoryManager, task_service:
     if not routines:
         return
         
-    now = datetime.now()
+    now = now_ist_naive()
     current_time_str = now.strftime("%H:%M")
     current_date_str = now.strftime("%Y-%m-%d")
     
@@ -78,24 +79,7 @@ async def process_routine_schedules(memory_manager: MemoryManager, task_service:
                 notification_body = ai_welcome
                 
             # Send Push Notification
-            subs = task_service.get_push_subscriptions(user_id)
-            if subs:
-                logger.info(f"Sending push notifications to {len(subs)} client(s) for routine {routine['name']}")
-                for sub in subs:
-                    try:
-                        webpush(
-                            subscription_info=sub,
-                            data=json.dumps({
-                                "title": routine["name"],
-                                "body": notification_body[:100] + "..." if len(notification_body) > 100 else notification_body
-                            }),
-                            vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                            vapid_claims={"sub": settings.VAPID_SUBJECT}
-                        )
-                    except WebPushException as ex:
-                        logger.error(f"WebPush failed for routine trigger: {repr(ex)}")
-            else:
-                logger.info(f"No push subscriptions found to notify for routine {routine['name']}")
+            await send_push(user_id, routine["name"], notification_body, tag=f"routine_{routine['id']}", task_service=task_service)
 
 async def run_routine_scheduler():
     logger.info("Routine Scheduler loop started.")

@@ -355,11 +355,4 @@
   color: var(--text-secondary);
 }
 
-/* ── Disclaimer Text ── */
-.composer-disclaimer {
-  text-align: center;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 6px;
-  user-select: none;
-}
+

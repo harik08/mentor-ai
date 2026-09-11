@@ -354,10 +354,6 @@ export const Composer: React.FC<ComposerProps> = ({
         )}
       </div>
 
-      {/* ── Disclaimer line underneath ── */}
-      <div className="composer-disclaimer">
-        Mentor AI can make mistakes. Verify important information.
-      </div>
     </div>
   );
 };

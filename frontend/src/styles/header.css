@@ -99,14 +99,6 @@
   max-width: 320px;
 }
 
-.chat-header-chevron {
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-
-.chat-header-chevron.open {
-  transform: rotate(180deg);
-}
-
 .chat-header-overflow-container {
   position: relative;
 }
@@ -123,10 +115,6 @@
   min-width: 200px;
   z-index: var(--z-dropdown);
   animation: scale-in var(--dur-fast) var(--ease-out);
-}
-
-.chat-header-title-dropdown {
-  left: 0;
 }
 
 .chat-header-overflow-dropdown {
@@ -163,16 +151,6 @@
   color: var(--red-400);
 }
 
-.temporary-badge {
-  padding: 3px 8px;
-  border-radius: var(--radius-full);
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  color: var(--amber-400);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
 .temp-chat-toggle-btn {
   color: var(--text-secondary);
   transition: all var(--dur-fast) var(--ease-out);
@@ -185,9 +163,9 @@
 }
 
 .temp-chat-toggle-btn.is-active {
-  background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: var(--amber-400);
+  background: var(--amber-500);
+  color: var(--text-inverse);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.25);
 }
 
 /* ── Legacy Header Classes (compatibility) ── */

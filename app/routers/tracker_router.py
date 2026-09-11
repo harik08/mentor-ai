@@ -17,6 +17,22 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/tracker", tags=["tracker"])
 
 
+from app.utils.tz import now_ist, today_ist
+
+
+@router.get("/today")
+async def get_today():
+    """Single source of truth for 'what day is it' — IST with 02:00 rollover applied."""
+    now = now_ist()
+    return {
+        "accountability_day": tracker.accountability_day(),
+        "calendar_date": today_ist().isoformat(),
+        "server_time": now.strftime("%H:%M"),
+        "timezone": "Asia/Kolkata",
+        "rollover_hour": tracker.ACC_DAY_ROLLOVER_HOUR,
+    }
+
+
 # ─────────────────────────────────────────────────────────────
 # Request / Response Schemas
 # ─────────────────────────────────────────────────────────────
@@ -28,12 +44,17 @@ class StatusUpdateRequest(BaseModel):
     confirmed: Optional[bool] = False
 
 
+class MarkAllDoneRequest(BaseModel):
+    user_id: int = 12345
+    date: Optional[str] = None
+
+
 class CommitmentCreateRequest(BaseModel):
     user_id: int
     title: str
     description: Optional[str] = ""
     kind: Optional[str] = "habit"
-    schedule_json: Optional[str] = '{"freq":"daily"}'
+    schedule_json: Optional[Any] = '{"freq":"daily"}'
     time_of_day: Optional[str] = ""
     grace_minutes: Optional[int] = 0
     start_date: Optional[str] = ""
@@ -47,7 +68,7 @@ class CommitmentUpdateRequest(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     kind: Optional[str] = None
-    schedule_json: Optional[str] = None
+    schedule_json: Optional[Any] = None
     time_of_day: Optional[str] = None
     grace_minutes: Optional[int] = None
     start_date: Optional[str] = None
@@ -82,14 +103,14 @@ async def get_week(user_id: int, start: Optional[str] = None):
     try:
         end_day_str = tracker.accountability_day()
         if start:
-            start_date = date.fromisoformat(start)
+            start_date_val = date.fromisoformat(start)
         else:
-            end_date = date.fromisoformat(end_day_str)
-            start_date = end_date - timedelta(days=6)
+            end_date_val = date.fromisoformat(end_day_str)
+            start_date_val = end_date_val - timedelta(days=6)
             
         days = []
         for i in range(7):
-            curr_d = (start_date + timedelta(days=i)).isoformat()
+            curr_d = (start_date_val + timedelta(days=i)).isoformat()
             view = tracker.get_day_view(user_id=user_id, day=curr_d)
             days.append({
                 "date": curr_d,
@@ -100,6 +121,100 @@ async def get_week(user_id: int, start: Optional[str] = None):
         return {"user_id": user_id, "week": days}
     except Exception as e:
         logger.error(f"Error fetching weekly tracker for user {user_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.get("/month")
+async def get_month(user_id: int = 12345, year: Optional[int] = None, month: Optional[int] = None):
+    """
+    Retrieves month grid summary for a user with status dot indicators for each day.
+    """
+    import json
+    try:
+        now = datetime.now()
+        y = year or now.year
+        m = month or now.month
+        
+        first_day = date(y, m, 1)
+        if m == 12:
+            last_day = date(y + 1, 1, 1) - timedelta(days=1)
+        else:
+            last_day = date(y, m + 1, 1) - timedelta(days=1)
+            
+        start_str = first_day.isoformat()
+        end_str = last_day.isoformat()
+        
+        today_str = tracker.accountability_day()
+        if start_str <= today_str <= end_str:
+            tracker.materialize_day(user_id, today_str)
+            
+        instances = store.list_instances(user_id, start_date=start_str, end_date=end_str)
+        
+        days_map: Dict[str, Dict[str, Any]] = {}
+        for inst in instances:
+            d_str = inst["due_date"]
+            if d_str not in days_map:
+                days_map[d_str] = {
+                    "total": 0,
+                    "done": 0,
+                    "pending": 0,
+                    "skipped": 0,
+                    "missed": 0,
+                }
+            st = inst["status"]
+            if st in days_map[d_str]:
+                days_map[d_str][st] += 1
+            days_map[d_str]["total"] += 1
+            
+        day_summaries = {}
+        for d_str, counts in days_map.items():
+            if counts["done"] == counts["total"] and counts["total"] > 0:
+                day_status = "completed"
+            elif counts["missed"] > 0:
+                day_status = "missed"
+            elif counts["done"] > 0:
+                day_status = "partial"
+            else:
+                day_status = "pending"
+            day_summaries[d_str] = {
+                "counts": counts,
+                "status": day_status,
+                "completion_rate": round(counts["done"] / counts["total"], 2) if counts["total"] > 0 else 0.0
+            }
+            
+        return {
+            "user_id": user_id,
+            "year": y,
+            "month": m,
+            "days": day_summaries
+        }
+    except Exception as e:
+        logger.error(f"Error fetching month view for user {user_id}: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.post("/mark-all-done")
+async def mark_all_done(req: MarkAllDoneRequest):
+    """Marks all pending commitment instances for a date as done."""
+    try:
+        target_date = req.date or tracker.accountability_day()
+        tracker.materialize_day(req.user_id, target_date)
+        instances = store.list_instances(req.user_id, start_date=target_date, end_date=target_date, statuses=["pending", "unknown"])
+        
+        updated_count = 0
+        for inst in instances:
+            success = tracker.record_status(
+                instance_id=inst["id"],
+                status="done",
+                note="Marked all done",
+                recorded_by="user"
+            )
+            if success:
+                updated_count += 1
+                
+        return {"status": "ok", "date": target_date, "updated_count": updated_count}
+    except Exception as e:
+        logger.error(f"Error marking all done for user {req.user_id}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
@@ -171,14 +286,27 @@ async def list_commitments(user_id: int, include_inactive: bool = False):
 @router.post("/commitments")
 async def create_commitment(req: CommitmentCreateRequest):
     """Creates a new commitment and optionally materializes it for today."""
+    import json
     try:
+        schedule_val = req.schedule_json
+        if isinstance(schedule_val, dict):
+            schedule_str = json.dumps(schedule_val)
+        elif isinstance(schedule_val, str) and schedule_val.strip():
+            try:
+                json.loads(schedule_val)
+                schedule_str = schedule_val.strip()
+            except Exception:
+                schedule_str = '{"freq":"daily"}'
+        else:
+            schedule_str = '{"freq":"daily"}'
+
         new_id = store.create_commitment(
             user_id=req.user_id,
             title=req.title,
             description=req.description or "",
             kind=req.kind or "habit",
             source="user",
-            schedule_json=req.schedule_json or '{"freq":"daily"}',
+            schedule_json=schedule_str,
             time_of_day=req.time_of_day or "",
             grace_minutes=req.grace_minutes or 0,
             start_date=req.start_date or "",
@@ -204,9 +332,22 @@ async def create_commitment(req: CommitmentCreateRequest):
 @router.put("/commitments/{commitment_id}")
 async def update_commitment_endpoint(commitment_id: int, req: CommitmentUpdateRequest):
     """Updates fields on an existing commitment."""
+    import json
     fields = req.model_dump(exclude_unset=True)
     if not fields:
         return {"status": "ok"}
+        
+    if "schedule_json" in fields and fields["schedule_json"] is not None:
+        val = fields["schedule_json"]
+        if isinstance(val, dict):
+            fields["schedule_json"] = json.dumps(val)
+        elif isinstance(val, str) and val.strip():
+            try:
+                json.loads(val)
+                fields["schedule_json"] = val.strip()
+            except Exception:
+                fields["schedule_json"] = '{"freq":"daily"}'
+
     try:
         success = store.update_commitment(commitment_id=commitment_id, **fields)
         if not success:
@@ -244,7 +385,6 @@ async def get_state(user_id: int):
             from dataclasses import asdict
             return asdict(state)
         except ImportError:
-            # P4 stub before P5 engine is created
             today_str = tracker.accountability_day()
             day_view = tracker.get_day_view(user_id, today_str)
             return {

@@ -1,6 +1,8 @@
+from typing import Optional
 import os
 import chromadb
 from langchain_chroma import Chroma
+from app.config.paths import PROJECT_ROOT
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -10,8 +12,10 @@ class VectorMemoryManager:
     Manages semantic memory using ChromaDB and LangChain.
     Stores and retrieves raw interactions based on emotional and contextual similarity.
     """
-    def __init__(self, persist_directory="app/db/chroma"):
-        self.persist_directory = persist_directory
+    RELEVANCE_DISTANCE_MAX = 0.65   # chroma cosine distance; lower is more similar
+
+    def __init__(self, persist_directory: Optional[str] = None):
+        self.persist_directory = persist_directory or str(PROJECT_ROOT / "app" / "db" / "chroma")
         self._embeddings = None
         self._client = None
         self._vector_store = None
@@ -27,10 +31,10 @@ class VectorMemoryManager:
             except ImportError:
                 from langchain_community.embeddings import HuggingFaceEmbeddings
 
-            model_path = os.path.join(os.getcwd(), "app", "models", "all-MiniLM-L6-v2")
+            model_path = os.path.join(str(PROJECT_ROOT), "app", "models", "all-MiniLM-L6-v2")
             self._embeddings = HuggingFaceEmbeddings(
                 model_name=model_path,
-                cache_folder=os.path.join(os.getcwd(), "app", "models")
+                cache_folder=os.path.join(str(PROJECT_ROOT), "app", "models")
             )
             self._client = chromadb.PersistentClient(path=self.persist_directory)
             self.collection_name = "user_conversations"
@@ -83,24 +87,32 @@ class VectorMemoryManager:
             logger.error(f"Error deleting interactions from Chroma for session {session_hash}: {e}")
 
 
-    def retrieve_relevant_context(self, user_id: int, current_query: str, k: int = 3) -> str:
+    def retrieve_relevant_context(self, user_id: int, current_query: str, k: int = 5) -> str:
         """Retrieves past interactions that are semantically similar to the current query."""
         if not self.vector_store:
             return ""
             
         try:
-            # We filter specifically for this user's memory vector space
-            results = self.vector_store.similarity_search(
+            # Filter specifically for this user's memory vector space and check relevance distance
+            results_with_scores = self.vector_store.similarity_search_with_score(
                 query=current_query, 
                 k=k, 
                 filter={"user_id": user_id}
             )
             
-            if not results:
+            if not results_with_scores:
+                return ""
+
+            total = len(results_with_scores)
+            kept_docs = [doc for doc, score in results_with_scores if score <= self.RELEVANCE_DISTANCE_MAX]
+            kept = len(kept_docs)
+            logger.info(f"semantic memory: {kept}/{total} chunks kept for user {user_id}")
+
+            if not kept_docs:
                 return ""
                 
             context = "PAST RELEVANT INTERACTIONS (Semantic Memory):\n"
-            for doc in results:
+            for doc in kept_docs:
                 context += f"- {doc.page_content}\n"
                 
             return context

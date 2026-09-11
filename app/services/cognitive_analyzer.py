@@ -48,6 +48,7 @@ TASK, DIRECTIVE, ACTION BRIDGE:
 
 Output your analysis STRICTLY in this JSON format:
 {
+    "internal_thought": "brief 1-sentence reasoning for strategy",
     "emotional_intensity": "low", "medium", or "high",
     "conversational_trajectory": "opening", "deepening", "shifting_topic", "wrapping_up", or "escalating",
     "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "maieutic_exploration", "adaptive_clarification", or "casual_chat",
@@ -61,6 +62,50 @@ Output your analysis STRICTLY in this JSON format:
 """
 
 class CognitiveAnalyzer:
+    @staticmethod
+    def _extract_json(response_str: str) -> Optional[dict]:
+        """Attempts direct JSON parsing, then substring extraction between first { and last }."""
+        if not response_str:
+            return None
+        text = response_str.strip()
+        if text.startswith("```json"):
+            text = text[7:]
+            if text.endswith("```"):
+                text = text[:-3]
+        elif text.startswith("```"):
+            text = text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+        text = text.strip()
+        try:
+            return json.loads(text)
+        except Exception:
+            first_idx = text.find("{")
+            last_idx = text.rfind("}")
+            if first_idx != -1 and last_idx != -1 and last_idx > first_idx:
+                try:
+                    return json.loads(text[first_idx:last_idx + 1])
+                except Exception:
+                    pass
+        return None
+
+    @staticmethod
+    def _heuristic_state(user_text: str) -> dict:
+        """Deterministic heuristic fallback state when LLM JSON parsing fails completely."""
+        mode = "contextual_coaching" if "?" in user_text else "reflective_exploration"
+        return {
+            "internal_thought": f"Heuristic analysis applied for message (query check: {'yes' if '?' in user_text else 'no'}).",
+            "emotional_intensity": "low",
+            "conversational_trajectory": "opening",
+            "recommended_mode": mode,
+            "recommended_protocol": "standard",
+            "mode_confidence": 0.5,
+            "follow_up_focus": "",
+            "extracted_task": None,
+            "extracted_directive": None,
+            "suggested_action_bridge": None
+        }
+
     @staticmethod
     def should_skip_analysis(user_text: str, chat_history: list) -> bool:
         """
@@ -90,6 +135,7 @@ class CognitiveAnalyzer:
         if CognitiveAnalyzer.should_skip_analysis(user_text, chat_history):
             logger.info(f"Simple message detected ('{user_text[:30]}'), skipping deep cognitive analysis.")
             return {
+                "internal_thought": "Simple greeting/acknowledgment detected; using casual chat mode.",
                 "emotional_intensity": "low",
                 "conversational_trajectory": "opening",
                 "recommended_mode": "casual_chat",
@@ -101,6 +147,7 @@ class CognitiveAnalyzer:
                 "suggested_action_bridge": None
             }
         
+        raw_response = None
         try:
             # Retrieve temporal context for analyzer
             temporal_text = ""
@@ -111,28 +158,24 @@ class CognitiveAnalyzer:
             except Exception as temp_err:
                 logger.error(f"Failed to fetch temporal summary for cognitive analyzer: {temp_err}")
                 
-            # Format chat history for the analyzer (exclude the newest message if it's already there, but we pass it below)
             history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."
             
             user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
             
             reasoning_models = [m.strip() for m in settings.REASONING_FALLBACK_MODELS.split(",") if m.strip()]
             
-            response = await llm_router.get_response(
+            raw_response = await llm_router.get_response(
                 user_message=user_message,
                 system_prompt=ANALYZER_PROMPT,
-                chat_history=[], # We don't pass the raw list; we injected it directly above to focus the context
-                override_models=reasoning_models
+                chat_history=[],
+                override_models=reasoning_models,
+                response_format={"type": "json_object"}
             )
             
-            # Clean up the response to extract JSON (in case the LLM wraps it in markdown block)
-            cleaned_response = response.strip()
-            if cleaned_response.startswith("```json"):
-                cleaned_response = cleaned_response[7:-3].strip()
-            elif cleaned_response.startswith("```"):
-                cleaned_response = cleaned_response[3:-3].strip()
-                
-            analysis = json.loads(cleaned_response)
+            analysis = CognitiveAnalyzer._extract_json(raw_response)
+            if not analysis:
+                logger.warning(f"JSON extraction failed for raw response: {raw_response[:100]}. Using heuristic fallback.")
+                return CognitiveAnalyzer._heuristic_state(user_text)
             
             # Enforce adaptive_clarification when confidence is too low
             mode_confidence = analysis.get("mode_confidence", 0.8)
@@ -146,20 +189,8 @@ class CognitiveAnalyzer:
             
             return analysis
         except Exception as e:
-            logger.error(f"Failed to parse cognitive analysis: {e}")
-            logger.error(f"Raw response: {response if 'response' in locals() else 'None'}")
-            # Safe Fallback
-            return {
-                "emotional_intensity": "medium",
-                "conversational_trajectory": "opening",
-                "recommended_mode": "casual_chat",
-                "recommended_protocol": "standard",
-                "mode_confidence": 0.5,
-                "follow_up_focus": "",
-                "extracted_task": None,
-                "extracted_directive": None,
-                "suggested_action_bridge": None
-            }
+            logger.error(f"Failed cognitive analysis: {e}. Raw response: {raw_response}")
+            return CognitiveAnalyzer._heuristic_state(user_text)
 
     @staticmethod
     def select_protocol(compliance_7d: Optional[float], repeated_failures_count: int, emotional_intensity: str = "low") -> str:

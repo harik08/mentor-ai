@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE } from './config';
 import { fetchJsonWithRetry, fetchWithRetry, getErrorMessage } from './utils/apiClient';
-import { AudioQueuePlayer, filterTextForTTS, detectSentences } from './utils/audioPlayer';
+import { filterTextForTTS, detectSentences } from './utils/audioPlayer';
+import {
+  DeviceSpeechEngine,
+  ServerSpeechEngine,
+  isDeviceSpeechSupported,
+  type SpeechSink,
+} from './utils/speech';
 import type {
   ChatSession, Message, ResearchPlan
 } from './types';
@@ -30,7 +36,15 @@ import CalendarDialog from './components/Calendar';
 
 export default function App() {
   const streamApi = useStream();
-  const { autoSpeak: autoSpeakEnabled, selectedVoice } = useSettings();
+  const {
+    autoSpeak: autoSpeakEnabled,
+    autoSpeakProactiveOnly,
+    selectedVoice,
+    speechEngine,
+    deviceVoiceURI,
+    speechRate,
+    speechPitch,
+  } = useSettings();
 
   // ── Responsive Layout & Shell State ──────────────────────────
   const isDesktop = useMediaQuery('(min-width: 768px)');
@@ -113,12 +127,14 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const isNearBottomRef = useRef<boolean>(true);
   const currentSessionHashRef = useRef<string>('');
+  const preTemporaryHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const audioPlayerRef = useRef<AudioQueuePlayer | null>(null);
+  const speechRef = useRef<SpeechSink | null>(null);
+  const spokenProactiveRef = useRef<Set<string>>(new Set());
   const processedLengthRef = useRef<number>(0);
   const toastTimeoutsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -182,46 +198,91 @@ export default function App() {
   // ════════════════════════════════════════════════════════════
 
   useEffect(() => {
-    audioPlayerRef.current = new AudioQueuePlayer(() => {
-      setCurrentlySpeakingIndex(null);
-    });
-    return () => { if (audioPlayerRef.current) { audioPlayerRef.current.stop(); } };
+    const handleEnded = () => setCurrentlySpeakingIndex(null);
+    const handleError = (message: string) => pushToast(message, 'info');
+
+    let engine: SpeechSink;
+    if (speechEngine === 'device' && isDeviceSpeechSupported()) {
+      const device = new DeviceSpeechEngine(handleEnded, handleError);
+      device.setPrefs({ voiceURI: deviceVoiceURI, rate: speechRate, pitch: speechPitch, volume: 1 });
+      engine = device;
+    } else {
+      engine = new ServerSpeechEngine(API_BASE, selectedVoice, handleEnded, handleError);
+    }
+    speechRef.current = engine;
+
+    // iOS refuses to speak until speak() has been called once inside a user gesture.
+    const prime = () => engine.primeOnce();
+    window.addEventListener('pointerdown', prime);
+    window.addEventListener('keydown', prime);
+
+    return () => {
+      window.removeEventListener('pointerdown', prime);
+      window.removeEventListener('keydown', prime);
+      engine.stop();
+      if (engine instanceof DeviceSpeechEngine) engine.dispose();
+      speechRef.current = null;
+    };
+  }, [speechEngine, deviceVoiceURI, speechRate, speechPitch, selectedVoice, pushToast]);
+
+  // Global Hotkeys (Alt + C or Cmd/Ctrl + Shift + C for Calendar Hub)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.altKey && e.key.toLowerCase() === 'c') || ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c')) {
+        e.preventDefault();
+        setCalendarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const fetchAndQueueSpeech = useCallback(async (text: string) => {
-    if (!audioPlayerRef.current) return;
-    try {
-      const response = await fetch(`${API_BASE}/api/audio/tts?text=${encodeURIComponent(text)}&voice=${selectedVoice}`);
-      if (response.ok) { const blob = await response.blob(); audioPlayerRef.current?.queueAudioBlob(blob); }
-    } catch (err) { console.error('Error fetching speech chunk:', err); }
-  }, [selectedVoice]);
+  const speakText = useCallback((text: string) => {
+    const cleaned = filterTextForTTS(text);
+    if (cleaned) speechRef.current?.speak(cleaned);
+  }, []);
+
+  useEffect(() => {
+    processedLengthRef.current = 0;
+    if (!autoSpeakEnabled) speechRef.current?.stop();
+  }, [autoSpeakEnabled]);
 
   const processStreamingText = useCallback((rawContent: string, isDone: boolean) => {
-    if (!autoSpeakEnabled || !audioPlayerRef.current) return;
+    if (!autoSpeakEnabled || autoSpeakProactiveOnly || !speechRef.current) return;
     const textToProcess = rawContent.substring(processedLengthRef.current);
     const { sentences, remaining } = detectSentences(textToProcess, isDone);
     if (sentences.length > 0) {
       processedLengthRef.current = rawContent.length - remaining.length;
-      sentences.forEach((sentence) => {
-        const cleaned = filterTextForTTS(sentence);
-        if (cleaned.length > 0) { fetchAndQueueSpeech(cleaned); }
-      });
+      sentences.forEach((sentence) => speakText(sentence));
     }
-  }, [autoSpeakEnabled, fetchAndQueueSpeech]);
+  }, [autoSpeakEnabled, autoSpeakProactiveOnly, speakText]);
 
-  const handleToggleSpeakMessage = useCallback(async (index: number, content: string) => {
+  useEffect(() => {
+    if (!autoSpeakEnabled || !speechRef.current) return;
+    const last = history[history.length - 1];
+    if (!last || last.role !== 'ai' || !last.is_proactive) return;
+    const key = `${currentSessionHash}:${history.length - 1}`;
+    if (spokenProactiveRef.current.has(key)) return;
+    spokenProactiveRef.current.add(key);
+    const { sentences } = detectSentences(filterTextForTTS(last.content), true);
+    sentences.forEach((s) => { if (s.trim()) speakText(s); });
+  }, [history, autoSpeakEnabled, currentSessionHash, speakText]);
+
+  const handleToggleSpeakMessage = useCallback((index: number, content: string) => {
+    // This runs from a click, so it also satisfies the iOS gesture requirement.
+    speechRef.current?.primeOnce();
     if (currentlySpeakingIndex === index) {
-      if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
+      speechRef.current?.stop();
       setCurrentlySpeakingIndex(null);
       return;
     }
-    if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
-    setCurrentlySpeakingIndex(index);
+    speechRef.current?.stop();
     const cleanedText = filterTextForTTS(content);
     if (!cleanedText) { setCurrentlySpeakingIndex(null); return; }
+    setCurrentlySpeakingIndex(index);
     const { sentences } = detectSentences(cleanedText, true);
-    sentences.forEach((sentence) => { if (sentence.trim()) { fetchAndQueueSpeech(sentence); } });
-  }, [currentlySpeakingIndex, fetchAndQueueSpeech]);
+    sentences.forEach((sentence) => { if (sentence.trim()) speechRef.current?.speak(sentence); });
+  }, [currentlySpeakingIndex]);
 
   // ════════════════════════════════════════════════════════════
   // Session Management
@@ -416,6 +477,23 @@ export default function App() {
     setIsMobileDrawerOpen(false);
   }, [cleanupCurrentIfEmpty]);
 
+  const handleToggleTemporary = useCallback(() => {
+    if (currentSessionHash === 'temporary') {
+      const target = preTemporaryHashRef.current || sessions[0]?.session_hash || '';
+      setTempHistory([]);
+      streamApi.clear('temporary');
+      if (target) {
+        handleSwitchSession(target);
+      } else {
+        handleNewSession();
+      }
+      preTemporaryHashRef.current = '';
+      return;
+    }
+    preTemporaryHashRef.current = currentSessionHash;
+    handleNewTemporarySession();
+  }, [currentSessionHash, sessions, streamApi, handleSwitchSession, handleNewSession, handleNewTemporarySession]);
+
   const handleTriggerRoutine = useCallback((hash: string, session: ChatSession) => {
     cleanupCurrentIfEmpty();
     setCurrentSessionHash(hash);
@@ -486,7 +564,7 @@ export default function App() {
     const capturedHash = currentSessionHash;
     const isTemp = capturedHash === 'temporary';
 
-    if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
+    speechRef.current?.stop();
     processedLengthRef.current = 0;
     if (autoSpeakEnabled) { setCurrentlySpeakingIndex(999999); }
 
@@ -648,7 +726,7 @@ export default function App() {
     const updateFn = isTemp ? setTempHistory : setHistory;
     updateFn(prev => prev.filter(m => !m.research_plan));
 
-    if (audioPlayerRef.current) { audioPlayerRef.current.stop(); }
+    speechRef.current?.stop();
     processedLengthRef.current = 0;
 
     streamApi.set(capturedHash, { phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined });
@@ -752,6 +830,23 @@ export default function App() {
   // Voice Recording
   // ════════════════════════════════════════════════════════════
 
+  const micStreamRef = useRef<MediaStream | null>(null);
+
+  const getMicStream = useCallback(async (): Promise<MediaStream> => {
+    if (micStreamRef.current && micStreamRef.current.active) {
+      return micStreamRef.current;
+    }
+    if (!window.isSecureContext) {
+      pushToast('Microphone needs a secure connection (https). Open the app over HTTPS.', 'error');
+      throw new Error('insecure context');
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    micStreamRef.current = stream;
+    return stream;
+  }, [pushToast]);
+
   const startRecording = useCallback(async () => {
     try {
       if ('wakeLock' in navigator) {
@@ -759,22 +854,24 @@ export default function App() {
           wakeLockRef.current = await navigator.wakeLock.request('screen');
         } catch (err) { console.error('Wake Lock request failed', err); }
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getMicStream();
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus' : 'audio/wav';
       const recorder = new MediaRecorder(stream, { mimeType });
       mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
       recorder.ondataavailable = (e: BlobEvent) => { if (e.data.size > 0) { audioChunksRef.current.push(e.data); } };
-      recorder.onstop = () => { stream.getTracks().forEach((track) => track.stop()); };
       recorder.start(); setIsRecording(true); setRecordingTime(0);
       recordingTimerRef.current = setInterval(() => { setRecordingTime((prev) => prev + 1); }, 1000);
-    } catch (err) { console.error('Microphone access denied or unavailable:', err); alert('Could not access your microphone. Please allow microphone permissions and try again.'); }
-  }, []);
+    } catch (err) {
+      console.error('Microphone access denied or unavailable:', err);
+      pushToast('Could not access your microphone. Please allow microphone permissions and try again.', 'error');
+    }
+  }, [getMicStream, pushToast]);
 
   const cancelRecording = useCallback(() => {
     if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.onstop = () => { mediaRecorderRef.current?.stream?.getTracks().forEach((t) => t.stop()); };
+      mediaRecorderRef.current.onstop = null;
       mediaRecorderRef.current.stop();
     }
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
@@ -787,7 +884,7 @@ export default function App() {
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
     const audioBlob = await new Promise<Blob>((resolve) => {
       const recorder = mediaRecorderRef.current!;
-      recorder.onstop = () => { recorder.stream?.getTracks().forEach((t) => t.stop()); const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType }); resolve(blob); };
+      recorder.onstop = () => { const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType }); resolve(blob); };
       recorder.stop();
     });
     setIsRecording(false); setRecordingTime(0); audioChunksRef.current = [];
@@ -802,16 +899,17 @@ export default function App() {
       const transcribedText = data.text?.trim() || '';
       if (transcribedText) {
         setInputValue(prev => prev ? `${prev} ${transcribedText}` : transcribedText);
-      } else { alert('No speech was detected in the recording. Please try again.'); }
-    } catch (err: unknown) { const error = err as Error; console.error('Transcription error:', err); alert(`Transcription failed: ${error.message}`); }
+      } else { pushToast('No speech was detected in the recording. Please try again.', 'info'); }
+    } catch (err: unknown) { const error = err as Error; console.error('Transcription error:', err); pushToast(`Transcription failed: ${error.message}`, 'error'); }
     finally { setIsTranscribing(false); }
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     return () => {
       if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') { mediaRecorderRef.current.stop(); }
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
@@ -1062,7 +1160,7 @@ export default function App() {
                 handleDeleteSession(fakeEvent, activeSession.session_hash);
               }
             }}
-            onToggleTemporary={handleNewTemporarySession}
+            onToggleTemporary={handleToggleTemporary}
           />
         }
       >

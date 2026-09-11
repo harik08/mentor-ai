@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, status, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from contextlib import asynccontextmanager
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import uuid
 import json
@@ -95,16 +95,17 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS middleware configuration
 allowed_origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:4173",
-    "http://127.0.0.1:4173",
-    "*"
+    "http://localhost:5173", "https://localhost:5173",
+    "http://127.0.0.1:5173", "https://127.0.0.1:5173",
+    "http://localhost:3000", "https://localhost:3000",
+    "http://127.0.0.1:3000", "https://127.0.0.1:3000",
+    "http://localhost:4173", "https://localhost:4173",
+    "http://127.0.0.1:4173", "https://127.0.0.1:4173",
 ]
+extra_origins = getattr(settings, "EXTRA_CORS_ORIGINS", "")
+if extra_origins:
+    allowed_origins += [o.strip() for o in extra_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
@@ -138,7 +139,7 @@ class SwitchSessionRequest(BaseModel):
 class ChatStreamRequest(BaseModel):
     user_id: int = 12345
     session_hash: str
-    message: str
+    message: str = Field(..., max_length=8000)
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
     web_search: Optional[bool] = False
     deep_search: Optional[bool] = False
@@ -337,19 +338,26 @@ async def update_message_status(req: MessageStatusUpdateRequest):
 
 
 
+_active_streams: set[str] = set()
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatStreamRequest):
     """Handles an incoming chat message, processes memories/monologue, and streams the reply."""
+    if req.session_hash in _active_streams and req.session_hash != "temporary":
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="A response is already generating for this session.")
+
+    _active_streams.add(req.session_hash)
     try:
         is_temporary = req.session_hash == "temporary"
         
         # 1. Save user message to database (if not temporary)
         if not is_temporary:
-            memory_manager.add_chat_message(req.session_hash, "user", req.message)
-            memory_manager.increment_interaction(req.user_id)
+            await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "user", req.message)
+            await asyncio.to_thread(memory_manager.increment_interaction, req.user_id)
         
         # 2. Retrieve structured memories (profile style/adaptive notes)
-        memory_context = format_memories_for_prompt(req.user_id, memory_manager)
+        memory_context = await asyncio.to_thread(format_memories_for_prompt, req.user_id, memory_manager)
         
         # INTERCEPT: If Deep Search is enabled, generate a Research Plan instead of normal chat
         if req.deep_search:
@@ -377,8 +385,13 @@ async def chat_stream(req: ChatStreamRequest):
         if is_temporary:
             chat_history = req.chat_history or []
         else:
-            chat_history = await asyncio.to_thread(memory_manager.select_history, req.session_hash, token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 2500))
-        
+            chat_history = await asyncio.to_thread(
+                memory_manager.select_history,
+                req.session_hash,
+                token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 6000),
+                min_turns=getattr(settings, "HISTORY_MIN_TURNS", 8)
+            )
+
         # 4.5 Accountability State Packet & Temporal Summary
         state_packet = ""
         temporal_summary = ""
@@ -504,8 +517,9 @@ async def chat_stream(req: ChatStreamRequest):
         async def event_generator():
             accumulated_response = []
             
-            # Send a static thought since we removed dynamic internal_thought to save output tokens
-            yield "[THOUGHT] Analyzing context...\n"
+            # Stream the real cognitive monologue / internal thought
+            internal_thought = cognitive_state.get("internal_thought", "Analyzing context...")
+            yield f"[THOUGHT] {internal_thought}\n"
                 
             # Send the task proposal if exists
             if extracted_task and not is_temporary:
@@ -945,25 +959,40 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
 # --- Text to Speech (TTS) ---
 
+_TTS_VOICE_CACHE: dict[str, set] = {}
+DEFAULT_TTS_VOICE = "en-US-AvaMultilingualNeural"
+MAX_TTS_CHARS = 1200
+
+
+async def _valid_edge_voices() -> set:
+    import edge_tts
+    if "names" not in _TTS_VOICE_CACHE:
+        try:
+            voices = await edge_tts.list_voices()
+            _TTS_VOICE_CACHE["names"] = {v.get("ShortName") for v in voices if v.get("ShortName")}
+        except Exception as e:
+            logger.error(f"Could not list edge-tts voices: {e}")
+            return set()
+    return _TTS_VOICE_CACHE["names"]
+
+
 @app.get("/api/audio/voices")
 async def get_voices():
-    """Lists all available English female voices using edge-tts."""
+    """Lists all available English voices using edge-tts."""
     try:
         import edge_tts
         voices = await edge_tts.list_voices()
-        
-        # Filter for English voices (locale starts with "en-") and Female gender
-        english_female_voices = []
+
+        english_voices = []
         for voice in voices:
-            if voice.get("Gender") == "Female" and voice.get("Locale", "").startswith("en-"):
-                english_female_voices.append({
+            if voice.get("Locale", "").startswith("en-"):
+                english_voices.append({
                     "ShortName": voice.get("ShortName"),
                     "FriendlyName": voice.get("FriendlyName", "").replace("Neural", "") or voice.get("ShortName", "").split("-")[-1].replace("Neural", ""),
                     "Locale": voice.get("Locale"),
                     "Gender": voice.get("Gender")
                 })
-        
-        # Sort US voices first, then UK, then others alphabetically by friendly name
+
         def sort_key(v):
             locale = v["Locale"]
             if locale == "en-US":
@@ -973,45 +1002,89 @@ async def get_voices():
             else:
                 priority = 2
             return (priority, locale, v["FriendlyName"])
-            
-        english_female_voices.sort(key=sort_key)
-        
-        return {"voices": english_female_voices}
+
+        english_voices.sort(key=sort_key)
+        return {"voices": english_voices, "provider": "edge"}
     except Exception as e:
         logger.error(f"Error listing voices: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @app.get("/api/audio/tts")
-async def text_to_speech(text: str, voice: Optional[str] = "en-US-AvaNeural"):
-    """Converts text to speech using edge-tts and streams the audio."""
+async def text_to_speech(
+    text: str,
+    voice: Optional[str] = DEFAULT_TTS_VOICE,
+    rate: Optional[str] = "+0%",
+    pitch: Optional[str] = "+0Hz",
+):
+    """
+    Fallback synthesiser for clients with no usable device voice.
+    Normal clients speak locally via the Web Speech API and never call this.
+    """
     if not text.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Text cannot be empty."
-        )
-        
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text cannot be empty.")
+
+    clipped = text.strip()[:MAX_TTS_CHARS]
+    chosen = voice or DEFAULT_TTS_VOICE
+
+    known = await _valid_edge_voices()
+    if known and chosen not in known:
+        logger.warning(f"Unknown TTS voice '{chosen}', falling back to {DEFAULT_TTS_VOICE}")
+        chosen = DEFAULT_TTS_VOICE
+
     try:
         import edge_tts
-        communicate = edge_tts.Communicate(text, voice)
-        
+        communicate = edge_tts.Communicate(clipped, chosen, rate=rate, pitch=pitch)
+
         async def audio_generator():
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
                     yield chunk["data"]
-                    
+
         return StreamingResponse(
             audio_generator(),
             media_type="audio/mpeg",
             headers={
                 "Cache-Control": "public, max-age=3600",
-                "Content-Disposition": "inline; filename=tts.mp3"
-            }
+                "Content-Disposition": "inline; filename=tts.mp3",
+                "X-TTS-Voice": chosen,
+            },
         )
     except Exception as e:
-        logger.error(f"Error in TTS synthesis: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        logger.error(f"Error in TTS synthesis (voice={chosen}): {e}")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"TTS failed: {e}")
+
+
+class NotificationPrefsRequest(BaseModel):
+    user_id: int = 12345
+    quiet_start: str = "22:00"
+    quiet_end: str = "08:00"
+    max_per_day: int = 3
+    checkin_deadline: str = "23:59"
+    push_enabled: bool = True
+
+
+@app.get("/api/settings/notifications")
+async def get_notification_settings(user_id: int = 12345):
+    return memory_manager.get_user_notification_prefs(user_id)
+
+
+@app.put("/api/settings/notifications")
+async def update_notification_settings(req: NotificationPrefsRequest):
+    memory_manager.set_user_notification_prefs(req.user_id, req.model_dump(exclude={"user_id"}))
+    return {"status": "ok"}
+
+
+@app.post("/api/tasks/test-push")
+async def send_test_push(user_id: int = 12345):
+    from app.services.notification_service import send_push
+    sent = await send_push(
+        user_id=user_id,
+        title="Test Notification",
+        body="This is a test notification from Mentor AI.",
+        tag="test-push",
+        respect_quiet_hours=False,
+    )
+    return {"status": "ok", "devices_reached": sent}
+
 

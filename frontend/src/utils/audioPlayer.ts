@@ -5,9 +5,22 @@ export class AudioQueuePlayer {
   private activeAudio: HTMLAudioElement | null = null;
   private isPlaying = false;
   private onEndedCallback: (() => void) | null = null;
+  private unlocked = false;
+  private onErrorCallback: ((message: string) => void) | null = null;
 
-  constructor(onEnded?: () => void) {
+  constructor(onEnded?: () => void, onError?: (message: string) => void) {
     this.onEndedCallback = onEnded || null;
+    this.onErrorCallback = onError || null;
+  }
+
+  /** Call from any real user gesture to satisfy the autoplay policy. */
+  public unlock() {
+    if (this.unlocked) return;
+    const silent = new Audio(
+      'data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCA'
+    );
+    silent.volume = 0;
+    silent.play().then(() => { this.unlocked = true; }).catch(() => { /* next gesture retries */ });
   }
 
   public queueAudioBlob(blob: Blob) {
@@ -42,6 +55,9 @@ export class AudioQueuePlayer {
     
     this.activeAudio.play().catch((err) => {
       console.error("Audio playback error:", err);
+      if (err && err.name === 'NotAllowedError') {
+        this.onErrorCallback?.('Tap anywhere to enable spoken responses.');
+      }
       URL.revokeObjectURL(url);
       this.playNext();
     });

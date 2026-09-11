@@ -13,7 +13,8 @@ import sqlite3
 from typing import Optional, List, Dict, Any
 from datetime import datetime, time
 
-from pywebpush import webpush, WebPushException
+from app.services.notification_service import send_push, is_quiet_hours
+send_push_notification = send_push
 
 from app.config.settings import settings
 from app.accountability import store, tracker, engine, events
@@ -23,104 +24,85 @@ from app.services.task_service import TaskService
 from app.services.router import llm_router
 from app.utils.logger import get_logger
 
+from app.utils.tz import now_ist_naive
+
 logger = get_logger(__name__)
 
 CHECK_INTERVAL_SECONDS = 300  # 5 minutes
-
-
-def is_quiet_hours(now: Optional[datetime] = None) -> bool:
-    """Checks if current time falls within ACC_QUIET_HOURS (default '22:30-07:00')."""
-    if now is None:
-        now = datetime.now()
-    quiet_str = getattr(settings, "ACC_QUIET_HOURS", "22:30-07:00")
-    try:
-        start_str, end_str = quiet_str.split("-")
-        sh, sm = map(int, start_str.split(":"))
-        eh, em = map(int, end_str.split(":"))
-        start_time = time(sh, sm)
-        end_time = time(eh, em)
-        curr_time = now.time()
-        
-        if start_time > end_time:
-            # Over midnight window (e.g. 22:30 to 07:00)
-            return curr_time >= start_time or curr_time <= end_time
-        else:
-            return start_time <= curr_time <= end_time
-    except Exception as e:
-        logger.warning(f"Error parsing ACC_QUIET_HOURS '{quiet_str}': {e}")
-        return False
-
-
-async def send_push_notification(user_id: int, task_service: TaskService, title: str, body: str, tag: str = ""):
-    """Sends web push notification to user's registered subscriptions."""
-    subs = task_service.get_push_subscriptions(user_id)
-    if not subs:
-        return
-    payload = json.dumps({"title": title, "body": body, "tag": tag})
-    for sub in subs:
-        try:
-            webpush(
-                subscription_info=sub,
-                data=payload,
-                vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                vapid_claims={"sub": settings.VAPID_SUBJECT}
-            )
-        except WebPushException as ex:
-            logger.debug(f"WebPush failed for user {user_id}: {repr(ex)}")
-        except Exception as e:
-            logger.debug(f"Push send error: {e}")
-
-
 async def dispatch_events(
     user_id: int,
     detected_events: List[Dict[str, Any]],
-    state: engine.AccountabilityState,
+    state: Dict[str, Any],
     memory_manager: MemoryManager,
     task_service: TaskService,
     db_path: Optional[str] = None
 ):
     """
-    Dispatches notifications based on event severity with rate limits and quiet hours.
-    Severity 3 (info) -> Templated push only (No LLM).
-    Severity 2 (normal) -> Templated push only (No LLM).
-    Severity 1 (critical) -> LLM generated mentor message (packet + event only), writes to main chat + push.
+    Dispatches notifications for pending accountability events based on severity rating:
+    - Severity 3: Templated push only (no LLM call)
+    - Severity 2: Templated push only (no LLM call)
+    - Severity 1: LLM call with state packet + event only
+    Respects quiet hours and max 3 pushes per day limit.
     """
     if not detected_events:
         return
-        
-    # Get pending new events from database
-    persisted = store.list_events(user_id=user_id, status="new", limit=20, db_path=db_path)
-    if not persisted:
-        return
-        
-    now = datetime.now()
-    quiet = is_quiet_hours(now)
-    max_daily = getattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", 3)
-    dispatched_today = store.count_dispatched_today(user_id, db_path=db_path)
+
+    # Ensure events have database IDs
+    db_events = store.list_events(user_id, status="new", db_path=db_path)
+    db_id_map = {e.get("dedupe_key"): e.get("id") for e in db_events if e.get("dedupe_key")}
     
+    hydrated_events = []
+    for ev in detected_events:
+        ev_copy = dict(ev)
+        if not ev_copy.get("id"):
+            ev_copy["id"] = db_id_map.get(ev_copy.get("dedupe_key"))
+        hydrated_events.append(ev_copy)
+
+    now = now_ist_naive()
+    if is_quiet_hours(now):
+        logger.info("Quiet hours active. Skipping push notifications.")
+        suppressed_ids = [ev.get("id") for ev in hydrated_events if ev.get("id")]
+        if suppressed_ids:
+            store.set_events_status(suppressed_ids, "suppressed", db_path=db_path)
+        return
+
+    dispatched_today = store.get_dispatched_push_count(user_id, db_path=db_path)
+    max_daily = getattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", getattr(settings, "MAX_DAILY_PUSH_NOTIFICATIONS", 3))
+    if dispatched_today >= max_daily:
+        logger.info(f"Daily push limit reached ({dispatched_today}/{max_daily}). Skipping push notifications.")
+        suppressed_ids = [ev.get("id") for ev in hydrated_events if ev.get("id")]
+        if suppressed_ids:
+            store.set_events_status(suppressed_ids, "suppressed", db_path=db_path)
+        return
+
+    session = memory_manager.get_current_session(user_id)
+    session_hash = session["session_hash"] if session else "default"
+    packet = build_state_packet(user_id, state)
+
     handled_ids = []
     suppressed_ids = []
-    
-    session_hash = f"main_chat_{user_id}"
-    packet = build_state_packet(user_id, state)
-    
-    for ev in persisted:
-        ev_id = ev["id"]
-        ev_type = ev["event_type"]
-        severity = ev.get("severity", 2)
-        payload = json.loads(ev["payload_json"]) if isinstance(ev["payload_json"], str) else ev.get("payload_json", {})
-        
-        # Check quiet hours or rate limits
-        if quiet or dispatched_today >= max_daily:
-            suppressed_ids.append(ev_id)
+
+    for ev in hydrated_events:
+        ev_id = ev.get("id")
+        if dispatched_today >= max_daily:
+            if ev_id:
+                suppressed_ids.append(ev_id)
             continue
-            
+        ev_type = ev.get("event_type")
+        severity = ev.get("severity", 3)
+        payload = ev.get("payload", {})
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+
         try:
             if severity == 3:
                 # Severity 3: Templated push only (no LLM call)
                 title = f"Mentor AI: {ev_type.replace('_', ' ').title()}"
                 body = f"Scheduled reminder: {payload.get('title', 'Action item due today')}."
-                await send_push_notification(user_id, task_service, title, body, tag=ev_type)
+                await send_push_notification(user_id, title, body, tag=ev_type, task_service=task_service)
                 handled_ids.append(ev_id)
                 dispatched_today += 1
                 
@@ -133,7 +115,7 @@ async def dispatch_events(
                     body = f"Overdue task: '{payload.get('title')}' from {payload.get('due_date')} is still pending."
                 else:
                     body = f"Check-in on '{payload.get('title')}'."
-                await send_push_notification(user_id, task_service, title, body, tag=ev_type)
+                await send_push_notification(user_id, title, body, tag=ev_type, task_service=task_service)
                 handled_ids.append(ev_id)
                 dispatched_today += 1
                 
@@ -141,7 +123,8 @@ async def dispatch_events(
                 # Severity 1: Call LLM with state packet + event only (No full chat history!)
                 system_prompt = (
                     "You are an authentic, direct personal mentor. Address the user directly about the critical accountability event below.\n"
-                    "Keep your response concise (2-3 sentences max). Hold them accountable directly without fluff or emojis.\n\n"
+                    "Name one specific item. One question. Under 4 sentences. Include the deadline 'You have until 11:59 PM.' if applicable. "
+                    "Zero greetings. Zero pleasantries.\n\n"
                     f"{packet}\n\n"
                     f"CRITICAL EVENT: {ev_type}\n"
                     f"EVENT DETAILS: {json.dumps(payload)}"
@@ -154,9 +137,10 @@ async def dispatch_events(
                 )
                 
                 if ai_message:
-                    msg_content = f"[{ev_type.upper()}]\n{ai_message}"
-                    memory_manager.add_chat_message(session_hash, "assistant", msg_content)
-                    await send_push_notification(user_id, task_service, "Mentor Accountability Alert", ai_message, tag=ev_type)
+                    memory_manager.add_chat_message(
+                        session_hash, "ai", ai_message, message_kind="proactive", proactive_type=ev_type
+                    )
+                    await send_push_notification(user_id, "Mentor Accountability Alert", ai_message, tag=ev_type, task_service=task_service)
                     handled_ids.append(ev_id)
                     dispatched_today += 1
                     
@@ -182,7 +166,7 @@ async def process_accountability_tick(
     if task_service is None:
         task_service = TaskService(db_path=db_path) if db_path else TaskService()
         
-    now = datetime.now()
+    now = now_ist_naive()
     active_day = tracker.accountability_day(now)
     
     # Step 1: Materialize today's instances

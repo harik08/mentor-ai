@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gemini TTS Voice Comparison & Cache Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: rgba(17, 24, 39, 0.85);
+      --border: rgba(255, 255, 255, 0.1);
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --accent: #38bdf8;
+      --success: #10b981;
+      --error: #ef4444;
+      --badge-female: #ec4899;
+      --badge-male: #3b82f6;
+      --badge-neutral: #10b981;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Outfit', sans-serif;
+      background: radial-gradient(circle at 10% 20%, #1e1b4b, #090d16 80%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 32px 16px;
+    }
+
+    .main-wrapper {
+      width: 100%;
+      max-width: 900px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    .container {
+      background: var(--card-bg);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+    }
+
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, #a5b4fc, #38bdf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    p.subtitle {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+      margin-bottom: 24px;
+    }
+
+    .form-group {
+      margin-bottom: 20px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    input, select, textarea {
+      width: 100%;
+      background: rgba(9, 13, 22, 0.9);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      transition: all 0.2s ease;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 90px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 640px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    button.btn-primary {
+      width: 100%;
+      background: linear-gradient(135deg, var(--primary), #8b5cf6);
+      color: white;
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: 600;
+      padding: 14px 20px;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: all 0.2s ease;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
+    }
+
+    button.btn-primary:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.6);
+    }
+
+    button.btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    button.btn-secondary {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 500;
+      transition: all 0.2s ease;
+    }
+
+    button.btn-secondary:hover {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 20px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-top: 16px;
+      word-break: break-all;
+    }
+
+    .status-badge.error {
+      background: rgba(239, 68, 68, 0.15);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.3);
+    }
+
+    .status-badge.success {
+      background: rgba(16, 185, 129, 0.15);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    /* Comparison Playlist Styles */
+    .playlist-section {
+      margin-top: 8px;
+    }
+
+    .playlist-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+
+    .playlist-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .cache-count {
+      background: rgba(99, 102, 241, 0.2);
+      color: #a5b4fc;
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      font-size: 0.8rem;
+      padding: 2px 10px;
+      border-radius: 12px;
+    }
+
+    .playlist-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .audio-card {
+      background: rgba(13, 17, 23, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      transition: all 0.2s ease;
+      position: relative;
+    }
+
+    .audio-card:hover {
+      border-color: rgba(99, 102, 241, 0.4);
+      transform: translateY(-2px);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+    }
+
+    .audio-card.active-card {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.3);
+    }
+
+    .card-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .voice-tag {
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .voice-tag.female {
+      background: rgba(236, 72, 153, 0.15);
+      color: #f472b6;
+      border: 1px solid rgba(236, 72, 153, 0.3);
+    }
+
+    .voice-tag.male {
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+    }
+
+    .voice-tag.neutral {
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .card-time {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .card-prompt {
+      font-size: 0.92rem;
+      color: #d1d5db;
+      margin-bottom: 14px;
+      line-height: 1.4;
+      background: rgba(0, 0, 0, 0.2);
+      padding: 10px 14px;
+      border-radius: 8px;
+      border-left: 3px solid var(--accent);
+    }
+
+    .card-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    audio {
+      width: 100%;
+      height: 42px;
+      border-radius: 8px;
+      outline: none;
+    }
+
+    .btn-download {
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      white-space: nowrap;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .btn-download:hover {
+      background: rgba(56, 189, 248, 0.3);
+    }
+
+    .empty-cache {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      font-size: 0.95rem;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="main-wrapper">
+    <div class="container">
+      <div class="header-row">
+        <h1>🎙️ Gemini TTS Studio</h1>
+      </div>
+      <p class="subtitle">Test <code>gemini-2.5-flash-preview-tts</code> with all 30 Gemini prebuilt HD voices & temporary browser comparison cache</p>
+
+      <div class="form-group">
+        <label for="apiKey">Gemini API Key</label>
+        <input type="password" id="apiKey" placeholder="AIzaSy..." autocomplete="off">
+      </div>
+
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="modelSelect">Model Name</label>
+          <input type="text" id="modelSelect" value="gemini-2.5-flash-preview-tts" list="modelsList">
+          <datalist id="modelsList">
+            <option value="gemini-2.5-flash-preview-tts">
+            <option value="gemini-2.0-flash">
+            <option value="gemini-2.5-flash-preview">
+          </datalist>
+        </div>
+
+        <div class="form-group">
+          <label for="voiceSelect">Voice (30 Official HD Voices)</label>
+          <select id="voiceSelect">
+            <optgroup label="👩 Female Voices">
+              <option value="Aoede">Aoede — Breezy</option>
+              <option value="Kore">Kore — Firm</option>
+              <option value="Zephyr">Zephyr — Bright</option>
+              <option value="Leda">Leda — Youthful</option>
+              <option value="Callirrhoe">Callirrhoe — Easy-going</option>
+              <option value="Autonoe">Autonoe — Bright</option>
+              <option value="Despina">Despina — Smooth</option>
+              <option value="Erinome">Erinome — Clear</option>
+              <option value="Laomedeia">Laomedeia — Upbeat</option>
+              <option value="Achernar">Achernar — Soft</option>
+              <option value="Gacrux">Gacrux — Mature</option>
+            </optgroup>
+            <optgroup label="👨 Male Voices">
+              <option value="Puck" selected>Puck — Upbeat (Default)</option>
+              <option value="Charon">Charon — Informative</option>
+              <option value="Fenrir">Fenrir — Excitable</option>
+              <option value="Orus">Orus — Firm</option>
+              <option value="Enceladus">Enceladus — Breathy</option>
+              <option value="Iapetus">Iapetus — Clear</option>
+              <option value="Umbriel">Umbriel — Easy-going</option>
+              <option value="Algieba">Algieba — Smooth</option>
+              <option value="Algenib">Algenib — Gravelly</option>
+              <option value="Rasalgethi">Rasalgethi — Informative</option>
+              <option value="Alnilam">Alnilam — Firm</option>
+              <option value="Schedar">Schedar — Even</option>
+              <option value="Achird">Achird — Friendly</option>
+            </optgroup>
+            <optgroup label="✨ Neutral / Specialized Voices">
+              <option value="Zubenelgenubi">Zubenelgenubi — Casual</option>
+              <option value="Sadachbia">Sadachbia — Lively</option>
+              <option value="Sadaltager">Sadaltager — Knowledgeable</option>
+              <option value="Pulcherrima">Pulcherrima — Forward</option>
+              <option value="Vindemiatrix">Vindemiatrix — Gentle</option>
+              <option value="Sulafat">Sulafat — Warm</option>
+            </optgroup>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="promptText">Text to Synthesize</label>
+        <textarea id="promptText" placeholder="Enter text here...">Hello! This is a test of the Gemini 2.5 Flash TTS model. How does this voice sound to you?</textarea>
+      </div>
+
+      <button class="btn-primary" id="generateBtn" onclick="generateAudio()">
+        <span>▶ Generate & Cache Voice Clip</span>
+      </button>
+
+      <div id="statusContainer"></div>
+    </div>
+
+    <!-- Temporary Comparison Gallery -->
+    <div class="container playlist-section">
+      <div class="playlist-header">
+        <div class="playlist-title">
+          <span>🎧 Temporary Comparison Cache</span>
+          <span class="cache-count" id="cacheCount">0 clips</span>
+        </div>
+        <button class="btn-secondary" onclick="clearCache()">🗑️ Clear History</button>
+      </div>
+
+      <div class="playlist-grid" id="playlistGrid">
+        <div class="empty-cache" id="emptyCache">
+          No temporary voice clips generated yet.<br>Click <strong>Generate & Cache Voice Clip</strong> above to audition and compare different voices!
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Voice Gender Mapping for tags
+    const VOICE_METADATA = {
+      "Puck": { gender: "male", desc: "Upbeat" },
+      "Charon": { gender: "male", desc: "Informative" },
+      "Kore": { gender: "female", desc: "Firm" },
+      "Fenrir": { gender: "male", desc: "Excitable" },
+      "Aoede": { gender: "female", desc: "Breezy" },
+      "Zephyr": { gender: "female", desc: "Bright" },
+      "Leda": { gender: "female", desc: "Youthful" },
+      "Orus": { gender: "male", desc: "Firm" },
+      "Callirrhoe": { gender: "female", desc: "Easy-going" },
+      "Autonoe": { gender: "female", desc: "Bright" },
+      "Enceladus": { gender: "male", desc: "Breathy" },
+      "Iapetus": { gender: "male", desc: "Clear" },
+      "Umbriel": { gender: "male", desc: "Easy-going" },
+      "Algieba": { gender: "male", desc: "Smooth" },
+      "Despina": { gender: "female", desc: "Smooth" },
+      "Erinome": { gender: "female", desc: "Clear" },
+      "Algenib": { gender: "male", desc: "Gravelly" },
+      "Rasalgethi": { gender: "male", desc: "Informative" },
+      "Laomedeia": { gender: "female", desc: "Upbeat" },
+      "Achernar": { gender: "female", desc: "Soft" },
+      "Alnilam": { gender: "male", desc: "Firm" },
+      "Schedar": { gender: "male", desc: "Even" },
+      "Gacrux": { gender: "female", desc: "Mature" },
+      "Achird": { gender: "male", desc: "Friendly" },
+      "Zubenelgenubi": { gender: "neutral", desc: "Casual" },
+      "Sadachbia": { gender: "neutral", desc: "Lively" },
+      "Sadaltager": { gender: "neutral", desc: "Knowledgeable" },
+      "Pulcherrima": { gender: "neutral", desc: "Forward" },
+      "Vindemiatrix": { gender: "neutral", desc: "Gentle" },
+      "Sulafat": { gender: "neutral", desc: "Warm" }
+    };
+
+    // Load stored key
+    const savedKey = localStorage.getItem("GEMINI_API_KEY_TEST");
+    if (savedKey) {
+      document.getElementById("apiKey").value = savedKey;
+    }
+
+    // Temporary session audio clips store
+    let cachedAudioClips = [];
+
+    function pcmToWav(pcmData, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+      const first4 = String.fromCharCode(...new Uint8Array(pcmData.slice(0, 4)));
+      if (first4 === 'RIFF') {
+        return new Blob([pcmData], { type: 'audio/wav' });
+      }
+
+      const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+      const blockAlign = (numChannels * bitsPerSample) / 8;
+      const dataSize = pcmData.byteLength;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+
+      function writeString(offset, string) {
+        for (let i = 0; i < string.length; i++) {
+          view.setUint8(offset + i, string.charCodeAt(i));
+        }
+      }
+
+      writeString(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeString(8, 'WAVE');
+      writeString(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, byteRate, true);
+      view.setUint16(32, blockAlign, true);
+      view.setUint16(34, bitsPerSample, true);
+      writeString(36, 'data');
+      view.setUint32(40, dataSize, true);
+
+      new Uint8Array(buffer, 44).set(new Uint8Array(pcmData));
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    async function generateAudio() {
+      const apiKey = document.getElementById("apiKey").value.trim();
+      const model = document.getElementById("modelSelect").value.trim();
+      const voice = document.getElementById("voiceSelect").value;
+      const text = document.getElementById("promptText").value.trim();
+      const btn = document.getElementById("generateBtn");
+      const statusDiv = document.getElementById("statusContainer");
+
+      if (!apiKey) {
+        statusDiv.innerHTML = `<div class="status-badge error">Please enter your Gemini API Key.</div>`;
+        return;
+      }
+
+      if (!text) {
+        statusDiv.innerHTML = `<div class="status-badge error">Please enter text to synthesize.</div>`;
+        return;
+      }
+
+      localStorage.setItem("GEMINI_API_KEY_TEST", apiKey);
+
+      btn.disabled = true;
+      btn.innerHTML = `<span>⏳ Synthesizing Voice (${voice})...</span>`;
+      statusDiv.innerHTML = `<div class="status-badge">Calling Gemini API for voice: <strong>${voice}</strong>...</div>`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+      const payload = {
+        contents: [
+          {
+            parts: [
+              { text: text }
+            ]
+          }
+        ],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: voice
+              }
+            }
+          }
+        }
+      };
+
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error?.message || `HTTP ${response.status}: ${JSON.stringify(data)}`);
+        }
+
+        const candidate = data.candidates?.[0];
+        if (!candidate) throw new Error("No candidates returned by model.");
+
+        const parts = candidate.content?.parts || [];
+        let audioBase64 = null;
+        let mimeType = "audio/wav";
+
+        for (const part of parts) {
+          if (part.inlineData) {
+            audioBase64 = part.inlineData.data;
+            mimeType = part.inlineData.mimeType || mimeType;
+            break;
+          }
+        }
+
+        if (!audioBase64) throw new Error("No audio inlineData found in model response.");
+
+        let sampleRate = 24000;
+        if (mimeType.includes("rate=")) {
+          const match = mimeType.match(/rate=(\d+)/);
+          if (match) sampleRate = parseInt(match[1]);
+        }
+
+        const binaryString = atob(audioBase64);
+        const len = binaryString.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        const wavBlob = pcmToWav(bytes.buffer, sampleRate);
+        const blobUrl = URL.createObjectURL(wavBlob);
+
+        const clipItem = {
+          id: Date.now(),
+          voice: voice,
+          model: model,
+          text: text,
+          blobUrl: blobUrl,
+          sizeBytes: bytes.length,
+          timestamp: new Date().toLocaleTimeString()
+        };
+
+        // Add to cached playlist (at top)
+        cachedAudioClips.unshift(clipItem);
+        renderPlaylist();
+
+        statusDiv.innerHTML = `<div class="status-badge success">✅ Audio cached! Added <strong>${voice}</strong> to your comparison gallery below.</div>`;
+
+        // Automatically play the newly generated clip
+        setTimeout(() => {
+          const firstAudioEl = document.querySelector(`#audio-${clipItem.id}`);
+          if (firstAudioEl) firstAudioEl.play();
+        }, 100);
+
+      } catch (err) {
+        statusDiv.innerHTML = `<div class="status-badge error">❌ Error: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<span>▶ Generate & Cache Voice Clip</span>`;
+      }
+    }
+
+    function renderPlaylist() {
+      const grid = document.getElementById("playlistGrid");
+      const countBadge = document.getElementById("cacheCount");
+
+      countBadge.textContent = `${cachedAudioClips.length} clip${cachedAudioClips.length === 1 ? '' : 's'}`;
+
+      if (cachedAudioClips.length === 0) {
+        grid.innerHTML = `
+          <div class="empty-cache" id="emptyCache">
+            No temporary voice clips generated yet.<br>Click <strong>Generate & Cache Voice Clip</strong> above to audition and compare different voices!
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = cachedAudioClips.map((clip, index) => {
+        const meta = VOICE_METADATA[clip.voice] || { gender: "neutral", desc: "Custom" };
+        const genderClass = meta.gender;
+        const genderIcon = meta.gender === "female" ? "👩" : (meta.gender === "male" ? "👨" : "✨");
+
+        return `
+          <div class="audio-card ${index === 0 ? 'active-card' : ''}" style="animation: fadeIn 0.3s ease;">
+            <div class="card-meta">
+              <div class="voice-tag ${genderClass}">
+                ${genderIcon} <span>${clip.voice}</span> &bull; <small>${meta.desc}</small>
+              </div>
+              <div class="card-time">
+                ${clip.timestamp} &bull; ${clip.model}
+              </div>
+            </div>
+            <div class="card-prompt">"${escapeHtml(clip.text)}"</div>
+            <div class="card-controls">
+              <audio id="audio-${clip.id}" src="${clip.blobUrl}" controls preload="auto"></audio>
+              <a href="${clip.blobUrl}" download="${clip.voice}_${clip.id}.wav" class="btn-download" title="Download WAV">
+                ⬇️ WAV
+              </a>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function clearCache() {
+      cachedAudioClips.forEach(c => URL.revokeObjectURL(c.blobUrl));
+      cachedAudioClips = [];
+      renderPlaylist();
+      document.getElementById("statusContainer").innerHTML = `<div class="status-badge">Cache cleared.</div>`;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>

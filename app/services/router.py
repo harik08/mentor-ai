@@ -30,26 +30,64 @@ class LLMRouter:
             return GeminiService()
 
 
-    async def get_response(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None) -> str:
+    async def get_response(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ) -> str:
         """
         Routes the request to the configured LLM provider and returns the text response.
         """
         try:
-            return await self.service.generate_response(user_message, system_prompt, chat_history, override_models)
+            return await self.service.generate_response(
+                user_message=user_message,
+                system_prompt=system_prompt,
+                chat_history=chat_history,
+                override_models=override_models,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format=response_format,
+                reasoning_effort=reasoning_effort
+            )
         except Exception as e:
             logger.error(f"Error in LLMRouter: {e}")
-            return "I'm having trouble thinking right now. Could you try again later?"
+            raise
 
-    async def get_response_stream(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None):
+    async def get_response_stream(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ):
         """
         Routes the request to the configured LLM provider and yields streaming chunks of text.
         """
         try:
-            async for chunk in self.service.generate_response_stream(user_message, system_prompt, chat_history, override_models):
+            async for chunk in self.service.generate_response_stream(
+                user_message=user_message,
+                system_prompt=system_prompt,
+                chat_history=chat_history,
+                override_models=override_models,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format=response_format,
+                reasoning_effort=reasoning_effort
+            ):
                 yield chunk
         except Exception as e:
             logger.error(f"Error in LLMRouter stream: {e}")
-            yield "I'm having trouble thinking right now. Could you try again later?"
+            raise
 
 
 # Singleton router instance

@@ -12,7 +12,17 @@ class OpenRouterService(LLMService):
         # LiteLLM expects the OpenRouter API key to be in the environment
         os.environ["OPENROUTER_API_KEY"] = settings.OPENROUTER_API_KEY
 
-    async def generate_response(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None) -> str:
+    async def generate_response(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ) -> str:
         try:
             logger.info(f"Generating response using OpenRouter model: {self.model}")
             messages = [{"role": "system", "content": system_prompt}]
@@ -23,19 +33,37 @@ class OpenRouterService(LLMService):
                     messages.append({"role": role, "content": msg["content"]})
                     
             messages.append({"role": "user", "content": user_message})
+            kwargs = {
+                "temperature": temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65),
+                "top_p": getattr(settings, "TOP_P", 0.9),
+                "max_tokens": max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900),
+            }
+            if response_format is not None:
+                kwargs["response_format"] = response_format
+            if reasoning_effort is not None:
+                kwargs["reasoning_effort"] = reasoning_effort
+
             response = await litellm.acompletion(
                 model=self.model,
                 messages=messages,
-                temperature=getattr(settings, "TEMPERATURE", 0.9),
-                top_p=getattr(settings, "TOP_P", 0.95),
-                max_tokens=None
+                **kwargs
             )
             return response.choices[0].message.content
         except Exception as e:
             logger.error(f"Error in OpenRouterService: {e}")
-            return "I'm currently experiencing some technical difficulties connecting to my thoughts via OpenRouter. Let's talk again in a moment."
+            raise RuntimeError(f"Error in OpenRouterService: {e}") from e
 
-    async def generate_response_stream(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None):
+    async def generate_response_stream(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ):
         try:
             logger.info(f"Streaming response using OpenRouter model: {self.model}")
             messages = [{"role": "system", "content": system_prompt}]
@@ -46,13 +74,21 @@ class OpenRouterService(LLMService):
                     messages.append({"role": role, "content": msg["content"]})
                     
             messages.append({"role": "user", "content": user_message})
+            kwargs = {
+                "temperature": temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65),
+                "top_p": getattr(settings, "TOP_P", 0.9),
+                "max_tokens": max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900),
+                "stream": True
+            }
+            if response_format is not None:
+                kwargs["response_format"] = response_format
+            if reasoning_effort is not None:
+                kwargs["reasoning_effort"] = reasoning_effort
+
             response = await litellm.acompletion(
                 model=self.model,
                 messages=messages,
-                temperature=getattr(settings, "TEMPERATURE", 0.9),
-                top_p=getattr(settings, "TOP_P", 0.95),
-                max_tokens=None,
-                stream=True
+                **kwargs
             )
             async for chunk in response:
                 content = chunk.choices[0].delta.content
@@ -60,5 +96,5 @@ class OpenRouterService(LLMService):
                     yield content
         except Exception as e:
             logger.error(f"Error in OpenRouterService stream: {e}")
-            yield "I'm currently experiencing some technical difficulties connecting to my thoughts via OpenRouter. Let's talk again in a moment."
+            raise RuntimeError(f"Error in OpenRouterService stream: {e}") from e
 

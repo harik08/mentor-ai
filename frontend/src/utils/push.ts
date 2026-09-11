@@ -68,10 +68,13 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
 
         const applicationServerKey = urlB64ToUint8Array(data.public_key);
 
-        const subscription = await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: applicationServerKey
-        });
+        let subscription = await registration.pushManager.getSubscription();
+        if (!subscription) {
+            subscription = await registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: applicationServerKey
+            });
+        }
 
         // Send subscription to backend with actual userId
         const subResponse = await fetch(`${API_BASE}/api/tasks/push-subscription`, {

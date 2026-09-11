@@ -3,8 +3,12 @@
 .message-row {
   display: flex;
   width: 100%;
-  padding: 8px 0;
+  padding: var(--space-6) 0;
   position: relative;
+}
+
+.message-row + .message-row {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .message-row.user {
@@ -20,17 +24,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  max-width: 70%;
+  max-width: 78%;
 }
 
 .message-row.user .message-bubble {
   background: var(--bg-bubble-user);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  border-radius: 18px;
-  padding: 10px 16px;
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  border-radius: var(--radius-2xl);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
   word-break: break-word;
   overflow-wrap: anywhere;
   box-shadow: var(--shadow-sm);
@@ -63,8 +67,8 @@
   color: var(--text-primary);
   padding: 4px 0;
   width: 100%;
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
   word-break: break-word;
   overflow-wrap: anywhere;
 }

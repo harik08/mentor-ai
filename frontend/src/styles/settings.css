@@ -2,22 +2,22 @@
 
 /* ── Settings Modal Layout ── */
 .settings-dialog-layout {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  min-height: 520px;
-  max-height: 80vh;
+  display: flex;
   width: 100%;
+  height: min(680px, 82vh);
+  min-height: 420px;
   overflow: hidden;
-  background: var(--bg-surface);
+  background: var(--bg-modal);
   border-radius: var(--radius-xl);
 }
 
 .settings-dialog-sidebar {
-  border-right: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  padding: 16px 10px;
+  width: 232px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
   overflow-y: auto;
 }
 
@@ -85,10 +85,11 @@
 
 /* ── Settings Dialog Content Pane ── */
 .settings-dialog-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-canvas);
-  overflow-y: auto;
+  overflow: hidden;
   position: relative;
 }
 
@@ -99,7 +100,9 @@
 }
 
 .settings-dialog-body {
-  padding: 12px 24px 24px;
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-7) var(--space-8);
 }
 
 .settings-dialog-mobile-header {
@@ -157,42 +160,33 @@
 /* ── Settings Field Row ── */
 .settings-field-row {
   display: flex;
-  padding: 12px 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.settings-field-row.is-inline {
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
+.settings-field-row:last-child { border-bottom: none; }
 
-.settings-field-row.is-stacked {
-  flex-direction: column;
-  gap: 8px;
-}
-
-.settings-field-text {
-  flex: 1;
-}
+.settings-field-text { flex: 1; min-width: 0; }
 
 .settings-field-label {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--text-primary);
   display: block;
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 .settings-field-desc {
-  font-size: var(--text-xs);
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
   color: var(--text-muted);
-  margin: 2px 0 0;
-  line-height: 1.4;
 }
 
-.settings-field-control {
-  flex-shrink: 0;
-}
+.settings-field-control { flex-shrink: 0; }
 
 /* ── UI Switch Component ── */
 .ui-switch {
@@ -542,4 +536,44 @@
   .settings-sidebar-header {
     display: none;
   }
+}
+
+.settings-range-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 180px;
+}
+
+.settings-range {
+  flex: 1;
+  accent-color: var(--accent);
+  background: transparent;
+}
+
+.settings-range-value {
+  min-width: 46px;
+  text-align: right;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.voice-select-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.settings-callout {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--amber-500);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  margin: var(--space-3) 0;
 }

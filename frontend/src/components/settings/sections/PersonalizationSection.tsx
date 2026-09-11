@@ -112,6 +112,7 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   return (
     <div className="settings-section-pane">
       <h3 className="settings-section-title">Personalization & Memory</h3>
+      <p className="settings-section-subtitle">What the mentor knows about you and how it speaks.</p>
 
       {/* Focus Profile Card */}
       <div className="settings-profile-card">

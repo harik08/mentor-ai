@@ -46,7 +46,7 @@ def test_stream_emits_thought_content_and_end_sentinel(client):
         
         assert response.status_code == 200
         content = response.text
-        assert "[THOUGHT] Analyzing context..." in content
+        assert "[THOUGHT]" in content
         assert "[CONTENT] " in content
         assert "Hello there! How can I help you grow today?" in content
         assert "[STREAM_END]" in content

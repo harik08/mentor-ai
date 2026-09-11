@@ -42,6 +42,9 @@ export interface Message {
   action_bridge?: ActionBridgeProposal;
   research_plan?: ResearchPlan;
   research_query?: string;
+  is_proactive?: boolean;
+  message_kind?: 'chat' | 'proactive';
+  proactive_type?: string;
 }
 
 export interface MemoryItem {

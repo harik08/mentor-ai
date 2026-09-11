@@ -13,6 +13,10 @@ export interface SettingsState {
   autoSpeak: boolean;
   selectedVoice: string;
   autoSpeakProactiveOnly: boolean;
+  speechEngine: 'device' | 'server';
+  deviceVoiceURI: string;
+  speechRate: number;
+  speechPitch: number;
   sidebarCollapsed: boolean;
   passcodeEnabled: boolean;
   passcode: string;
@@ -24,6 +28,10 @@ export interface SettingsState {
   setAutoSpeak: (val: boolean) => void;
   setSelectedVoice: (voice: string) => void;
   setAutoSpeakProactiveOnly: (val: boolean) => void;
+  setSpeechEngine: (val: 'device' | 'server') => void;
+  setDeviceVoiceURI: (val: string) => void;
+  setSpeechRate: (val: number) => void;
+  setSpeechPitch: (val: number) => void;
   setSidebarCollapsed: (val: boolean) => void;
   setPasscodeEnabled: (val: boolean) => void;
   setPasscode: (passcode: string) => void;

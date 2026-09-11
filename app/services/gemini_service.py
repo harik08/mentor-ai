@@ -19,9 +19,32 @@ class GeminiService(LLMService):
         # Parse fallback models
         self.models = [m.strip() for m in settings.FALLBACK_MODELS.split(",") if m.strip()]
 
-    async def generate_response(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None) -> str:
+    async def generate_response(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ) -> str:
         last_error = None
         models_to_try = override_models if override_models is not None else self.models
+        temp = temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65)
+        tokens = max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900)
+        
+        kwargs = {
+            "temperature": temp,
+            "top_p": getattr(settings, "TOP_P", 0.9),
+            "max_tokens": tokens,
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        if reasoning_effort is not None:
+            kwargs["reasoning_effort"] = reasoning_effort
+
         for model in models_to_try:
             try:
                 logger.info(f"Attempting generate_response with Gemini model: {model}")
@@ -36,9 +59,7 @@ class GeminiService(LLMService):
                 response = await litellm.acompletion(
                     model=model,
                     messages=messages,
-                    temperature=settings.TEMPERATURE,
-                    top_p=settings.TOP_P,
-                    max_tokens=None
+                    **kwargs
                 )
                 logger.info(f"Success using model: {model}")
                 return response.choices[0].message.content
@@ -47,11 +68,35 @@ class GeminiService(LLMService):
                 last_error = e
                 
         logger.error(f"All models failed. Last error: {last_error}")
-        return "I'm currently experiencing some technical difficulties connecting to all of my Gemini fallback thoughts. Let's talk again in a moment."
+        raise RuntimeError(f"All models failed in GeminiService. Last error: {last_error}")
 
-    async def generate_response_stream(self, user_message: str, system_prompt: str, chat_history: list = None, override_models: list = None):
+    async def generate_response_stream(
+        self,
+        user_message: str,
+        system_prompt: str,
+        chat_history: list = None,
+        override_models: list = None,
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: dict = None,
+        reasoning_effort: str = None
+    ):
         last_error = None
         models_to_try = override_models if override_models is not None else self.models
+        temp = temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65)
+        tokens = max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900)
+
+        kwargs = {
+            "temperature": temp,
+            "top_p": getattr(settings, "TOP_P", 0.9),
+            "max_tokens": tokens,
+            "stream": True
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        if reasoning_effort is not None:
+            kwargs["reasoning_effort"] = reasoning_effort
+
         for model in models_to_try:
             emitted_any = False
             try:
@@ -67,10 +112,7 @@ class GeminiService(LLMService):
                 response = await litellm.acompletion(
                     model=model,
                     messages=messages,
-                    temperature=settings.TEMPERATURE,
-                    top_p=settings.TOP_P,
-                    max_tokens=None,
-                    stream=True
+                    **kwargs
                 )
                 
                 # Yield chunks
@@ -91,5 +133,5 @@ class GeminiService(LLMService):
                     raise
                 
         logger.error(f"All models failed in stream. Last error: {last_error}")
-        yield "I'm currently experiencing technical difficulties connecting to my Gemini thoughts. Let's talk again in a moment."
+        raise RuntimeError(f"All models failed in GeminiService stream. Last error: {last_error}")
 

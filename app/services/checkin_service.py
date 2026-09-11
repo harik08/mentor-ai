@@ -6,7 +6,7 @@ nudge delivery/response tracking, and life ticker countdowns.
 from typing import Dict, Any, List, Optional
 from datetime import datetime, date, timedelta
 from app.utils.logger import get_logger
-from app.utils.tz import now_ist, today_ist
+from app.utils.tz import now_ist_naive, today_ist, now_iso
 from app.memory.memory_manager import MemoryManager
 
 logger = get_logger(__name__)
@@ -31,7 +31,7 @@ class CheckinService:
     ) -> Dict[str, Any]:
         """Save a daily check-in and update accountability streaks."""
         checkin_date = target_date or today_ist().isoformat()
-        now_ts = now_ist().isoformat()
+        now_ts = now_iso()
 
         with self.memory_manager._get_connection() as conn:
             conn.execute('''
@@ -193,7 +193,7 @@ class CheckinService:
 
     def get_life_ticker_data(self, user_id: int) -> Dict[str, Any]:
         """Compute the live waking window, progress percentage, active phase, and seconds remaining."""
-        now = now_ist()
+        now = now_ist_naive()
         today = today_ist()
 
         # Fetch sleep/wake times from user_life_audit

@@ -106,20 +106,9 @@ describe('Phase F5 — App Shell & Responsive Layout', () => {
       />
     );
 
-    // Title should be visible
-    const titleBtn = screen.getByRole('button', { name: /Deep Systems Design/i });
-    expect(titleBtn).toBeInTheDocument();
-
-    // Open dropdown
-    fireEvent.click(titleBtn);
-
-    // Rename button should appear
-    const renameItem = screen.getByRole('menuitem', { name: /Rename chat/i });
-    expect(renameItem).toBeInTheDocument();
-
-    // Click rename
-    fireEvent.click(renameItem);
-    expect(onRenameSession).toHaveBeenCalledTimes(1);
+    // Title text should be visible as non-interactive header title
+    const titleText = screen.getByText(/Deep Systems Design/i);
+    expect(titleText).toBeInTheDocument();
   });
 
   it('test_content_column_max_width_applied: content-column class is used for central optical axis', () => {

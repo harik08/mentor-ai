@@ -1,12 +1,13 @@
 import asyncio
 import json
 from datetime import datetime
-from pywebpush import webpush, WebPushException
+from app.services.notification_service import send_push
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.config.settings import settings
+from app.utils.tz import now_ist_naive
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -15,7 +16,7 @@ CHECK_INTERVAL_SECONDS = 300  # Check every 5 minutes
 
 async def process_proactive_interventions(memory_manager: MemoryManager, task_service: TaskService):
     user_id = 12345  # Primary user context
-    now = datetime.now()
+    now = now_ist_naive()
     current_time_str = now.strftime("%H:%M")
     current_hour = now.hour
     
@@ -46,10 +47,14 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
                 briefing = await generate_daily_briefing(user_id, memory_manager)
                 if briefing and briefing.get("message"):
                     msg = briefing["message"]
-                    msg_content = f"[DAILY MENTOR BRIEFING]\n{msg}"
-                    memory_manager.add_chat_message(session_hash, "ai", msg_content)
-                    memory_manager.log_proactive_intervention(user_id, "daily_briefing", msg_content)
-                    send_push_notification(user_id, task_service, "Your Daily Briefing", msg)
+                    memory_manager.add_chat_message(
+                        session_hash, "ai", msg, message_kind="proactive", proactive_type="daily_briefing"
+                    )
+                    memory_manager.log_proactive_intervention(user_id, "daily_briefing", msg)
+                    await send_push(
+                        user_id, "Your Daily Briefing", msg[:160],
+                        tag="daily_briefing", task_service=task_service
+                    )
             except Exception as e:
                 logger.error(f"Error in daily briefing intervention: {e}")
 
@@ -67,35 +72,74 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
             )
             try:
                 msg = await llm_router.get_response("Execute midday directive check.", prompt, chat_history=chat_history)
-                msg_content = f"[PROACTIVE DIRECTIVE CHECK]\n{msg}"
-                memory_manager.add_chat_message(session_hash, "ai", msg_content)
-                memory_manager.log_proactive_intervention(user_id, "midday_check", msg_content)
-                send_push_notification(user_id, task_service, "Directive Check", msg)
+                memory_manager.add_chat_message(
+                    session_hash, "ai", msg, message_kind="proactive", proactive_type="midday_check"
+                )
+                memory_manager.log_proactive_intervention(user_id, "midday_check", msg)
+                await send_push(
+                    user_id, "Directive Check", msg[:160],
+                    tag="midday_check", task_service=task_service
+                )
             except Exception as e:
                 logger.error(f"Error in midday directive check: {e}")
 
     # ---------------------------------------------
-    # INTERVENTION 3: Anti-Ghosting Intercept
+    # INTERVENTION 3: Escalating Silence Intercept
     # ---------------------------------------------
-    sessions = memory_manager.get_user_sessions(user_id)
-    if sessions and sessions[0].get("last_message_at"):
+    from app.accountability import store as acc_store
+
+    last_user_at = acc_store.get_last_user_message_at(user_id)
+    if last_user_at:
         try:
-            last_msg_time = datetime.strptime(sessions[0]["last_message_at"].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S")
-            hours_inactive = (now - last_msg_time).total_seconds() / 3600.0
-            if hours_inactive >= 36:
-                if not memory_manager.has_intervention_fired_today(user_id, "anti_ghosting"):
-                    logger.info(f"Triggering Anti-Ghosting Intercept proactive intervention for user {user_id}")
-                    prompt = (
-                        "You are an authoritative AI Mentor. The user has been silent for over 36 hours. "
-                        "Call out this ghosting behavior directly (2-3 sentences max). Warn them against slipping into avoidance and demand an immediate status report. Zero emojis."
-                    )
-                    msg = await llm_router.get_response("Execute anti-ghosting check.", prompt, chat_history=chat_history)
-                    msg_content = f"[ANTI-GHOSTING INTERCEPT]\n{msg}"
-                    memory_manager.add_chat_message(session_hash, "ai", msg_content)
-                    memory_manager.log_proactive_intervention(user_id, "anti_ghosting", msg_content)
-                    send_push_notification(user_id, task_service, "Mentor Check-In", msg)
+            if isinstance(last_user_at, str):
+                dt_str = last_user_at.replace("Z", "").replace(" ", "T")
+                last_msg_dt = datetime.fromisoformat(dt_str)
+            else:
+                last_msg_dt = last_user_at
+            hours_silent = (now - last_msg_dt).total_seconds() / 3600.0
+            days_silent = int(hours_silent // 24)
+
+            tier = None
+            if days_silent >= 7:
+                tier = ("silence_t4", "You have not spoken to them in over a week.")
+            elif days_silent >= 4:
+                tier = ("silence_t3", f"They have been silent for {days_silent} days.")
+            elif days_silent >= 2:
+                tier = ("silence_t2", f"They have been silent for {days_silent} days.")
+            elif hours_silent >= 30:
+                tier = ("silence_t1", "They have been silent for more than a day.")
+
+            if tier and not memory_manager.has_intervention_fired_today(user_id, tier[0]):
+                packet = ""
+                try:
+                    from app.accountability.engine import compute_state
+                    from app.accountability.context_packet import build_state_packet
+                    packet = build_state_packet(user_id, compute_state(user_id))
+                except Exception:
+                    pass
+
+                prompt = (
+                    "You are their long-term personal mentor and you are responsible for their progress.\n"
+                    f"{tier[1]} Do not greet them. Do not ask how they have been.\n"
+                    "Open by naming the silence and what it is costing them, using the concrete facts below. "
+                    "Reference at least one specific commitment, streak, or goal by name. "
+                    "End with one direct demand for a status report on a named item. "
+                    "3-5 sentences. Zero emojis. Zero pleasantries.\n\n"
+                    f"{packet}"
+                )
+                msg = await llm_router.get_response(
+                    "Execute silence intercept.", prompt, chat_history=chat_history
+                )
+                memory_manager.add_chat_message(
+                    session_hash, "ai", msg, message_kind="proactive", proactive_type=tier[0]
+                )
+                memory_manager.log_proactive_intervention(user_id, tier[0], msg)
+                await send_push(
+                    user_id, "Your mentor is waiting", msg[:160],
+                    tag=tier[0], task_service=task_service, respect_quiet_hours=True
+                )
         except Exception as e:
-            logger.error(f"Error checking anti-ghosting threshold: {e}")
+            logger.error(f"Error in silence intercept: {e}")
 
     # ---------------------------------------------
     # INTERVENTION 4: Contextual Emotional Follow-Up
@@ -111,29 +155,16 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
             )
             try:
                 msg = await llm_router.get_response("Execute emotional follow-up check.", prompt, chat_history=chat_history)
-                msg_content = f"[PROACTIVE EMOTIONAL FOLLOW-UP]\n{msg}"
-                memory_manager.add_chat_message(session_hash, "ai", msg_content)
-                memory_manager.log_proactive_intervention(user_id, "emotional_followup", msg_content)
-                send_push_notification(user_id, task_service, "Mentor Check-In", msg)
+                memory_manager.add_chat_message(
+                    session_hash, "ai", msg, message_kind="proactive", proactive_type="emotional_followup"
+                )
+                memory_manager.log_proactive_intervention(user_id, "emotional_followup", msg)
+                await send_push(
+                    user_id, "Mentor Check-In", msg[:160],
+                    tag="emotional_followup", task_service=task_service
+                )
             except Exception as e:
                 logger.error(f"Error in emotional follow-up check: {e}")
-
-def send_push_notification(user_id: int, task_service: TaskService, title: str, body: str):
-    """Sends Web Push notification to user's registered browser/mobile devices."""
-    try:
-        subs = task_service.get_push_subscriptions(user_id)
-        for sub in subs:
-            try:
-                webpush(
-                    subscription_info=sub,
-                    data=json.dumps({"title": title, "body": body}),
-                    vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                    vapid_claims={"sub": settings.VAPID_SUBJECT}
-                )
-            except WebPushException as ex:
-                logger.error(f"WebPush failed: {repr(ex)}")
-    except Exception as err:
-        logger.error(f"Error dispatching push notifications: {err}")
 
 async def run_proactive_intervention_scheduler():
     logger.info("Proactive Intervention Scheduler started.")

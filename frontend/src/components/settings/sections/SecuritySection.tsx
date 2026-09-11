@@ -58,6 +58,7 @@ export const SecuritySection: React.FC<SecuritySectionProps> = ({
   return (
     <div className="settings-section-pane">
       <h3 className="settings-section-title">Security & Access</h3>
+      <p className="settings-section-subtitle">App lock and passcode.</p>
 
       {/* App Lock Switch */}
       <Field

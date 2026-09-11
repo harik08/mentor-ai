@@ -110,9 +110,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
   return (
     <div className="settings-section-pane">
       <h3 className="settings-section-title">Cognitive Mirror & Growth</h3>
-      <p className="settings-section-subtitle">
-        Review your mindset patterns, long-term learning goals, and AI-inferred cognitive insights.
-      </p>
+      <p className="settings-section-subtitle">Compliance, streaks, and cognitive profile.</p>
 
       {/* Sub tabs */}
       <div className="settings-segmented-row">

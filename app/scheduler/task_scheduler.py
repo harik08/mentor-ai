@@ -1,6 +1,6 @@
 import asyncio
 import json
-from pywebpush import webpush, WebPushException
+from app.services.notification_service import send_push
 from app.services.task_service import TaskService
 from app.memory.memory_manager import MemoryManager
 from app.services.router import llm_router
@@ -49,24 +49,13 @@ async def process_due_tasks(task_service: TaskService, memory_manager: MemoryMan
             }
             memory_manager.add_chat_message(
                 session_hash, 
-                "assistant", 
+                "ai", 
                 ai_message,
                 task_proposal=json.dumps(task_proposal_data),
                 task_status="pending_checkin"
             )
             
-            # Get Push Subscriptions
-            subs = task_service.get_push_subscriptions(user_id)
-            for sub in subs:
-                try:
-                    webpush(
-                        subscription_info=sub,
-                        data=json.dumps({"title": "Mentor Check-in", "body": ai_message}),
-                        vapid_private_key=settings.VAPID_PRIVATE_KEY,
-                        vapid_claims={"sub": settings.VAPID_SUBJECT}
-                    )
-                except WebPushException as ex:
-                    logger.error(f"WebPush failed: {repr(ex)}")
+            await send_push(user_id, "Mentor Check-in", ai_message, tag=f"task_{task_id}", task_service=task_service)
             
             # Mark Task as notified (Fix D4 — never assume completed)
             task_service.mark_notified(task_id)

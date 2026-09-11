@@ -39,11 +39,30 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [selectedVoice, setSelectedVoiceState] = useState<string>(() => {
-    return localStorage.getItem('mentor_selected_voice') || 'en-US-Standard-C';
+    return localStorage.getItem('mentor_selected_voice') || 'en-US-AvaMultilingualNeural';
   });
 
   const [autoSpeakProactiveOnly, setAutoSpeakProactiveOnlyState] = useState<boolean>(() => {
     return localStorage.getItem('mentor_auto_speak_proactive') === 'true';
+  });
+
+  const [speechEngine, setSpeechEngineState] = useState<'device' | 'server'>(() => {
+    const stored = localStorage.getItem('mentor_speech_engine');
+    return stored === 'server' ? 'server' : 'device';
+  });
+
+  const [deviceVoiceURI, setDeviceVoiceURIState] = useState<string>(() => {
+    return localStorage.getItem('mentor_device_voice') || '';
+  });
+
+  const [speechRate, setSpeechRateState] = useState<number>(() => {
+    const stored = Number(localStorage.getItem('mentor_speech_rate'));
+    return Number.isFinite(stored) && stored >= 0.5 && stored <= 2 ? stored : 1;
+  });
+
+  const [speechPitch, setSpeechPitchState] = useState<number>(() => {
+    const stored = Number(localStorage.getItem('mentor_speech_pitch'));
+    return Number.isFinite(stored) && stored >= 0.5 && stored <= 1.5 ? stored : 1;
   });
 
   const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() => {
@@ -51,11 +70,11 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [passcodeEnabled, setPasscodeEnabledState] = useState<boolean>(() => {
-    return localStorage.getItem('mentor_passcode_enabled') !== 'false';
+    return localStorage.getItem('mentor_passcode_enabled') === 'true';
   });
 
   const [passcode, setPasscodeState] = useState<string>(() => {
-    return localStorage.getItem('mentor_passcode') || '0808';
+    return localStorage.getItem('mentor_passcode') || '';
   });
 
   const setTheme = useCallback((val: ThemeMode) => {
@@ -106,6 +125,26 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem('mentor_auto_speak_proactive', String(val));
   }, []);
 
+  const setSpeechEngine = useCallback((val: 'device' | 'server') => {
+    setSpeechEngineState(val);
+    localStorage.setItem('mentor_speech_engine', val);
+  }, []);
+
+  const setDeviceVoiceURI = useCallback((val: string) => {
+    setDeviceVoiceURIState(val);
+    localStorage.setItem('mentor_device_voice', val);
+  }, []);
+
+  const setSpeechRate = useCallback((val: number) => {
+    setSpeechRateState(val);
+    localStorage.setItem('mentor_speech_rate', String(val));
+  }, []);
+
+  const setSpeechPitch = useCallback((val: number) => {
+    setSpeechPitchState(val);
+    localStorage.setItem('mentor_speech_pitch', String(val));
+  }, []);
+
   const setSidebarCollapsed = useCallback((val: boolean) => {
     setSidebarCollapsedState(val);
     localStorage.setItem('mentor_sidebar_collapsed', String(val));
@@ -119,6 +158,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const setPasscode = useCallback((val: string) => {
     setPasscodeState(val);
     localStorage.setItem('mentor_passcode', val);
+  }, []);
+
+  useEffect(() => {
+    const legacy = localStorage.getItem('mentor_selected_voice');
+    if (legacy && legacy.includes('-Standard-')) {
+      localStorage.setItem('mentor_selected_voice', 'en-US-AvaMultilingualNeural');
+      setSelectedVoiceState('en-US-AvaMultilingualNeural');
+    }
   }, []);
 
   useEffect(() => {
@@ -143,6 +190,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         autoSpeak,
         selectedVoice,
         autoSpeakProactiveOnly,
+        speechEngine,
+        deviceVoiceURI,
+        speechRate,
+        speechPitch,
         sidebarCollapsed,
         passcodeEnabled,
         passcode,
@@ -154,6 +205,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setAutoSpeak,
         setSelectedVoice,
         setAutoSpeakProactiveOnly,
+        setSpeechEngine,
+        setDeviceVoiceURI,
+        setSpeechRate,
+        setSpeechPitch,
         setSidebarCollapsed,
         setPasscodeEnabled,
         setPasscode,

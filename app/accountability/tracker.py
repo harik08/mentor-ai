@@ -20,6 +20,8 @@ ACC_DAY_ROLLOVER_HOUR = 2  # The accountability day for date D runs until D+1 02
 ACC_SKIP_WARN_COUNT = 3    # Number of skips in 30d before displaying a friction warning
 
 
+from app.utils.tz import now_ist_naive, now_iso
+
 def accountability_day(now_ist: Optional[datetime] = None) -> str:
     """
     Returns the active accountability date string 'YYYY-MM-DD'.
@@ -27,7 +29,7 @@ def accountability_day(now_ist: Optional[datetime] = None) -> str:
     This is the ONLY place in the codebase where the active accountability day is decided.
     """
     if now_ist is None:
-        now_ist = datetime.now()
+        now_ist = now_ist_naive()
     if now_ist.hour < ACC_DAY_ROLLOVER_HOUR:
         return (now_ist.date() - timedelta(days=1)).isoformat()
     return now_ist.date().isoformat()
@@ -238,7 +240,7 @@ def record_status(
     longest_streak = comm.get("longest_streak", 0)
     last_completed = comm.get("last_completed_on", "")
     
-    completed_at = datetime.now().isoformat() if status == "done" else None
+    completed_at = now_iso() if status == "done" else None
     
     # ── Streak Calculation Rule ──
     if status == "done":

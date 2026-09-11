@@ -93,16 +93,35 @@ class TaskService:
         return tasks
 
     def add_push_subscription(self, user_id: int, subscription_info: dict):
+        endpoint = (subscription_info or {}).get("endpoint")
+        if not endpoint:
+            logger.warning(f"Rejected push subscription without endpoint for user {user_id}")
+            return
         try:
             sub_json = json.dumps(subscription_info)
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute('''
-                    INSERT INTO push_subscriptions (user_id, subscription_info, created_at)
-                    VALUES (?, ?, CURRENT_TIMESTAMP)
-                ''', (user_id, sub_json))
+                    INSERT INTO push_subscriptions (user_id, subscription_info, endpoint, created_at)
+                    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                    ON CONFLICT(user_id, endpoint) DO UPDATE SET
+                        subscription_info = excluded.subscription_info,
+                        created_at = CURRENT_TIMESTAMP
+                ''', (user_id, sub_json, endpoint))
                 conn.commit()
         except Exception as e:
             logger.error(f"Error saving push subscription for user {user_id}: {e}")
+
+    def remove_push_subscription(self, user_id: int, endpoint: str) -> None:
+        """Deletes a subscription that the push service reported as gone (HTTP 404/410)."""
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                    (user_id, endpoint)
+                )
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error removing push subscription for user {user_id}: {e}")
 
     def get_push_subscriptions(self, user_id: int) -> List[dict]:
         subs = []

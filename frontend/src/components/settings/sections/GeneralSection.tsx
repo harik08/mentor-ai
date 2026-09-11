@@ -41,6 +41,7 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   return (
     <div className="settings-section-pane">
       <h3 className="settings-section-title">General Preferences</h3>
+      <p className="settings-section-subtitle">Appearance, density, and chat behaviour.</p>
 
       {/* Theme */}
       <Field label="Color Theme" description="Select your preferred application appearance.">

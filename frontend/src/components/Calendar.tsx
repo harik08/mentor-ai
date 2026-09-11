@@ -55,24 +55,20 @@ export interface CalendarDialogProps extends CalendarProps {
   onClose: () => void;
 }
 
+import { istTodayStr, formatIstDate, addDays } from '../utils/istDate';
+
 export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
-  // Format current date in YYYY-MM-DD
-  const getTodayStr = () => {
-    const d = new Date();
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
+  const getTodayStr = istTodayStr;
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayStr);
-  const [activeTab, setActiveTab] = useState<'tasks' | 'scheduled'>('tasks');
+  const [activeTab, setActiveTab] = useState<'tasks' | 'scheduled' | 'month'>('tasks');
   const [dayView, setDayView] = useState<DayTrackerView | null>(null);
   const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
   const [goals, setGoals] = useState<GoalData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState(0);
+  const [monthData, setMonthData] = useState<{ days: Record<string, { counts: { total: number; done: number; missed: number }; status: string }> } | null>(null);
 
   const { tickerData } = useTicker(userId);
 
@@ -115,6 +111,46 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
     }
     return dates;
   }, [selectedDate]);
+
+  // Load Month Grid data
+  const loadMonthData = useCallback(async () => {
+    try {
+      const current = new Date(selectedDate + 'T12:00:00');
+      const year = current.getFullYear();
+      const month = current.getMonth() + 1;
+      const data = await fetchJsonWithRetry<{ days: Record<string, any> }>(
+        `${API_BASE}/api/tracker/month?user_id=${userId}&year=${year}&month=${month}`,
+        {},
+        { retries: 1 }
+      );
+      setMonthData(data);
+    } catch {
+      // Ignore non-critical month grid error
+    }
+  }, [userId, selectedDate]);
+
+  useEffect(() => {
+    if (activeTab === 'month') {
+      loadMonthData();
+    }
+  }, [activeTab, loadMonthData, refreshTick]);
+
+  // Mark all pending tasks done
+  const handleMarkAllDone = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/tracker/mark-all-done`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, date: selectedDate }),
+      });
+      if (res.ok) {
+        setRefreshTick((t) => t + 1);
+        onNotify?.({ title: 'All Completed', desc: 'All pending tasks marked as done for today.', type: 'success' });
+      }
+    } catch {
+      onNotify?.({ title: 'Error', desc: 'Could not mark all tasks as done.', type: 'error' });
+    }
+  };
 
   // Load tracker data for the selected day
   const loadDayData = useCallback(async () => {
@@ -307,8 +343,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   // Date formatting helpers
   const formatSelectedDateHeader = (dateStr: string) => {
     try {
-      const d = new Date(dateStr + 'T12:00:00');
-      return d.toLocaleDateString(undefined, {
+      return formatIstDate(dateStr, {
         weekday: 'long',
         month: 'short',
         day: 'numeric',
@@ -317,6 +352,85 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
     } catch {
       return dateStr;
     }
+  };
+
+  const renderMonthGrid = () => {
+    const current = new Date(selectedDate + 'T12:00:00');
+    const year = current.getFullYear();
+    const month = current.getMonth();
+    const monthName = current.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+    const firstDayOfMonth = new Date(year, month, 1);
+    const startingDayOfWeek = (firstDayOfMonth.getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const cells = [];
+    for (let i = 0; i < startingDayOfWeek; i++) {
+      cells.push(<div key={`blank-start-${i}`} className="calendar-month-cell is-outside" />);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const monthStr = String(month + 1).padStart(2, '0');
+      const dayStr = String(d).padStart(2, '0');
+      const dateStr = `${year}-${monthStr}-${dayStr}`;
+      const dayInfo = monthData?.days?.[dateStr];
+      const isSelected = dateStr === selectedDate;
+
+      cells.push(
+        <div
+          key={dateStr}
+          className={`calendar-month-cell ${isSelected ? 'is-selected' : ''}`}
+          onClick={() => {
+            setSelectedDate(dateStr);
+            setActiveTab('tasks');
+          }}
+        >
+          <span className="calendar-month-date-num">{d}</span>
+          {dayInfo && (
+            <span
+              className={`calendar-month-dot ${dayInfo.status}`}
+              title={`${dayInfo.counts.done}/${dayInfo.counts.total} completed`}
+            />
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="calendar-month-grid-wrapper">
+        <div className="calendar-month-header">
+          <h3 className="calendar-month-title">{monthName}</h3>
+          <div className="calendar-date-nav">
+            <button
+              className="calendar-nav-arrow"
+              onClick={() => {
+                const prev = new Date(year, month - 1, 1);
+                setSelectedDate(prev.toISOString().split('T')[0]);
+              }}
+            >
+              ‹
+            </button>
+            <button
+              className="calendar-nav-arrow"
+              onClick={() => {
+                const next = new Date(year, month + 1, 1);
+                setSelectedDate(next.toISOString().split('T')[0]);
+              }}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+        <div className="calendar-month-grid">
+          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((h) => (
+            <div key={h} className="calendar-month-day-header">
+              {h}
+            </div>
+          ))}
+          {cells}
+        </div>
+      </div>
+    );
   };
 
   const pendingItems = dayView?.items.filter((it) => it.status === 'pending' || it.status === 'unknown') || [];
@@ -341,6 +455,12 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
             Daily Tasks & Habits
           </button>
           <button
+            className={`calendar-tab-btn ${activeTab === 'month' ? 'active' : ''}`}
+            onClick={() => setActiveTab('month')}
+          >
+            Month Grid
+          </button>
+          <button
             className={`calendar-tab-btn ${activeTab === 'scheduled' ? 'active' : ''}`}
             onClick={() => setActiveTab('scheduled')}
           >
@@ -349,8 +469,17 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
         </div>
       </div>
 
-      {activeTab === 'tasks' ? (
+      {activeTab === 'month' ? (
+        renderMonthGrid()
+      ) : activeTab === 'tasks' ? (
         <>
+          {/* ── Celebration Banner ── */}
+          {dayView?.completion_rate === 1 && dayView.counts.total > 0 && (
+            <div className="calendar-celebration-banner">
+              <span>🎉 All set for today! Great momentum.</span>
+            </div>
+          )}
+
           {/* ── Life Ticker Hero (Workstream E) ── */}
           {tickerData && (
             <div className="life-ticker-hero" role="region" aria-label="Life Ticker">
@@ -361,6 +490,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
                   <span>⏰ Wake: <strong>{tickerData.waketime}</strong></span>
                   <span>🌙 Bed: <strong>{tickerData.bedtime}</strong></span>
                   <span>⏳ Waking Window: <strong>{tickerData.total_waking_hours}h</strong></span>
+                  <span className="ticker-tz-tag">IST</span>
                 </div>
               </div>
               <div className="ticker-ring-container">
@@ -389,11 +519,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
             <div className="calendar-date-nav">
               <button
                 className="calendar-nav-arrow"
-                onClick={() => {
-                  const d = new Date(selectedDate + 'T12:00:00');
-                  d.setDate(d.getDate() - 1);
-                  setSelectedDate(d.toISOString().split('T')[0]);
-                }}
+                onClick={() => setSelectedDate(addDays(selectedDate, -1))}
                 aria-label="Previous Day"
                 title="Previous Day"
               >
@@ -407,11 +533,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
               </button>
               <button
                 className="calendar-nav-arrow"
-                onClick={() => {
-                  const d = new Date(selectedDate + 'T12:00:00');
-                  d.setDate(d.getDate() + 1);
-                  setSelectedDate(d.toISOString().split('T')[0]);
-                }}
+                onClick={() => setSelectedDate(addDays(selectedDate, 1))}
                 aria-label="Next Day"
                 title="Next Day"
               >
@@ -455,12 +577,23 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
               )}
             </div>
 
-            <button
-              className="btn-primary btn--sm calendar-add-task-btn"
-              onClick={() => setShowAddForm(!showAddForm)}
-            >
-              {showAddForm ? '✕ Close' : '+ Add Task / Habit'}
-            </button>
+            <div className="calendar-action-buttons-group">
+              {pendingItems.length > 0 && (
+                <button
+                  className="btn-secondary btn--sm calendar-mark-all-btn"
+                  onClick={handleMarkAllDone}
+                  title="Mark all pending tasks as done"
+                >
+                  ✓ Mark All Done
+                </button>
+              )}
+              <button
+                className="btn-primary btn--sm calendar-add-task-btn"
+                onClick={() => setShowAddForm(!showAddForm)}
+              >
+                {showAddForm ? '✕ Close' : '+ Add Task / Habit'}
+              </button>
+            </div>
           </div>
 
           {/* ── Add Task / Commitment Form ── */}

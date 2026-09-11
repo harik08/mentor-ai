@@ -32,9 +32,14 @@ class Settings(BaseSettings):
     FALLBACK_MODELS: str = "deepseek/deepseek-chat,gemini/gemini-2.5-flash"
     REASONING_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash-lite,gemini/gemini-2.5-flash,deepseek/deepseek-chat"
     RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.5-flash,gemini/gemini-2.5-flash-lite,deepseek/deepseek-chat"
-    TEMPERATURE: float = 0.9
-    TOP_P: float = 0.95
-    MAX_TOKENS: Optional[int] = None
+    TEMPERATURE: float = 0.65
+    TOP_P: float = 0.9
+    MAX_TOKENS: Optional[int] = 900
+    ANALYZER_TEMPERATURE: float = 0.1
+    ANALYZER_MAX_TOKENS: int = 400
+    REASONING_EFFORT: str = "low"        # "" disables thinking; low|medium|high
+    LLM_TIMEOUT_SECONDS: int = 45
+    EXTRA_CORS_ORIGINS: str = ""
     ACTIVE_SESSION_SUMMARIZATION_THRESHOLD: int = 30
     MIN_COOLDOWN_MESSAGES: int = 5
     GROQ_API_KEY: str = ""
@@ -60,8 +65,10 @@ class Settings(BaseSettings):
     TICKER_ENABLED: bool = True
 
     # Token Budgets & Feature Flags (P7 / P8 / P10 knobs)
-    HISTORY_TOKEN_BUDGET: int = 2500
-    STATE_PACKET_TOKEN_BUDGET: int = 450
+    HISTORY_TOKEN_BUDGET: int = 6000
+    HISTORY_MIN_TURNS: int = 8
+    STATE_PACKET_TOKEN_BUDGET: int = 600
+    SEMANTIC_MEMORY_TOKEN_BUDGET: int = 800
     ACC_ENABLED: bool = True
     ACC_PROACTIVE_ENABLED: bool = True
     ACC_PACKET_IN_PROMPT: bool = True

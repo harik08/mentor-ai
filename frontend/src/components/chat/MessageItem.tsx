@@ -47,8 +47,23 @@ const MessageItem: React.FC<MessageItemProps> = ({
   let displayContent = msg.content;
   let proactiveBadgeText = '';
 
+  const PROACTIVE_LABELS: Record<string, string> = {
+    daily_briefing: 'DAILY BRIEFING',
+    midday_check: 'DIRECTIVE CHECK',
+    silence_t1: 'CHECK-IN',
+    silence_t2: 'SILENCE INTERCEPT',
+    silence_t3: 'SILENCE INTERCEPT',
+    silence_t4: 'ESCALATION',
+    emotional_followup: 'EMOTIONAL CHECK-IN',
+    overdue_instance: 'OVERDUE',
+    repeated_failure: 'PATTERN ALERT',
+    deadline_approaching: 'DEADLINE',
+  };
+
   if (msg.role === 'ai') {
-    if (displayContent.startsWith('[PROACTIVE MENTOR BRIEFING]')) {
+    if (msg.proactive_type && PROACTIVE_LABELS[msg.proactive_type]) {
+      proactiveBadgeText = PROACTIVE_LABELS[msg.proactive_type];
+    } else if (displayContent.startsWith('[PROACTIVE MENTOR BRIEFING]')) {
       proactiveBadgeText = 'PROACTIVE BRIEFING';
       displayContent = displayContent.replace('[PROACTIVE MENTOR BRIEFING]', '').trim();
     } else if (displayContent.startsWith('[PROACTIVE DIRECTIVE CHECK]')) {
@@ -61,6 +76,8 @@ const MessageItem: React.FC<MessageItemProps> = ({
       proactiveBadgeText = 'EMOTIONAL CHECK-IN';
       displayContent = displayContent.replace('[PROACTIVE EMOTIONAL FOLLOW-UP]', '').trim();
     }
+
+    displayContent = displayContent.replace(/^\[[A-Z0-9_\s-]+\]\s*/, '');
   }
 
   const handleCopyUser = useCallback(async () => {

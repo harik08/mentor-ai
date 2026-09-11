@@ -9,17 +9,19 @@ import sqlite3
 from typing import Optional, List, Dict, Any, Union
 from datetime import datetime, date
 
+from app.config.paths import DB_PATH
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-DB_PATH = "app/db/memories.db"
 
 
 def _get_conn(db_path: Optional[str] = None) -> sqlite3.Connection:
     if db_path is None:
         db_path = DB_PATH
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -371,6 +373,8 @@ def count_dispatched_today(user_id: int, db_path: Optional[str] = None) -> int:
     except Exception as e:
         logger.error(f"Error counting dispatched events for user {user_id}: {e}")
         return 0
+
+get_dispatched_push_count = count_dispatched_today
 
 
 def get_last_user_message_at(user_id: int, db_path: Optional[str] = None) -> Optional[str]:

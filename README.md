@@ -36,10 +36,13 @@
 - **Life Audit Baseline Assessment**: Interactive onboarding and periodic calibration assessing sleep routines, distraction leakage, time loss, and core friction patterns.
 - **Mentor Directives**: The assistant assigns actionable daily directives, validates compliance, and logs verification notes.
 
-### 5. 🎙️ Multimodal & Research Engine
+### 5. 🎙️ Multimodal & Speech Engine
 - **Voice-to-Text (Groq Whisper)**: Ultra-fast voice input transcription powered by `whisper-large-v3-turbo`.
-- **Text-to-Speech (Edge TTS)**: High-fidelity natural neural voice streaming with custom voice selection and playback controls.
-- **Live Web Search & Deep Research**: Live internet searches via DuckDuckGo and structured multi-step deep research plans.
+- **Device Speech Synthesis (Web Speech API)**: Instant, zero-latency, on-device neural voice playback using standard browser APIs (`window.speechSynthesis`).
+- **Server Voice Fallback (Edge TTS)**: Opt-in server-side neural speech synthesis (`/api/audio/tts`) for browsers without local voice support.
+
+### 6. 🇮🇳 IST Accountability & Timezone System
+- **Accountability Day**: All daily tracking, streaks, and check-ins operate in Indian Standard Time (IST, UTC+05:30) with a `02:00` AM day rollover boundary handled by `tracker.accountability_day()`.
 
 ### 6. 💻 Premium React 19 Web Client
 - **Interactive Calendar & Timeline**: Unified day/week/month views with habit checklists, status toggles, and milestone tracking.
@@ -272,6 +275,16 @@ mentor-ai/
    npm run dev
    ```
    The client will be running at `http://localhost:5173`.
+
+---
+
+### 3. 🌐 Production Deployment & Platform Notes
+
+- **Backend Location Independence**: Database paths are anchored automatically via `app/config/paths.py`. Starting `uvicorn` from any directory cleanly resolves `app/db/memories.db` and ChromaDB embeddings.
+- **Speech Engine**: Spoken responses synthesize directly on the client via `window.speechSynthesis` (Web Speech API). On iOS/Safari, enhanced neural voices can be downloaded in *Settings → Accessibility → Spoken Content → Voices*. Note that spoken audio plays while the app is active in the foreground; background/closed reminders arrive as Web Push notifications.
+- **Production Server Topology**: Run `uvicorn` behind Apache 2.4 reverse proxy with `--workers 1` (single process keeps all 7 background schedulers synchronized and avoids duplicate pushes/locks).
+- **HTTPS & Web Push / PWA**: HTTPS (e.g. via Certbot) is mandatory for persistent microphone access (`getUserMedia`), Web Push, and PWA installation. On iOS 16.4+, Web Push requires the PWA to be added to the Home Screen (`Add to Home Screen`).
+- **Automated Deploy Script**: Use `bash scripts/deploy.sh` on the VPS to build the static frontend (`/var/www/mentor`), update dependencies, and restart `mentor-api.service`.
 
 ---
 
