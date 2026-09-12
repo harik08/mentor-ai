@@ -364,7 +364,10 @@ async def chat_stream(req: ChatStreamRequest):
             from app.services.research_service import generate_research_plan
             plan = await generate_research_plan(req.message)
             async def plan_generator():
-                yield f"[RESEARCH_PLAN] {json.dumps(plan)}\n"
+                try:
+                    yield f"[RESEARCH_PLAN] {json.dumps(plan)}\n"
+                finally:
+                    _active_streams.discard(req.session_hash)
             return StreamingResponse(
                 plan_generator(),
                 media_type="text/event-stream",
@@ -391,6 +394,9 @@ async def chat_stream(req: ChatStreamRequest):
                 token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 6000),
                 min_turns=getattr(settings, "HISTORY_MIN_TURNS", 8)
             )
+            # Avoid sending the current message twice in LLM history
+            if chat_history and chat_history[-1].get("role") == "user" and chat_history[-1].get("content") == req.message:
+                chat_history = chat_history[:-1]
 
         # 4.5 Accountability State Packet & Temporal Summary
         state_packet = ""
@@ -515,86 +521,89 @@ async def chat_stream(req: ChatStreamRequest):
             logger.debug(f"Token logging error: {tok_log_err}")
         
         async def event_generator():
-            accumulated_response = []
-            
-            # Stream the real cognitive monologue / internal thought
-            internal_thought = cognitive_state.get("internal_thought", "Analyzing context...")
-            yield f"[THOUGHT] {internal_thought}\n"
-                
-            # Send the task proposal if exists
-            if extracted_task and not is_temporary:
-                yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
-                
-            # Send the action bridge proposal if exists
-            if suggested_bridge and not is_temporary:
-                yield f"[ACTION_BRIDGE] {json.dumps(suggested_bridge)}\n"
-                
-            yield "[CONTENT] "
-                
             try:
-                response_models = [m.strip() for m in settings.RESPONSE_FALLBACK_MODELS.split(",") if m.strip()]
-                # Stream the content chunks
-                async for chunk in llm_router.get_response_stream(
-                    user_message=req.message,
-                    system_prompt=full_prompt,
-                    chat_history=chat_history,
-                    override_models=response_models
-                ):
-                    accumulated_response.append(chunk)
-                    yield chunk
-            except Exception as stream_err:
-                logger.error(f"Streaming error occurred: {stream_err}")
-                yield " [AI Mentor Connection Error]"
-            
-            # Save the final compiled AI response with metadata (skip for temporary)
-            full_reply = "".join(accumulated_response)
-            if full_reply and not is_temporary:
-                try:
-                    # Propose-only confirmation parser (P10 / Q5)
-                    clean_reply = full_reply
-                    final_action_bridge = suggested_bridge
-                    confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
-                    if confirm_matches:
-                        for cm in confirm_matches:
-                            try:
-                                cm_data = json.loads(cm)
-                                final_action_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
-                            except Exception:
-                                pass
-                        clean_reply = re.sub(r'\s*\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]\s*', ' ', full_reply, flags=re.DOTALL).strip()
-
-
-                    task_prop_json = json.dumps(extracted_task) if extracted_task else None
-                    task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
-                    action_br_json = json.dumps(final_action_bridge) if final_action_bridge else None
-                    
-                    await asyncio.to_thread(
-                        memory_manager.add_chat_message,
-                        req.session_hash, "ai", clean_reply,
-                        task_proposal=task_prop_json,
-                        task_status=task_stat,
-                        action_bridge=action_br_json
-                    )
-                    await asyncio.to_thread(
-                        vector_memory.add_interaction,
-                        req.user_id, req.message, clean_reply, session_hash=req.session_hash
-                    )
-                    logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
-                    
-                    # Proactively check and run summarization in the background
-                    try:
-                        from app.scheduler.summarization_scheduler import check_and_summarize_active_session
-                        asyncio.create_task(
-                            check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
-                        )
-                    except Exception as bg_err:
-                        logger.error(f"Failed to start background active-session summarization task: {bg_err}")
-                except Exception as save_err:
-                    logger.error(f"Error saving chat reply: {save_err}")
-            
-            # Emit stream completion sentinel
-            yield "\n[STREAM_END]\n"
+                accumulated_response = []
                 
+                # Stream the real cognitive monologue / internal thought
+                internal_thought = cognitive_state.get("internal_thought", "Analyzing context...")
+                yield f"[THOUGHT] {internal_thought}\n"
+                    
+                # Send the task proposal if exists
+                if extracted_task and not is_temporary:
+                    yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
+                    
+                # Send the action bridge proposal if exists
+                if suggested_bridge and not is_temporary:
+                    yield f"[ACTION_BRIDGE] {json.dumps(suggested_bridge)}\n"
+                    
+                yield "[CONTENT] "
+                    
+                try:
+                    response_models = [m.strip() for m in settings.RESPONSE_FALLBACK_MODELS.split(",") if m.strip()]
+                    # Stream the content chunks
+                    async for chunk in llm_router.get_response_stream(
+                        user_message=req.message,
+                        system_prompt=full_prompt,
+                        chat_history=chat_history,
+                        override_models=response_models
+                    ):
+                        accumulated_response.append(chunk)
+                        yield chunk
+                except Exception as stream_err:
+                    logger.error(f"Streaming error occurred: {stream_err}")
+                    yield " [AI Mentor Connection Error]"
+                
+                # Save the final compiled AI response with metadata (skip for temporary)
+                full_reply = "".join(accumulated_response)
+                if full_reply and not is_temporary:
+                    try:
+                        # Propose-only confirmation parser (P10 / Q5)
+                        clean_reply = full_reply
+                        final_action_bridge = suggested_bridge
+                        confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
+                        if confirm_matches:
+                            for cm in confirm_matches:
+                                try:
+                                    cm_data = json.loads(cm)
+                                    final_action_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
+                                except Exception:
+                                    pass
+                            clean_reply = re.sub(r'\s*\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]\s*', ' ', full_reply, flags=re.DOTALL).strip()
+
+
+                        task_prop_json = json.dumps(extracted_task) if extracted_task else None
+                        task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
+                        action_br_json = json.dumps(final_action_bridge) if final_action_bridge else None
+                        
+                        await asyncio.to_thread(
+                            memory_manager.add_chat_message,
+                            req.session_hash, "ai", clean_reply,
+                            task_proposal=task_prop_json,
+                            task_status=task_stat,
+                            action_bridge=action_br_json
+                        )
+                        await asyncio.to_thread(
+                            vector_memory.add_interaction,
+                            req.user_id, req.message, clean_reply, session_hash=req.session_hash
+                        )
+                        logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
+                        
+                        # Proactively check and run summarization in the background
+                        try:
+                            from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+                            asyncio.create_task(
+                                check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
+                            )
+                        except Exception as bg_err:
+                            logger.error(f"Failed to start background active-session summarization task: {bg_err}")
+                    except Exception as save_err:
+                        logger.error(f"Error saving chat reply: {save_err}")
+                
+                # Emit stream completion sentinel
+                yield "\n[STREAM_END]\n"
+            finally:
+                _active_streams.discard(req.session_hash)
+                    
         return StreamingResponse(
             event_generator(),
             media_type="text/event-stream",
@@ -607,6 +616,7 @@ async def chat_stream(req: ChatStreamRequest):
         )
         
     except Exception as e:
+        _active_streams.discard(req.session_hash)
         logger.error(f"Error starting chat stream: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 

@@ -35,6 +35,22 @@ async def process_proactive_interventions(memory_manager: MemoryManager, task_se
         logger.debug(f"Proactive daily limit reached ({dispatched_today}/{max_daily}). Skipping proactive interventions.")
         return
 
+    # Enforce minimum cooldown between proactive dispatches (3 hours)
+    last_dispatched = acc_store.get_last_dispatched_at(user_id)
+    if last_dispatched:
+        try:
+            if isinstance(last_dispatched, str):
+                dt_str = last_dispatched.replace("Z", "").replace(" ", "T")
+                last_dt = datetime.fromisoformat(dt_str)
+            else:
+                last_dt = last_dispatched
+            hours_since = (now - last_dt).total_seconds() / 3600.0
+            if hours_since < 3.0:
+                logger.debug(f"Proactive cooldown active ({hours_since:.1f}h < 3.0h). Skipping proactive interventions.")
+                return
+        except Exception as cd_err:
+            logger.debug(f"Cooldown parse check error: {cd_err}")
+
     # 1. Fetch User Data
     audit = memory_manager.get_life_audit(user_id)
     waketime_str = audit.get("sleep_waketime", "08:00") if audit else "08:00"

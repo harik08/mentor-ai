@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import logging
@@ -160,16 +161,21 @@ class CognitiveAnalyzer:
                 
             history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."
             
-            user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
+            # Truncate user_text for cognitive analysis so large messages don't overload context or slow down response
+            truncated_user_text = user_text[:1000] if len(user_text) > 1000 else user_text
+            user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {truncated_user_text}\n\nProvide the JSON analysis."
             
             reasoning_models = [m.strip() for m in settings.REASONING_FALLBACK_MODELS.split(",") if m.strip()]
             
-            raw_response = await llm_router.get_response(
-                user_message=user_message,
-                system_prompt=ANALYZER_PROMPT,
-                chat_history=[],
-                override_models=reasoning_models,
-                response_format={"type": "json_object"}
+            raw_response = await asyncio.wait_for(
+                llm_router.get_response(
+                    user_message=user_message,
+                    system_prompt=ANALYZER_PROMPT,
+                    chat_history=[],
+                    override_models=reasoning_models,
+                    response_format={"type": "json_object"}
+                ),
+                timeout=8.0
             )
             
             analysis = CognitiveAnalyzer._extract_json(raw_response)

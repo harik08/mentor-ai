@@ -54,9 +54,14 @@ async def dispatch_events(
     hydrated_events = []
     for ev in detected_events:
         ev_copy = dict(ev)
-        if not ev_copy.get("id"):
-            ev_copy["id"] = db_id_map.get(ev_copy.get("dedupe_key"))
-        hydrated_events.append(ev_copy)
+        ev_id = ev_copy.get("id") or db_id_map.get(ev_copy.get("dedupe_key"))
+        if ev_id:
+            ev_copy["id"] = ev_id
+            hydrated_events.append(ev_copy)
+        # If not found in db_events (status="new"), this event was already handled or suppressed!
+
+    if not hydrated_events:
+        return
 
     now = now_ist_naive()
     if is_quiet_hours(now):
@@ -74,6 +79,22 @@ async def dispatch_events(
         if suppressed_ids:
             store.set_events_status(suppressed_ids, "suppressed", db_path=db_path)
         return
+
+    # Enforce minimum cooldown between proactive dispatches (3 hours)
+    last_dispatched = store.get_last_dispatched_at(user_id, db_path=db_path)
+    if last_dispatched:
+        try:
+            if isinstance(last_dispatched, str):
+                dt_str = last_dispatched.replace("Z", "").replace(" ", "T")
+                last_dt = datetime.fromisoformat(dt_str)
+            else:
+                last_dt = last_dispatched
+            hours_since = (now - last_dt).total_seconds() / 3600.0
+            if hours_since < 3.0:
+                logger.info(f"Proactive cooldown active ({hours_since:.1f}h < 3.0h). Skipping.")
+                return
+        except Exception as cd_err:
+            logger.debug(f"Cooldown parse check error: {cd_err}")
 
     session = memory_manager.get_current_session(user_id)
     session_hash = session["session_hash"] if session else "default"

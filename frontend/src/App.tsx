@@ -706,7 +706,11 @@ export default function App() {
         if (isTemp) { setTempHistory((prev) => [...prev, partialMsg]); }
         else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, partialMsg]); }
       } else {
-        const errMsg: Message = { role: 'ai', content: 'Sorry, I lost my connection. Please check if the backend is running.' };
+        const errorDetail = getErrorMessage(err, 'Sorry, I lost my connection. Please check if the backend is running.');
+        const errMsg: Message = {
+          role: 'ai',
+          content: errorDetail.startsWith('Sorry') ? errorDetail : `⚠️ ${errorDetail}`
+        };
         if (isTemp) { setTempHistory((prev) => [...prev, errMsg]); }
         else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, errMsg]); }
       }

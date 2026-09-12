@@ -361,20 +361,71 @@ def set_events_status(event_ids: List[int], status: str, db_path: Optional[str] 
 
 
 def count_dispatched_today(user_id: int, db_path: Optional[str] = None) -> int:
-    """Counts how many proactive events were handled/dispatched today for rate limiting."""
+    """
+    Counts how many proactive events and interventions were dispatched today (IST date)
+    across both accountability_events and proactive_interventions tables for unified rate limiting.
+    """
     try:
+        from app.utils.tz import today_ist
+        today_str = today_ist().isoformat()
         with _get_conn(db_path) as conn:
+            # 1. Handled accountability events
             cursor = conn.execute('''
                 SELECT COUNT(*) FROM accountability_events
-                WHERE user_id = ? AND status = 'handled' AND date(handled_at) = date('now')
-            ''', (user_id,))
-            row = cursor.fetchone()
-            return row[0] if row else 0
+                WHERE user_id = ? AND status = 'handled'
+                AND (date(handled_at, '+5 hours 30 minutes') = ? OR dedupe_key LIKE ?)
+            ''', (user_id, today_str, f"%:{today_str}"))
+            acc_count = cursor.fetchone()[0] or 0
+
+            # 2. Logged proactive interventions (if table exists)
+            pro_count = 0
+            try:
+                cursor2 = conn.execute('''
+                    SELECT COUNT(*) FROM proactive_interventions
+                    WHERE user_id = ? AND (triggered_date = ? OR date(created_at, '+5 hours 30 minutes') = ?)
+                ''', (user_id, today_str, today_str))
+                pro_count = cursor2.fetchone()[0] or 0
+            except Exception:
+                pass
+
+            return acc_count + pro_count
     except Exception as e:
         logger.error(f"Error counting dispatched events for user {user_id}: {e}")
         return 0
 
 get_dispatched_push_count = count_dispatched_today
+
+
+def get_last_dispatched_at(user_id: int, db_path: Optional[str] = None) -> Optional[str]:
+    """Retrieves the timestamp of the most recent proactive event/intervention dispatched to user."""
+    try:
+        with _get_conn(db_path) as conn:
+            cursor = conn.execute('''
+                SELECT handled_at FROM accountability_events
+                WHERE user_id = ? AND status = 'handled' AND handled_at IS NOT NULL
+                ORDER BY handled_at DESC LIMIT 1
+            ''', (user_id,))
+            row1 = cursor.fetchone()
+            t1 = row1[0] if row1 else None
+
+            t2 = None
+            try:
+                cursor2 = conn.execute('''
+                    SELECT created_at FROM proactive_interventions
+                    WHERE user_id = ? AND created_at IS NOT NULL
+                    ORDER BY created_at DESC LIMIT 1
+                ''', (user_id,))
+                row2 = cursor2.fetchone()
+                t2 = row2[0] if row2 else None
+            except Exception:
+                pass
+
+            if t1 and t2:
+                return max(t1, t2)
+            return t1 or t2
+    except Exception as e:
+        logger.error(f"Error getting last dispatched time for user {user_id}: {e}")
+        return None
 
 
 def get_last_user_message_at(user_id: int, db_path: Optional[str] = None) -> Optional[str]:

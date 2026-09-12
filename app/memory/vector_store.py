@@ -92,10 +92,16 @@ class VectorMemoryManager:
         if not self.vector_store:
             return ""
             
+        query_text = (current_query or "").strip()
+        if not query_text:
+            return ""
+        if len(query_text) > 400:
+            query_text = query_text[:400]
+            
         try:
             # Filter specifically for this user's memory vector space and check relevance distance
             results_with_scores = self.vector_store.similarity_search_with_score(
-                query=current_query, 
+                query=query_text, 
                 k=k, 
                 filter={"user_id": user_id}
             )

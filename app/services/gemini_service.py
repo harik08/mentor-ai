@@ -35,10 +35,12 @@ class GeminiService(LLMService):
         temp = temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65)
         tokens = max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900)
         
+        timeout = getattr(settings, "LLM_TIMEOUT_SECONDS", 45)
         kwargs = {
             "temperature": temp,
             "top_p": getattr(settings, "TOP_P", 0.9),
             "max_tokens": tokens,
+            "timeout": timeout,
         }
         if response_format is not None:
             kwargs["response_format"] = response_format
@@ -55,7 +57,8 @@ class GeminiService(LLMService):
                         role = "assistant" if msg["role"] == "ai" else msg["role"]
                         messages.append({"role": role, "content": msg["content"]})
                         
-                messages.append({"role": "user", "content": user_message})
+                if not (messages and messages[-1].get("role") == "user" and messages[-1].get("content") == user_message):
+                    messages.append({"role": "user", "content": user_message})
                 response = await litellm.acompletion(
                     model=model,
                     messages=messages,
@@ -85,12 +88,14 @@ class GeminiService(LLMService):
         models_to_try = override_models if override_models is not None else self.models
         temp = temperature if temperature is not None else getattr(settings, "TEMPERATURE", 0.65)
         tokens = max_tokens if max_tokens is not None else getattr(settings, "MAX_TOKENS", 900)
+        timeout = getattr(settings, "LLM_TIMEOUT_SECONDS", 45)
 
         kwargs = {
             "temperature": temp,
             "top_p": getattr(settings, "TOP_P", 0.9),
             "max_tokens": tokens,
-            "stream": True
+            "stream": True,
+            "timeout": timeout,
         }
         if response_format is not None:
             kwargs["response_format"] = response_format
@@ -108,7 +113,8 @@ class GeminiService(LLMService):
                         role = "assistant" if msg["role"] == "ai" else msg["role"]
                         messages.append({"role": role, "content": msg["content"]})
                         
-                messages.append({"role": "user", "content": user_message})
+                if not (messages and messages[-1].get("role") == "user" and messages[-1].get("content") == user_message):
+                    messages.append({"role": "user", "content": user_message})
                 response = await litellm.acompletion(
                     model=model,
                     messages=messages,
