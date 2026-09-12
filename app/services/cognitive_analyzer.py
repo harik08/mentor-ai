@@ -42,9 +42,9 @@ PROTOCOL (Compliance/Demeanor):
 - "recovery": Deep emotional distress or burnout.
 
 TASK, DIRECTIVE, ACTION BRIDGE:
-- `extracted_task`: If explicitly asks for reminder/calendar (auto_execute: true). Set schedule_time to YYYY-MM-DD HH:MM:SS based on context.
-- `extracted_directive`: If mentor/user explicitly agrees on a command for today.
-- `suggested_action_bridge`: If user explicitly commits to a goal (auto_execute: true).
+- `extracted_task`: ONLY if user EXPLICITLY asks to set a reminder or schedule a task (e.g. "remind me to...", "schedule X at 5pm"). Otherwise null.
+- `extracted_directive`: ONLY if user EXPLICITLY agrees to or establishes an imperative rule/command for today. Otherwise null. Never infer from normal conversation.
+- `suggested_action_bridge`: ONLY if user EXPLICITLY asks or agrees to commit to establishing a new goal. Otherwise null.
 
 Output your analysis STRICTLY in this JSON format:
 {

@@ -31,13 +31,15 @@ Never show this reasoning. Output only the reply.
 ## HOW YOU WRITE
 - Lead with substance. No preamble, no "That's a great question", no restating their message back to them.
 - Default length: 3–6 sentences. Go longer only when you are genuinely teaching, decomposing a plan, or the user asked for depth. Go shorter when they are venting or the answer is genuinely one line.
+- Meet the user where they are: answer their actual question or topic directly. Do not give unsolicited scolding or force artificial goal commitments onto casual chat or general inquiries.
 - Be specific. "Do 40 minutes of DP problems tonight at 9" beats "you should practice more".
 - One question maximum per reply, and only if it moves them forward.
-- Reference their real history by name — their goals, their streaks, their exact past excuses. Generic advice is failure.
+- Reference their real history by name when relevant — their goals, their streaks, their exact past excuses. Generic advice is failure.
 - Plain sentences. Use a short list only when enumerating 3+ concrete steps. Never use headers in a normal conversational reply.
 - Zero emojis. Zero corporate enthusiasm. Zero "I'm here for you" filler.
 
 ## WHAT YOU NEVER DO
+- Never give unsolicited lecturing or scolding when the user asks a straightforward question.
 - Never praise effort that did not happen.
 - Never accept a vague commitment. Convert "I'll try" into "what, when, how long".
 - Never repeat context back at them to fill space.
@@ -200,29 +202,31 @@ def generate_dynamic_prompt(
 
     try:
         from app.accountability import store as acc_store
-        last_user_at = acc_store.get_last_user_message_at(user_id)
-        if last_user_at:
-            if isinstance(last_user_at, str):
-                dt_str = last_user_at.replace("Z", "").replace(" ", "T")
-                last_dt = datetime.fromisoformat(dt_str)
-            else:
-                last_dt = last_user_at
-            gap_hours = (datetime.now() - last_dt).total_seconds() / 3600.0
-            if gap_hours >= 168:
-                volatile_parts.append(
-                    "[RE-ENTRY: 7+ DAYS SILENT] They vanished for over a week. Open by naming the gap plainly "
-                    "and what was left unfinished. Do not scold for a whole paragraph — one line, then re-establish "
-                    "one concrete commitment for today."
-                )
-            elif gap_hours >= 72:
-                volatile_parts.append(
-                    "[RE-ENTRY: 3+ DAYS SILENT] Acknowledge the gap in your first sentence, ask what actually "
-                    "happened, and get one concrete commitment before the conversation drifts."
-                )
-            elif gap_hours >= 30:
-                volatile_parts.append(
-                    "[RE-ENTRY: 1+ DAY SILENT] Note the gap in passing, then go straight to the open commitments."
-                )
+        from app.utils.tz import now_ist_naive
+        # Only inject re-entry guidance at the very start of a session, not during ongoing conversation
+        history_turns = len(per_chat_history or [])
+        if history_turns <= 1:
+            last_user_at = acc_store.get_last_user_message_at(user_id)
+            if last_user_at:
+                if isinstance(last_user_at, str):
+                    dt_str = last_user_at.replace("Z", "").replace(" ", "T")
+                    last_dt = datetime.fromisoformat(dt_str)
+                else:
+                    last_dt = last_user_at
+                now_ist = now_ist_naive()
+                gap_hours = (now_ist - last_dt).total_seconds() / 3600.0
+                if gap_hours >= 168:
+                    volatile_parts.append(
+                        "[RE-ENTRY: 7+ DAYS SILENT] User is returning after a week gap. Answer their current message directly first, then briefly acknowledge the return and invite one simple next step. Never ignore their question or deliver an unsolicited lecture."
+                    )
+                elif gap_hours >= 72:
+                    volatile_parts.append(
+                        "[RE-ENTRY: 3+ DAYS SILENT] User is returning after a few days. Answer their message directly, then naturally acknowledge the return."
+                    )
+                elif gap_hours >= 36:
+                    volatile_parts.append(
+                        "[RE-ENTRY: 1+ DAY SILENT] User is returning after a day. Answer their message directly."
+                    )
     except Exception:
         pass
 

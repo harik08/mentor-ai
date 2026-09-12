@@ -1870,12 +1870,14 @@ class MemoryManager:
     # --- PROACTIVE INTERVENTION METHODS ---
 
     def has_intervention_fired_today(self, user_id: int, intervention_type: str) -> bool:
-        """Checks if a proactive intervention of a specific type has fired today for a user."""
+        """Checks if a proactive intervention of a specific type has fired today for a user (IST date)."""
         try:
+            from app.utils.tz import today_ist
+            today_str = today_ist().isoformat()
             with sqlite3.connect(self.db_path) as conn:
                 cursor = conn.execute(
-                    "SELECT COUNT(*) FROM proactive_interventions WHERE user_id = ? AND intervention_type = ? AND triggered_date = CURRENT_DATE",
-                    (user_id, intervention_type)
+                    "SELECT COUNT(*) FROM proactive_interventions WHERE user_id = ? AND intervention_type = ? AND (triggered_date = ? OR triggered_date = CURRENT_DATE)",
+                    (user_id, intervention_type, today_str)
                 )
                 return cursor.fetchone()[0] > 0
         except Exception as e:
@@ -1883,12 +1885,14 @@ class MemoryManager:
             return False
 
     def log_proactive_intervention(self, user_id: int, intervention_type: str, message: str):
-        """Logs a proactive intervention event."""
+        """Logs a proactive intervention event with IST date."""
         try:
+            from app.utils.tz import today_ist
+            today_str = today_ist().isoformat()
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute(
-                    "INSERT INTO proactive_interventions (user_id, intervention_type, message, triggered_date, created_at) VALUES (?, ?, ?, CURRENT_DATE, CURRENT_TIMESTAMP)",
-                    (user_id, intervention_type, message)
+                    "INSERT INTO proactive_interventions (user_id, intervention_type, message, triggered_date, created_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                    (user_id, intervention_type, message, today_str)
                 )
                 conn.commit()
         except Exception as e:

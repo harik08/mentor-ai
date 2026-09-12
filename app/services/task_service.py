@@ -66,7 +66,7 @@ class TaskService:
         try:
             with sqlite3.connect(self.db_path) as conn:
                 conn.execute(
-                    "UPDATE scheduled_tasks SET schedule_time = ?, postpone_count = postpone_count + 1, blockers = ? WHERE id = ?",
+                    "UPDATE scheduled_tasks SET schedule_time = ?, postpone_count = postpone_count + 1, blockers = ?, notified_at = NULL, status = 'pending' WHERE id = ?",
                     (new_schedule_time, reason, task_id)
                 )
                 conn.commit()
@@ -81,9 +81,9 @@ class TaskService:
             now_str = get_ist_now().strftime("%Y-%m-%d %H:%M:%S")
             with sqlite3.connect(self.db_path) as conn:
                 conn.row_factory = sqlite3.Row
-                # Select tasks whose schedule_time is <= now (IST) and are not completed
+                # Select tasks whose schedule_time is <= now (IST), not completed, and not yet notified
                 cursor = conn.execute(
-                    "SELECT * FROM scheduled_tasks WHERE schedule_time <= ? AND is_completed = 0",
+                    "SELECT * FROM scheduled_tasks WHERE schedule_time <= ? AND is_completed = 0 AND (notified_at IS NULL OR status = 'pending')",
                     (now_str,)
                 )
                 for row in cursor:
