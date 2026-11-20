@@ -4,7 +4,9 @@ A private, single-owner mentor using React, FastAPI, SQLite, Chroma, and LiteLLM
 
 ## Current behavior
 
-The mentor answers directly, listens naturally, and offers relevant coaching. Ordinary answers are concise by instruction, without an application output-token cutoff by default. The separate analysis call still runs before every answer, as requested.
+The mentor answers directly, listens naturally, and offers relevant coaching. Ordinary answers are concise by instruction, without an application output-token cutoff by default.
+
+Every reply is written for the owner: the mentor reads a living portrait (who they are, values, likes/dislikes, how they talk and want to be spoken to, who they want to become, what has and has not worked) and thinks before answering (REASONING_EFFORT, on models that support it). The portrait is learned in the background after every reply and every thumbs up/down, never delaying an answer, and can be read and edited under Settings → Personalization. To learn from older history once, back up and run `python scripts/build_portrait.py`. The separate analysis call now runs only when a message mentions a reminder, goal or rule. Tracker/goal status is kept out of replies unless ACC_PACKET_IN_PROMPT=true.
 
 Full transcript history is browsable; the AI receives coherent recent turns, relevant older excerpts, attributed memories, and selected goals. Explicit action requests can execute; inferred proposals need approval. Completion comes from owner confirmation. Supported new recurring reminders use commitments and tracked occurrences.
 

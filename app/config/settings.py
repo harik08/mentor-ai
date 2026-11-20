@@ -72,7 +72,8 @@ class Settings(BaseSettings):
     SEMANTIC_L2_DISTANCE_MAX: float = 1.18  # Calibrated on a copy; squared L2, not cosine distance.
     ACC_ENABLED: bool = True
     ACC_PROACTIVE_ENABLED: bool = True
-    ACC_PACKET_IN_PROMPT: bool = True
+    # Off: replies focus on the person, not tracker/goal status. Set true to bring tracker state back.
+    ACC_PACKET_IN_PROMPT: bool = False
     ACC_LEGACY_CONTEXT_FALLBACK: bool = False
     ACC_MAX_PROACTIVE_PER_DAY: int = 1
     ACC_QUIET_HOURS: str = "22:00-08:00"

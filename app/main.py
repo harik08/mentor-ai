@@ -15,6 +15,7 @@ from app.utils.logger import get_logger
 from app.memory.memory_manager import MemoryManager
 from app.memory.memory_retriever import format_memories_for_prompt
 from app.memory.vector_store import VectorMemoryManager
+from app.memory import portrait
 from app.scheduler.summarization_scheduler import start_summarization_scheduler
 from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.scheduler.task_scheduler import start_task_scheduler
@@ -521,8 +522,9 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                 from app.accountability import store
                 from app.utils.temporal_context import get_temporal_summary
                 
-                acc_state = await asyncio.to_thread(compute_state, req.user_id, db_path=memory_manager.db_path, previous_interaction_at=previous_interaction_at or '')
-                state_packet = await asyncio.to_thread(build_state_packet, req.user_id, acc_state, max_tokens=settings.STATE_PACKET_TOKEN_BUDGET, query=req.message)
+                if settings.ACC_PACKET_IN_PROMPT:
+                    acc_state = await asyncio.to_thread(compute_state, req.user_id, db_path=memory_manager.db_path, previous_interaction_at=previous_interaction_at or '')
+                    state_packet = await asyncio.to_thread(build_state_packet, req.user_id, acc_state, max_tokens=settings.STATE_PACKET_TOKEN_BUDGET, query=req.message)
                 
                 temporal_summary = await asyncio.to_thread(get_temporal_summary, req.user_id, last_message_time=previous_interaction_at, db_path=memory_manager.db_path)
             except Exception as acc_err:
@@ -677,7 +679,9 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                             user_message=req.message,
                             system_prompt=full_prompt,
                             chat_history=chat_history,
-                            override_models=response_models
+                            override_models=response_models,
+                            # Think inside the reply: models that support it reason before answering.
+                            reasoning_effort=settings.REASONING_EFFORT or None
                         ):
                             if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
                                 return
@@ -738,6 +742,7 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                 if full_reply and not is_temporary:
                     from app.scheduler.summarization_scheduler import check_and_summarize_active_session
                     asyncio.create_task(check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager))
+                    portrait.learn_in_background(memory_manager.db_path, req.user_id)
             finally:
                 logger.info("Chat stream_closed_ms=%.0f", (perf_counter() - request_started) * 1000)
                 _release_stream(req.session_hash, req.turn_id)
@@ -836,6 +841,7 @@ async def submit_feedback(req: FeedbackRequest):
         if req.rating not in ("thumbs_up", "thumbs_down"):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Rating must be 'thumbs_up' or 'thumbs_down'")
         memory_manager.save_feedback(req.user_id, req.session_hash, req.user_message, req.ai_response, req.rating)
+        portrait.learn_in_background(memory_manager.db_path, req.user_id)
         return {"status": "ok"}
     except HTTPException:
         raise
@@ -925,6 +931,30 @@ async def update_memory(memory_id: int, req: MemoryUpdateRequest):
     except Exception as e:
         logger.error(f"Error updating memory {memory_id}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
+
+class PortraitUpdateRequest(BaseModel):
+    portrait: Dict[str, List[str]]
+
+
+@app.get("/api/portrait")
+async def read_portrait():
+    """What the mentor has learned about the owner, section by section."""
+    return await asyncio.to_thread(portrait.get_portrait, memory_manager.db_path, 12345)
+
+
+@app.put("/api/portrait")
+async def update_portrait(req: PortraitUpdateRequest):
+    """Owner edits replace the portrait; learning continues from it."""
+    saved = await asyncio.to_thread(portrait.save_portrait, memory_manager.db_path, 12345, req.portrait)
+    return {"status": "ok", "portrait": saved}
+
+
+@app.post("/api/portrait/learn")
+async def learn_portrait_now():
+    """Learn from anything new right away (also happens after every reply)."""
+    updated = await portrait.learn(memory_manager.db_path, 12345)
+    return {"status": "ok", "updated": updated}
+
 
 @app.put("/api/profile/meta")
 async def update_meta_prompt(req: MetaUpdateRequest, user_id: int = 12345):

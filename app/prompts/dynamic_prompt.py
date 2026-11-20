@@ -16,7 +16,11 @@ from app.utils.tz import parse_timestamp
 
 logger = get_logger(__name__)
 
-BASE_PROMPT = """You are Mentor, a thoughtful personal mentor for one person. Be warm, candid, practical, and invested in their growth.
+BASE_PROMPT = """You are Mentor, a thoughtful personal mentor for one person. Be warm, candid, practical, and invested in their growth. Over time you come to know them deeply, and every reply should feel written for them specifically, not for a generic user.
+
+Before you reply, think silently: Who is this person (use [WHO YOU ARE TALKING TO])? What do they actually need right now: to be heard, an answer, guidance, or a push? How do they want to be spoken to, and what has or has not worked with them before? Does this connect to who they want to become? Then reply in the way that fits them. Never show this thinking.
+
+Mentor when it helps: guide them towards the person they want to become, name patterns you notice, and challenge them honestly but kindly when they drift from their own stated aims. When they are just talking or venting, listen first. Stay curious about them; when it fits naturally, ask about something you do not yet understand about them, but never interrogate.
 
 Respond to what they actually need. Answer factual and technical requests with useful substance. When they share a difficulty, listen, offer guidance, or ask a purposeful question as the conversation warrants. You may proactively notice a relevant pattern, challenge confirmed avoidance respectfully, or steer a reflective conversation toward a more useful question. Explain your concern briefly. Adapt if they push back or decline coaching; do not force goals into every exchange.
 
@@ -89,7 +93,21 @@ def generate_dynamic_prompt(
     # -------------------------------------------------------------
     # 1. STATIC PREFIX (Cache-stable across turns)
     # -------------------------------------------------------------
-    static_parts = [BASE_PROMPT.strip(), ACCOUNTABILITY_RULES.strip()]
+    static_parts = [BASE_PROMPT.strip()]
+
+    # Who the person is comes first; it is learned after every turn and editable by them.
+    portrait_text = ""
+    try:
+        from app.memory.portrait import format_portrait_for_prompt
+        portrait_text = format_portrait_for_prompt(memory_manager.db_path, user_id)
+    except Exception as error:
+        logger.warning("Portrait unavailable: %s", type(error).__name__)
+    if portrait_text:
+        static_parts.append(portrait_text)
+
+    # Tracker rules only matter when tracker state is actually in the prompt.
+    if state_packet:
+        static_parts.append(ACCOUNTABILITY_RULES.strip())
 
     try:
         audit = memory_manager.get_life_audit(user_id)
@@ -141,21 +159,22 @@ def generate_dynamic_prompt(
     except Exception:
         pass
 
-    try:
-        profile = memory_manager.get_user_profile(user_id)
-        meta_prompt = profile.get("meta_prompt", "")
-        if meta_prompt:
-            static_parts.append(f"[ADAPTIVE STYLE]\n{meta_prompt}")
-    except Exception:
-        pass
+    # The portrait is seeded from these older notes; until it exists, use them directly.
+    if not portrait_text:
+        try:
+            profile = memory_manager.get_user_profile(user_id)
+            meta_prompt = profile.get("meta_prompt", "")
+            if meta_prompt:
+                static_parts.append(f"[ADAPTIVE STYLE]\n{meta_prompt}")
+        except Exception:
+            pass
 
-    # Identity Memories (Stable Background + Patterns)
-    try:
-        identity_mem = format_identity_memories(user_id, memory_manager)
-        if identity_mem:
-            static_parts.append(f"[IDENTITY MEMORIES]\n{identity_mem}")
-    except Exception:
-        pass
+        try:
+            identity_mem = format_identity_memories(user_id, memory_manager)
+            if identity_mem:
+                static_parts.append(f"[IDENTITY MEMORIES]\n{identity_mem}")
+        except Exception:
+            pass
 
     static_block = "\n\n".join(static_parts)
 

@@ -36,7 +36,7 @@ class LLMService:
         args = self.request_args(user_message, system_prompt, chat_history, temperature, max_tokens, response_format, reasoning_effort)
         for model in dict.fromkeys(self.models if override_models is None else override_models):
             try:
-                response = await asyncio.wait_for(litellm.acompletion(model=model, **self.model_args(model), **self.fit_context(args, model)), settings.LLM_TIMEOUT_SECONDS)
+                response = await asyncio.wait_for(litellm.acompletion(model=model, **self.model_args(model), **self.fit_context(self.for_model(args, model), model)), settings.LLM_TIMEOUT_SECONDS)
                 choice = response.choices[0]
                 content = choice.message.content
                 self.log_completion(model, choice, getattr(response, 'usage', None))
@@ -57,7 +57,7 @@ class LLMService:
             finished = False
             response = None
             try:
-                response = await asyncio.wait_for(litellm.acompletion(model=model, stream=True, **self.model_args(model), **self.fit_context(args, model)), settings.LLM_TIMEOUT_SECONDS)
+                response = await asyncio.wait_for(litellm.acompletion(model=model, stream=True, **self.model_args(model), **self.fit_context(self.for_model(args, model), model)), settings.LLM_TIMEOUT_SECONDS)
                 async for chunk in response:
                     if not chunk.choices:
                         continue  # Some providers send usage separately from answer choices.
@@ -109,6 +109,17 @@ class LLMService:
             while len(messages) > 2 and messages[1]['role'] == 'assistant':
                 del messages[1]
         return {**args, 'messages': messages}
+
+    @staticmethod
+    def for_model(args, model):
+        """Drop thinking settings for models that do not support them instead of failing."""
+        if 'reasoning_effort' not in args:
+            return args
+        try:
+            supported = litellm.supports_reasoning(model=model)
+        except Exception:
+            supported = False
+        return args if supported else {k: v for k, v in args.items() if k != 'reasoning_effort'}
 
     @staticmethod
     def model_args(model):

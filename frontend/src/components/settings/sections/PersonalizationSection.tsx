@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../../../config';
 import { Field } from '../../ui/Field';
 import { MemoryList } from '../MemoryList';
+import { PortraitEditor } from '../PortraitEditor';
 import type { MemoryState, MemoryItem } from '../../../types';
 
 export interface PersonalizationSectionProps {
@@ -145,6 +146,8 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
     <div className="settings-section-pane">
       <h3 className="settings-section-title">Personalization & Memory</h3>
       <p className="settings-section-subtitle">What the mentor knows about you and how it speaks.</p>
+
+      <PortraitEditor onNotify={onNotify} />
 
       {/* Focus Profile Card */}
       <div className="settings-profile-card">

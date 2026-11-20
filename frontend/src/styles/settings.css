@@ -329,6 +329,14 @@
   border-color: var(--border-focus);
 }
 
+/* Portrait editor: one labelled textarea per section */
+.settings-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
 .settings-textarea {
   width: 100%;
   resize: vertical;
