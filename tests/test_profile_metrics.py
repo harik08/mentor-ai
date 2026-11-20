@@ -37,9 +37,9 @@ def test_life_balance_from_completion_rates(temp_db):
         schedule_json='{"freq":"daily"}',
         db_path=temp_db.db_path
     )
-    i1 = store.upsert_instance(commitment_id=c_id, user_id=user_id, due_date="2026-08-24", db_path=temp_db.db_path)
+    i1 = store.upsert_instance(commitment_id=c_id, user_id=user_id, due_date=(date.today() - timedelta(days=1)).isoformat(), db_path=temp_db.db_path)
     store.set_instance_status(i1, "done", db_path=temp_db.db_path)
-    i2 = store.upsert_instance(commitment_id=c_id, user_id=user_id, due_date="2026-08-25", db_path=temp_db.db_path)
+    i2 = store.upsert_instance(commitment_id=c_id, user_id=user_id, due_date=date.today().isoformat(), db_path=temp_db.db_path)
     store.set_instance_status(i2, "missed", db_path=temp_db.db_path)
 
     balance = profile_metrics.compute_life_balance(user_id, days=30, db_path=temp_db.db_path)

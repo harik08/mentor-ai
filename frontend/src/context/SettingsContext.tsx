@@ -69,14 +69,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return localStorage.getItem('mentor_sidebar_collapsed') === 'true';
   });
 
-  const [passcodeEnabled, setPasscodeEnabledState] = useState<boolean>(() => {
-    return localStorage.getItem('mentor_passcode_enabled') === 'true';
-  });
-
-  const [passcode, setPasscodeState] = useState<string>(() => {
-    return localStorage.getItem('mentor_passcode') || '';
-  });
-
   const setTheme = useCallback((val: ThemeMode) => {
     setThemeState(val);
     localStorage.setItem('mentor_theme', val);
@@ -150,16 +142,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem('mentor_sidebar_collapsed', String(val));
   }, []);
 
-  const setPasscodeEnabled = useCallback((val: boolean) => {
-    setPasscodeEnabledState(val);
-    localStorage.setItem('mentor_passcode_enabled', String(val));
-  }, []);
-
-  const setPasscode = useCallback((val: string) => {
-    setPasscodeState(val);
-    localStorage.setItem('mentor_passcode', val);
-  }, []);
-
   useEffect(() => {
     const legacy = localStorage.getItem('mentor_selected_voice');
     if (legacy && legacy.includes('-Standard-')) {
@@ -195,8 +177,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         speechRate,
         speechPitch,
         sidebarCollapsed,
-        passcodeEnabled,
-        passcode,
         setTheme,
         setAccent,
         setDensity,
@@ -210,8 +190,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setSpeechRate,
         setSpeechPitch,
         setSidebarCollapsed,
-        setPasscodeEnabled,
-        setPasscode,
       }}
     >
       {children}

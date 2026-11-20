@@ -78,16 +78,15 @@ class GroqService:
                 logger.info(f"Transcription successful: {len(text)} characters")
                 return {"text": text}
             else:
-                error_detail = response.text
-                logger.error(f"Groq API error {response.status_code}: {error_detail}")
-                return {"error": f"Groq API returned status {response.status_code}: {error_detail}"}
+                logger.error('Transcription provider returned status %s', response.status_code)
+                return {"error": "The transcription provider could not process this recording. Please retry."}
 
         except httpx.TimeoutException:
             logger.error("Groq transcription request timed out.")
             return {"error": "Transcription request timed out. Please try a shorter recording."}
         except Exception as e:
-            logger.error(f"Unexpected error during transcription: {e}")
-            return {"error": f"Transcription failed: {str(e)}"}
+            logger.error('Transcription failed: %s', type(e).__name__)
+            return {"error": "Transcription failed. Please retry."}
 
 
 # Singleton instance

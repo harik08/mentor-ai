@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useState } from 'react';
 import { API_BASE } from '../config';
 
@@ -32,7 +33,7 @@ export const DailyCheckinCard: React.FC<DailyCheckinCardProps> = ({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/checkin/submit`, {
+      const res = await privateFetch(`${API_BASE}/api/checkin/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

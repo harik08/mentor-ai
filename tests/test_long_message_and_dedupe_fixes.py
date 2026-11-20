@@ -3,7 +3,7 @@ tests/test_long_message_and_dedupe_fixes.py — Regression tests for:
 1. Active streams release (_active_streams leak fix).
 2. Scheduler multi-tick deduplication (no repeated mentoring advice).
 3. Consecutive user turn deduplication in GeminiService and chat_stream.
-4. Cognitive analyzer long input truncation and timeout resilience.
+4. Cognitive analyzer preserves long-message intent.
 5. Unified daily push quota counting across both tables.
 """
 import pytest
@@ -86,10 +86,11 @@ async def test_scheduler_multi_tick_does_not_duplicate_advice(temp_db, monkeypat
     On Tick 1, pending events are dispatched and marked handled.
     On Tick 2 (5 mins later), the exact same state/detected events must NOT fire again or call LLM.
     """
-    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda now=None: False)
+    monkeypatch.setattr(accountability_scheduler, "proactive_allowed", lambda *args, **kwargs: True)
+    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda *args, **kwargs: False)
     monkeypatch.setattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", 10)
     
-    mock_push = AsyncMock()
+    mock_push = AsyncMock(return_value=1)
     mock_llm = AsyncMock(return_value="Action item: complete workout.")
     monkeypatch.setattr(accountability_scheduler, "send_push_notification", mock_push)
     monkeypatch.setattr(accountability_scheduler.llm_router, "get_response", mock_llm)
@@ -167,23 +168,20 @@ async def test_gemini_service_deduplicates_trailing_user_message(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cognitive_analyzer_truncates_long_input(monkeypatch):
-    """Verify CognitiveAnalyzer truncates large user inputs before sending to the model."""
-    very_long_input = "I am feeling overwhelmed with tasks. " * 200  # ~7,000 characters
+async def test_cognitive_analyzer_preserves_request_at_end_of_long_input(monkeypatch):
+    """An instruction at the end must not disappear before response-mode selection."""
+    very_long_input = "I am feeling overwhelmed with tasks. " * 200 + "Explain the database schema first."
     captured_user_msg = []
 
     async def mock_router_get_response(user_message, **kwargs):
         captured_user_msg.append(user_message)
         return '{"internal_thought": "User overwhelmed", "recommended_mode": "reflective_exploration", "emotional_intensity": "medium", "conversational_trajectory": "opening", "recommended_protocol": "standard", "mode_confidence": 0.9, "follow_up_focus": "", "extracted_task": null, "extracted_directive": null, "suggested_action_bridge": null}'
 
-    with patch("app.services.router.llm_router.get_response", side_effect=mock_router_get_response):
+    with patch("app.services.cognitive_analyzer.llm_router.get_response", side_effect=mock_router_get_response):
         res = await CognitiveAnalyzer.analyze_state(very_long_input, chat_history=[])
         assert res["recommended_mode"] == "reflective_exploration"
         assert len(captured_user_msg) == 1
-        # Truncated input in the prompt should be <= 1000 chars of user_text
-        assert "Latest User Message:" in captured_user_msg[0]
-        # The 7,000 char repetition should NOT be present in full
-        assert len(captured_user_msg[0]) < 2500
+        assert very_long_input in captured_user_msg[0]
 
 
 def test_unified_daily_push_limit(temp_db):

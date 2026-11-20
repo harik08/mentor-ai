@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useState, useEffect, useRef } from 'react';
 import { API_BASE } from '../config';
 
@@ -31,7 +32,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
     let isMounted = true;
     const fetchExistingAudit = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/audit/status?user_id=${userId}`);
+        const res = await privateFetch(`${API_BASE}/api/audit/status?user_id=${userId}`);
         if (res.ok) {
           const data = await res.json();
           if (data.audit && isMounted) {
@@ -128,7 +129,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
         authority_accepted: coachingStyle === 'accountable'
       };
 
-      const res = await fetch(`${API_BASE}/api/audit/submit`, {
+      const res = await privateFetch(`${API_BASE}/api/audit/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

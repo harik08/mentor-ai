@@ -1,6 +1,9 @@
 import asyncio
+import json
+import time
+import sqlite3
 from app.memory.memory_manager import MemoryManager
-from app.memory.memory_extractor import extract_and_update_memories, generate_conversation_summary, generate_summary_and_title
+from app.memory.memory_extractor import extract_and_update_memories, generate_summary_and_title
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -15,88 +18,89 @@ CHECK_INTERVAL_SECONDS = 120
 KEEP_RECENT_MESSAGES = 10
 
 
+# ponytail: one API worker owns jobs; use durable claims before running multiple workers.
+_processing_sessions = set()
+
+
 async def process_stale_session(session: dict, memory_manager: MemoryManager, is_cooldown: bool = False):
-    """
-    Processes a single stale session:
-    1. Retrieves unsummarized messages
-    2. Generates an intelligent title and concise summary
-    3. Updates the session title in the database
-    4. Extracts and updates long-term memories
-    5. Saves the summary to the database
-    6. Cleans up old messages
-    """
-    session_hash = session["session_hash"]
-    user_id = session["user_id"]
-    
+    key = (memory_manager.db_path, session["session_hash"])
+    if key in _processing_sessions:
+        return
+    _processing_sessions.add(key)
     try:
-        # Get messages that haven't been summarized yet
-        unsummarized = memory_manager.get_unsummarized_messages(session_hash)
-        
-        from app.config.settings import settings
-        min_msgs = getattr(settings, "MIN_COOLDOWN_MESSAGES", 5) if is_cooldown else 2
-        
-        if not unsummarized or len(unsummarized) < min_msgs:
-            logger.info(f"Session {session_hash} has {len(unsummarized) if unsummarized else 0} unsummarized messages (required: {min_msgs}), skipping summarization.")
-            return
-        
-        logger.info(f"Processing stale session {session_hash} for user {user_id} ({len(unsummarized)} messages)")
-        
-        # Get existing summary for this session if it exists
-        existing_summaries = memory_manager.get_session_summaries(session_hash)
-        existing_summary = existing_summaries[0]["summary"] if existing_summaries else None
-        
-        # Generate a concise summary (merging existing one if present) and intelligent title in 1 call
-        result = await generate_summary_and_title(unsummarized, existing_summary=existing_summary)
-        summary = result.get("summary")
-        title = result.get("title")
-        
-        if not summary:
-            logger.warning(f"Failed to generate summary/title for session {session_hash}")
-            return
-            
-        # Update the session title unless the user has manually named it
-        # Allow auto-title refinement so the AI can improve titles as conversations evolve
-        is_manually_named = session.get("manually_named", 0) == 1
-        if title and not is_manually_named:
-            logger.info(f"Updating session {session_hash} title to: {title}")
-            memory_manager.update_session_title(session_hash, title)
-        else:
-            reason = "manually named" if is_manually_named else "no title generated"
-            logger.info(f"Session {session_hash} title change bypassed. Reason: {reason}.")
-
-        
-        # Extract and update long-term memories from the conversation
-        await extract_and_update_memories(user_id, unsummarized, memory_manager)
-        
-        # Analyze progress, capabilities, mindset, and goals from the session
-        try:
-            from app.services.reflection_agent import analyze_mentee_progress
-            await analyze_mentee_progress(user_id, session_hash, unsummarized, memory_manager)
-        except Exception as ref_err:
-            logger.error(f"Failed to run background cognitive reflection: {ref_err}")
-        
-        # Save the summary
-        period_start = unsummarized[0].get("created_at", "")
-        period_end = unsummarized[-1].get("created_at", "")
-        
-        memory_manager.save_conversation_summary(
-            user_id=user_id,
-            session_hash=session_hash,
-            summary=summary,
-            message_count=len(unsummarized),
-            period_start=period_start,
-            period_end=period_end
-        )
-        
-        # Clean up old messages, keeping only the most recent
-        memory_manager.delete_old_messages(session_hash, keep_recent=KEEP_RECENT_MESSAGES)
-        
-        logger.info(f"Successfully summarized session {session_hash}: {summary[:100]}...")
-
-        
+        await _summarize_session(session, memory_manager, is_cooldown)
     except Exception as e:
-        logger.error(f"Error processing stale session {session_hash}: {e}")
+        logger.error(f"Error processing stale session {session['session_hash']}: {e}")
+    finally:
+        _processing_sessions.discard(key)
 
+
+async def _summarize_session(session, memory_manager, is_cooldown):
+    from app.config.settings import settings
+    session_hash, user_id = session["session_hash"], session["user_id"]
+    unsummarized = memory_manager.get_unsummarized_messages(session_hash)
+    min_msgs = settings.MIN_COOLDOWN_MESSAGES if is_cooldown else 2
+    if len(unsummarized) < min_msgs:
+        return
+    previous = memory_manager.get_session_summaries(session_hash)
+    existing_summary = previous[-1]["summary"] if previous else None
+    result = await generate_summary_and_title(unsummarized, existing_summary=existing_summary)
+    summary = result.get("summary")
+    if not summary:
+        return
+    saved = memory_manager.save_conversation_summary(
+        user_id=user_id, session_hash=session_hash, summary=summary,
+        message_count=len(unsummarized), period_start=unsummarized[0]["created_at"],
+        period_end=unsummarized[-1]["created_at"], source_messages=unsummarized,
+        expected_summary=existing_summary, title=result.get("title"), keep_recent=KEEP_RECENT_MESSAGES
+    )
+    if not saved:
+        logger.info("Summary source changed; leaving it for the next check")
+        return
+    await process_derived_jobs(memory_manager, session_hash=session_hash)
+    logger.info('Summarized %s messages for session %s', len(unsummarized),session_hash)
+
+
+async def process_derived_jobs(memory_manager, session_hash=None):
+    with memory_manager._get_connection() as conn:
+        conn.row_factory = sqlite3.Row
+        jobs = [dict(row) for row in conn.execute('SELECT * FROM derived_memory_jobs WHERE next_attempt_at<=? ORDER BY id LIMIT 10', (time.time(),))]
+    for job in jobs:
+        if session_hash and job['session_hash'] != session_hash:
+            continue
+        key = (memory_manager.db_path,job['session_hash'])
+        if not session_hash and key in _processing_sessions:
+            continue
+        if not session_hash:
+            _processing_sessions.add(key)
+        try:
+            await _process_derived_job(memory_manager,job)
+        finally:
+            if not session_hash:
+                _processing_sessions.discard(key)
+
+
+async def _process_derived_job(memory_manager,job):
+    messages = json.loads(job['source_messages'])
+    with memory_manager._get_connection() as conn:
+        valid = memory_manager._messages_match(conn,job['session_hash'],messages)
+        if not valid:
+            conn.execute('DELETE FROM derived_memory_jobs WHERE id=?', (job['id'],))
+            return
+    memory_done, reflection_done = bool(job['memory_done']),bool(job['reflection_done'])
+    if not memory_done:
+        memory_done = bool(await extract_and_update_memories(job['user_id'],messages,memory_manager,session_hash=job['session_hash']))
+        with memory_manager._get_connection() as conn:
+            conn.execute('UPDATE derived_memory_jobs SET memory_done=? WHERE id=?', (int(memory_done),job['id']))
+    if not reflection_done:
+        from app.services.reflection_agent import analyze_mentee_progress
+        reflection_done = bool(await analyze_mentee_progress(job['user_id'],job['session_hash'],messages,memory_manager))
+    with memory_manager._get_connection() as conn:
+        if memory_done and reflection_done:
+            conn.execute('DELETE FROM derived_memory_jobs WHERE id=?', (job['id'],))
+        else:
+            conn.execute('UPDATE derived_memory_jobs SET reflection_done=?,attempts=attempts+1,next_attempt_at=? WHERE id=?',
+                         (int(reflection_done),time.time()+min(3600,60*2**min(job['attempts'],6)),job['id']))
 
 async def check_and_summarize_active_session(user_id: int, session_hash: str, memory_manager: MemoryManager):
     """
@@ -107,7 +111,7 @@ async def check_and_summarize_active_session(user_id: int, session_hash: str, me
         from app.config.settings import settings
         threshold = getattr(settings, "ACTIVE_SESSION_SUMMARIZATION_THRESHOLD", 20)
         
-        count = memory_manager.get_chat_message_count(session_hash)
+        count = len(memory_manager.get_unsummarized_messages(session_hash))
         if count >= threshold:
             logger.info(f"Active session {session_hash} has reached {count} messages (threshold: {threshold}). Summarizing...")
             
@@ -133,6 +137,7 @@ async def summarization_loop(memory_manager: MemoryManager):
     
     while True:
         try:
+            await process_derived_jobs(memory_manager)
             stale_sessions = memory_manager.get_stale_sessions(cooldown_minutes=COOLDOWN_MINUTES)
             
             if stale_sessions:

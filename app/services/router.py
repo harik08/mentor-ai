@@ -56,7 +56,7 @@ class LLMRouter:
                 reasoning_effort=reasoning_effort
             )
         except Exception as e:
-            logger.error(f"Error in LLMRouter: {e}")
+            logger.error("Model request failed: %s", type(e).__name__)
             raise
 
     async def get_response_stream(
@@ -86,7 +86,7 @@ class LLMRouter:
             ):
                 yield chunk
         except Exception as e:
-            logger.error(f"Error in LLMRouter stream: {e}")
+            logger.error("Model stream failed: %s", type(e).__name__)
             raise
 
 

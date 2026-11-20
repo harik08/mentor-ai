@@ -94,6 +94,7 @@ class AccountabilityState:
     streaks: List[Dict[str, Any]] = field(default_factory=list)
     upcoming_deadlines: List[Dict[str, Any]] = field(default_factory=list)
     stalled_goals: List[Dict[str, Any]] = field(default_factory=list)
+    active_goals: List[Dict[str, Any]] = field(default_factory=list)
     completed_goals_recent: List[Dict[str, Any]] = field(default_factory=list)
     last_checkin_hours: Optional[float] = None
     compliance_7d: Optional[float] = None

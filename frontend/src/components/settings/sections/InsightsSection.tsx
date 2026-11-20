@@ -1,3 +1,4 @@
+import { privateFetch } from '../../../utils/apiClient';
 import React, { useState, useEffect } from 'react';
 import { API_BASE } from '../../../config';
 import { SegmentedControl } from '../../ui/SegmentedControl';
@@ -29,9 +30,9 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
       setLoading(true);
       try {
         const [profileRes, reflectRes, goalsRes] = await Promise.all([
-          fetch(`${API_BASE}/api/profile/cognitive?user_id=${userId}`),
-          fetch(`${API_BASE}/api/profile/reflections?user_id=${userId}`),
-          fetch(`${API_BASE}/api/goals?user_id=${userId}`),
+          privateFetch(`${API_BASE}/api/profile/cognitive?user_id=${userId}`),
+          privateFetch(`${API_BASE}/api/profile/reflections?user_id=${userId}`),
+          privateFetch(`${API_BASE}/api/goals?user_id=${userId}`),
         ]);
         if (isMounted) {
           if (profileRes.ok) setProfile(await profileRes.json());
@@ -56,7 +57,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
   const handleCreateGoal = async () => {
     if (!newGoalTitle.trim()) return;
     try {
-      const res = await fetch(`${API_BASE}/api/goals`, {
+      const res = await privateFetch(`${API_BASE}/api/goals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -79,13 +80,13 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
     }
   };
 
-  const handleToggleGoal = async (id: number, currentStatus: 'active' | 'completed') => {
+  const handleToggleGoal = async (id: number, currentStatus: GoalData['status']) => {
     const nextStatus = currentStatus === 'active' ? 'completed' : 'active';
     try {
-      const res = await fetch(`${API_BASE}/api/goals/${id}`, {
+      const res = await privateFetch(`${API_BASE}/api/goals/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus, progress: nextStatus === 'completed' ? 100 : 50 }),
+        body: JSON.stringify({ status: nextStatus, ...(currentStatus === 'archived' ? {} : { progress: nextStatus === 'completed' ? 100 : 50 }) }),
       });
       if (res.ok) {
         setRefreshTick((t) => t + 1);
@@ -97,7 +98,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
 
   const handleDeleteGoal = async (id: number) => {
     try {
-      const res = await fetch(`${API_BASE}/api/goals/${id}`, { method: 'DELETE' });
+      const res = await privateFetch(`${API_BASE}/api/goals/${id}`, { method: 'DELETE' });
       if (res.ok) {
         setRefreshTick((t) => t + 1);
         onNotify?.({ title: 'Goal Removed', desc: 'Focus goal deleted.', type: 'info' });
@@ -120,7 +121,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
           options={[
             { value: 'today', label: 'Cognitive Mirror' },
             { value: 'growth', label: 'Growth Reflections' },
-            { value: 'goals', label: 'Active Goals' },
+            { value: 'goals', label: 'Goals' },
           ]}
         />
       </div>
@@ -207,18 +208,18 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
             ) : (
               goals.map((goal) => (
                 <div key={goal.id} className="goal-item-row">
-                  <input
+                  {goal.status === 'archived' ? <button className="btn-secondary btn--sm" onClick={() => handleToggleGoal(goal.id, goal.status)}>Reactivate</button> : <input
                     type="checkbox"
                     className="goal-check"
                     checked={goal.status === 'completed'}
                     onChange={() => handleToggleGoal(goal.id, goal.status)}
                     aria-label={`Mark ${goal.title} as ${goal.status === 'completed' ? 'incomplete' : 'complete'}`}
-                  />
+                  />}
                   <div className="goal-item-info">
                     <span className={`goal-item-title ${goal.status === 'completed' ? 'is-done' : ''}`}>
                       {goal.title}
                     </span>
-                    <span className="goal-item-tag">{goal.category}</span>
+                    <span className="goal-item-tag">{goal.category} · {goal.status}</span>
                   </div>
                   <button
                     className="memory-action-icon-btn is-danger"

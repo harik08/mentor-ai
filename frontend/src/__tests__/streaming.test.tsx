@@ -1,19 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { render, screen, act } from '@testing-library/react';
 import { StreamProvider, useStream, type StreamApi } from '../context/StreamContext';
 import { useStreamSubscription } from '../hooks/useStreamSubscription';
 import StreamingMessage from '../components/chat/StreamingMessage';
 import type { Message } from '../types';
 
-describe('Phase F4 — Streaming Performance & Typewriter', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
+describe('Streaming display and session isolation', () => {
   it('test_only_streaming_node_rerenders: non-subscribing tree does not re-render on stream updates', () => {
     let parentRenderCount = 0;
     let subscriberRenderCount = 0;
@@ -71,9 +64,10 @@ describe('Phase F4 — Streaming Performance & Typewriter', () => {
     expect(screen.getByTestId('stream-child')).toHaveTextContent('Chunk 49');
   });
 
-  it('test_typewriter_reveals_all_text: typewriter animates and completes with full content', async () => {
+  it('shows an entire received chunk immediately and completes once without timer ticks', () => {
     const resultBox: { current: Message | null } = { current: null };
     const apiBox: { current: StreamApi | null } = { current: null };
+    const onComplete = vi.fn((msg: Message) => { resultBox.current = msg; });
 
     function TestHost() {
       const streamApi = useStream();
@@ -81,41 +75,46 @@ describe('Phase F4 — Streaming Performance & Typewriter', () => {
       return (
         <StreamingMessage
           sessionHash="session-123"
-          onStreamComplete={(msg) => {
-            resultBox.current = msg;
-          }}
+          onStreamComplete={onComplete}
         />
       );
     }
 
     render(
-      <StreamProvider>
+      <StrictMode><StreamProvider>
         <TestHost />
-      </StreamProvider>
+      </StreamProvider></StrictMode>
     );
 
+    const content = 'A detailed answer '.repeat(500) + 'last sentence.';
     act(() => {
       apiBox.current?.set('session-123', {
         phase: 'streaming',
         thought: '',
-        rawContent: 'Hello world from streaming mentor AI!',
+        rawContent: content,
         displayedContent: '',
         charIndex: 0,
+        isNetworkDone: false,
+      });
+    });
+
+    expect(screen.getByRole('article')).toHaveTextContent('last sentence.');
+    expect(resultBox.current).toBeNull();
+    act(() => {
+      apiBox.current?.set('session-123', {
+        ...apiBox.current.get('session-123')!,
         isNetworkDone: true,
       });
     });
 
-    // Advance time for rAF loops
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-
     expect(resultBox.current).not.toBeNull();
-    expect(resultBox.current?.content).toBe('Hello world from streaming mentor AI!');
+    expect(resultBox.current?.content).toBe(content);
+    expect(apiBox.current?.isStreaming('session-123')).toBe(false);
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
-  it('test_raf_cancelled_on_unmount: cancelAnimationFrame is called on component unmount', () => {
-    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame');
+  it('unmounting an unfinished reply preserves its stream for returning to the session', () => {
+    const onComplete = vi.fn();
     const apiBox: { current: StreamApi | null } = { current: null };
 
     function TestHost() {
@@ -124,7 +123,7 @@ describe('Phase F4 — Streaming Performance & Typewriter', () => {
       return (
         <StreamingMessage
           sessionHash="session-456"
-          onStreamComplete={() => {}}
+          onStreamComplete={onComplete}
         />
       );
     }
@@ -148,7 +147,8 @@ describe('Phase F4 — Streaming Performance & Typewriter', () => {
 
     unmount();
 
-    expect(cancelSpy).toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(apiBox.current?.get('session-456')?.rawContent).toBe('Unmounting mid-stream test');
   });
 
   it('test_background_session_stream_survives_switch: background stream state is preserved and retrievable', () => {

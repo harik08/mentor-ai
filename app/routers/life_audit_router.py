@@ -36,7 +36,7 @@ async def get_audit_status(user_id: int = Query(..., description="User ID")):
             "audit": audit
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @router.post("/submit")
 async def submit_life_audit(req: LifeAuditSubmitRequest):
@@ -46,7 +46,7 @@ async def submit_life_audit(req: LifeAuditSubmitRequest):
         result = memory_manager.save_life_audit(req.user_id, audit_data)
         return {"status": "ok", "audit": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @router.post("/reset")
 async def reset_life_audit(req: LifeAuditResetRequest):
@@ -55,4 +55,4 @@ async def reset_life_audit(req: LifeAuditResetRequest):
         memory_manager.reset_life_audit(req.user_id)
         return {"status": "ok", "user_id": req.user_id}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")

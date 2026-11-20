@@ -1,21 +1,16 @@
 import asyncio
-import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime
-import uuid
-from app.services.notification_service import send_push
+from app.services.notification_service import send_push, is_quiet_hours
 from app.memory.memory_manager import MemoryManager
 from app.services.task_service import TaskService
-from app.services.router import llm_router
-from app.config.settings import settings
 from app.utils.tz import now_ist_naive
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 CHECK_INTERVAL_SECONDS = 30  # Check frequently enough to avoid missing minute boundaries
-
-# Dict in memory to prevent double trigger within the same minute: {routine_id: "YYYY-MM-DD"}
-triggered_today = {}
 
 async def process_routine_schedules(memory_manager: MemoryManager, task_service: TaskService):
     user_id = 12345 # Default matching other layers
@@ -42,44 +37,18 @@ async def process_routine_schedules(memory_manager: MemoryManager, task_service:
             
         routine_id = routine["id"]
         
-        # Trigger matches scheduled time and hasn't run today yet
-        if schedule_time == current_time_str:
-            if triggered_today.get(routine_id) == current_date_str:
-                continue
-                
-            logger.info(f"Triggering scheduled routine {routine_id} ({routine['name']}) at {schedule_time}")
-            triggered_today[routine_id] = current_date_str
-            
-            # Start or reuse the chat session
-            session = memory_manager.get_routine_session(user_id, routine_id)
-            session_hash = ""
-            notification_body = ""
-            
-            if session:
-                session_hash = session["session_hash"]
-                # Reuse the existing session, set as active
-                memory_manager.set_current_session(user_id, session_hash, session["title"])
-                notification_body = f"Time for your scheduled {routine['name']}! Let's continue."
-            else:
-                # Start a brand new session
-                session_hash = str(uuid.uuid4())
-                title = f"{routine['name']} Session"
-                memory_manager.set_current_session(user_id, session_hash, title)
-                memory_manager.set_session_routine_id(session_hash, routine_id)
-                
-                # Pre-generate AI welcome greeting using routine prompt rules
-                system_prompt = f"You are assisting the user with their routine: '{routine['name']}'. Instructions: '{routine['system_instruction']}'. Write a warm, encouraging welcome message (1-2 sentences) starting this routine chat session."
-                try:
-                    ai_welcome = await llm_router.get_response("Start the custom routine.", system_prompt, chat_history=[])
-                    memory_manager.add_chat_message(session_hash, "ai", ai_welcome)
-                except Exception as welcome_err:
-                    logger.error(f"Failed to generate scheduled welcome message: {welcome_err}")
-                    ai_welcome = f"Let's start your {routine['name']} routine. How can I help you today?"
-                    memory_manager.add_chat_message(session_hash, "ai", ai_welcome)
-                notification_body = ai_welcome
-                
-            # Send Push Notification
-            await send_push(user_id, routine["name"], notification_body, tag=f"routine_{routine['id']}", task_service=task_service)
+        if schedule_time > current_time_str or is_quiet_hours(now,user_id,memory_manager):
+            continue
+        tag = f"routine_{routine_id}_{current_date_str}"
+        with closing(sqlite3.connect(memory_manager.db_path)) as conn:
+            sent = conn.execute("SELECT 1 FROM push_deliveries WHERE user_id=? AND tag=? AND status='sent'", (user_id,tag)).fetchone()
+        if sent:
+            continue
+        # Opening the app starts the conversation; a schedule need not spend tokens or switch chats.
+        session = memory_manager.get_routine_session(user_id,routine_id)
+        await send_push(user_id,routine['name'],f"Time for your scheduled {routine['name']}. Open your mentor when you're ready.",
+                        tag=tag,task_service=task_service,memory_manager=memory_manager,
+                        url='/?session=' + session['session_hash'] if session else '/')
 
 async def run_routine_scheduler():
     logger.info("Routine Scheduler loop started.")

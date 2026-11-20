@@ -32,10 +32,12 @@ def test_get_due_tasks_not_repeated_after_notified(temp_db):
     due_after = task_svc.get_due_tasks()
     assert not any(t["id"] == task_id for t in due_after)
     
-    # 4. If user postpones it to the past for testing, it should become due again
-    new_past = (now_ist_naive() - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
-    task_svc.postpone_task(task_id, "Need more time", new_past)
-    due_postponed = task_svc.get_due_tasks()
+    # 4. A valid postponement is not due until its new time arrives.
+    future = now_ist_naive() + timedelta(minutes=10)
+    task_svc.postpone_task(task_id, "Need more time", future.strftime("%Y-%m-%d %H:%M:%S"))
+    assert not any(t["id"] == task_id for t in task_svc.get_due_tasks())
+    with patch('app.utils.temporal_context.get_ist_now', return_value=future + timedelta(minutes=1)):
+        due_postponed = task_svc.get_due_tasks()
     assert any(t["id"] == task_id for t in due_postponed)
 
 
@@ -63,7 +65,7 @@ async def test_proactive_scheduler_max_daily_limit(temp_db, monkeypatch):
     monkeypatch.setattr(proactive_intervention_scheduler.llm_router, "get_response", mock_llm)
     
     from app.accountability import store as acc_store
-    monkeypatch.setattr(acc_store, "get_dispatched_push_count", lambda uid: 1)
+    monkeypatch.setattr(proactive_intervention_scheduler, "proactive_allowed", lambda *args, **kwargs: False)
     
     mock_briefing = AsyncMock()
     monkeypatch.setattr(proactive_intervention_scheduler, "generate_daily_briefing", mock_briefing)
@@ -79,7 +81,7 @@ def test_dynamic_prompt_reentry_guard(temp_db, monkeypatch):
     """[RE-ENTRY] should only trigger on opening turns (history turns <= 1), never during ongoing conversation."""
     from app.accountability import store as acc_store
     old_time = (now_ist_naive() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")
-    monkeypatch.setattr(acc_store, "get_last_user_message_at", lambda uid: old_time)
+    monkeypatch.setattr(acc_store, "get_last_user_message_at", lambda uid, **kwargs: old_time)
     
     # 1. Opening turn (history turns <= 1): RE-ENTRY is included
     prompt_opening = generate_dynamic_prompt(

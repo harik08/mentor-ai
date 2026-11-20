@@ -91,7 +91,7 @@ async def get_day(user_id: int, date: Optional[str] = None):
         return view
     except Exception as e:
         logger.error(f"Error fetching day view for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.get("/week")
@@ -121,7 +121,7 @@ async def get_week(user_id: int, start: Optional[str] = None):
         return {"user_id": user_id, "week": days}
     except Exception as e:
         logger.error(f"Error fetching weekly tracker for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.get("/month")
@@ -190,7 +190,7 @@ async def get_month(user_id: int = 12345, year: Optional[int] = None, month: Opt
         }
     except Exception as e:
         logger.error(f"Error fetching month view for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.post("/mark-all-done")
@@ -215,7 +215,7 @@ async def mark_all_done(req: MarkAllDoneRequest):
         return {"status": "ok", "date": target_date, "updated_count": updated_count}
     except Exception as e:
         logger.error(f"Error marking all done for user {req.user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.post("/instances/{instance_id}/skip-intent")
@@ -228,7 +228,7 @@ async def skip_intent(instance_id: int):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
     except Exception as e:
         logger.error(f"Error getting skip intent for instance {instance_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.post("/instances/{instance_id}/status")
@@ -269,7 +269,7 @@ async def update_instance_status(instance_id: int, req: StatusUpdateRequest):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(pe))
     except Exception as e:
         logger.error(f"Error recording status for instance {instance_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.get("/commitments")
@@ -280,7 +280,7 @@ async def list_commitments(user_id: int, include_inactive: bool = False):
         return {"commitments": commitments}
     except Exception as e:
         logger.error(f"Error listing commitments for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.post("/commitments")
@@ -326,7 +326,7 @@ async def create_commitment(req: CommitmentCreateRequest):
         raise
     except Exception as e:
         logger.error(f"Error creating commitment: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.put("/commitments/{commitment_id}")
@@ -357,7 +357,7 @@ async def update_commitment_endpoint(commitment_id: int, req: CommitmentUpdateRe
         raise
     except Exception as e:
         logger.error(f"Error updating commitment {commitment_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.delete("/commitments/{commitment_id}")
@@ -372,7 +372,7 @@ async def delete_commitment(commitment_id: int):
         raise
     except Exception as e:
         logger.error(f"Error deactivating commitment {commitment_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @router.get("/state")
@@ -404,4 +404,4 @@ async def get_state(user_id: int):
             }
     except Exception as e:
         logger.error(f"Error fetching state for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")

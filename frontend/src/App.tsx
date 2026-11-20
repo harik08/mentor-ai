@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE } from './config';
-import { fetchJsonWithRetry, fetchWithRetry, getErrorMessage } from './utils/apiClient';
+import { ApiError, fetchJsonWithRetry, fetchWithRetry, getErrorMessage } from './utils/apiClient';
+import { readStreamEvents } from './utils/streamEvents';
 import { filterTextForTTS, detectSentences } from './utils/audioPlayer';
 import {
   DeviceSpeechEngine,
@@ -33,8 +34,39 @@ import { WelcomeScreen } from './components/chat/WelcomeScreen';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { ShortcutsDialog } from './components/layout/ShortcutsDialog';
 import CalendarDialog from './components/Calendar';
+import { GoalReview } from './components/GoalReview';
+
+const messageKey = (hash: string, msg: Message | undefined, index: number) => `${hash}:${msg?.id ?? (msg?.turn_id ? `${msg.turn_id}:${msg.role}` : index)}`;
 
 export default function App() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [authError, setAuthError] = useState('');
+  const checkSession = useCallback(async () => {
+    setAuthError('');
+    try {
+      const status = await fetchJsonWithRetry<{ authenticated: boolean }>(`${API_BASE}/api/auth/session`);
+      setAuthenticated(status.authenticated === true);
+    } catch { setAuthError('Could not reach your mentor. Check that the server is running.'); }
+  }, []);
+  useEffect(() => {
+    void checkSession();
+    const expired = () => setAuthenticated(false);
+    window.addEventListener('mentor-session-expired', expired);
+    return () => window.removeEventListener('mentor-session-expired', expired);
+  }, [checkSession]);
+  const logout = async () => {
+    try {
+      await fetchJsonWithRetry(`${API_BASE}/api/auth/logout`, { method: 'POST' }, { retries: 0 });
+      localStorage.removeItem('mentor_authenticated');
+      setAuthenticated(false);
+    } catch (error) { setAuthError(getErrorMessage(error, 'Could not log out. Please retry.')); }
+  };
+  if (authenticated === null) return <div role="status">{authError || 'Opening your private mentor…'}{authError && <button onClick={() => void checkSession()}>Retry</button>}</div>;
+  if (!authenticated) return <PasscodeGate onSuccess={() => setAuthenticated(true)} />;
+  return <>{authError && <div role="alert">{authError}<button onClick={() => void logout()}>Retry logout</button></div>}<GoalReview /><MentorApp onLogout={() => void logout()} /></>;
+}
+
+function MentorApp({ onLogout }: { onLogout: () => void }) {
   const streamApi = useStream();
   const {
     autoSpeak: autoSpeakEnabled,
@@ -57,11 +89,6 @@ export default function App() {
   const [showRenameModal, setShowRenameModal] = useState<boolean>(false);
   const [renameTargetSession, setRenameTargetSession] = useState<{ hash: string; title: string } | null>(null);
 
-  // ── Authentication State ─────────────────────────────────────
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem('mentor_authenticated') === 'true';
-  });
-
   // ── Session & History State ──────────────────────────────────
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState<string>('');
@@ -75,8 +102,11 @@ export default function App() {
   // ── UI State ─────────────────────────────────────────────────
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [inputValue, setInputValue] = useState<string>('');
+  const [hasOlderHistory, setHasOlderHistory] = useState(false);
+  const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
+  const [startupFailures, setStartupFailures] = useState<Record<string, { turnId: string; text: string; webSearch: boolean; message: string; partial?: string; plan?: ResearchPlan }>>({});
   const [editTitleValue, setEditTitleValue] = useState<string>('');
-  const [openThoughtIds, setOpenThoughtIds] = useState<Record<number, boolean>>({});
+  const [openThoughtIds, setOpenThoughtIds] = useState<Record<string, boolean>>({});
   const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(false);
   const [deepSearchEnabled, setDeepSearchEnabled] = useState<boolean>(false);
   const userName = 'Hari';
@@ -127,12 +157,15 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const isNearBottomRef = useRef<boolean>(true);
   const currentSessionHashRef = useRef<string>('');
+  const historyPageRef = useRef({ hash: '', beforeId: undefined as number | undefined, loading: false, initialized: false });
   const preTemporaryHashRef = useRef<string>('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestsRef = useRef(new Map<string, { turnId: string; controller: AbortController; text: string; undoing?: boolean }>());
+  const undoneTurnsRef = useRef(new Set<string>());
+  const actionApprovalsRef = useRef(new Set<string>());
   const speechRef = useRef<SpeechSink | null>(null);
   const spokenProactiveRef = useRef<Set<string>>(new Set());
   const processedLengthRef = useRef<number>(0);
@@ -289,6 +322,11 @@ export default function App() {
   // ════════════════════════════════════════════════════════════
 
   useEffect(() => { currentSessionHashRef.current = currentSessionHash; }, [currentSessionHash]);
+  useEffect(() => {
+    historyPageRef.current = { hash: currentSessionHash, beforeId: undefined, loading: false, initialized: false };
+    setHasOlderHistory(false);
+    setLoadingOlderHistory(false);
+  }, [currentSessionHash]);
 
   const fetchSessions = useCallback(async (notifyOnError = false) => {
     try {
@@ -311,16 +349,34 @@ export default function App() {
   }, [userId, pushToast]);
 
   const fetchHistory = useCallback(async (hash: string, notifyOnError = false) => {
+    const requestAtFetch = requestsRef.current.get(hash);
+    const pageAtFetch = historyPageRef.current;
     try {
-      const data = await fetchJsonWithRetry<{ history?: Message[] }>(
+      const data = await fetchJsonWithRetry<{ history?: Message[]; has_more?: boolean; next_before_id?: number }>(
         `${API_BASE}/api/sessions/${hash}/history`,
         {},
         { retries: 1 },
       );
-      const serverHistory: Message[] = data.history || [];
+      if (currentSessionHashRef.current !== hash || historyPageRef.current !== pageAtFetch || requestsRef.current.get(hash) !== requestAtFetch) return;
+      if (!pageAtFetch.initialized) {
+        pageAtFetch.initialized = true;
+        pageAtFetch.beforeId = data.next_before_id;
+        setHasOlderHistory(!!data.has_more);
+      }
+      const serverHistory = (data.history || []).filter(m => !m.turn_id || !undoneTurnsRef.current.has(m.turn_id));
+      setStartupFailures(prev => {
+        const failure = prev[hash];
+        if (!failure || !serverHistory.some(m => m.role === 'ai' && m.turn_id === failure.turnId && m.content.trim())) return prev;
+        const next = { ...prev }; delete next[hash]; return next;
+      });
       setHistory((prevHistory) => {
-        return serverHistory.map((serverMsg, idx) => {
-          const prevMsg = prevHistory[idx];
+        const pendingUser = prevHistory.filter(m => m.role === 'user' && m.turn_id && m.id == null && !undoneTurnsRef.current.has(m.turn_id) && !serverHistory.some(s => s.turn_id === m.turn_id));
+        const oldestReturnedId = serverHistory.find(m => m.id != null)?.id;
+        const olderHistory = oldestReturnedId == null ? [] : prevHistory.filter(m => m.id != null && m.id < oldestReturnedId && (!m.turn_id || !undoneTurnsRef.current.has(m.turn_id)));
+        return [...olderHistory, ...serverHistory, ...pendingUser].map((serverMsg) => {
+          const prevMsg = prevHistory.find(m => (m.id && m.id === serverMsg.id) ||
+            (m.turn_id && m.turn_id === serverMsg.turn_id && m.role === serverMsg.role) ||
+            (m.role === serverMsg.role && m.content === serverMsg.content));
 
           // Explicit user decisions in local state ('declined', 'scheduled', 'added') MUST override default 'pending'
           const taskStatus = (prevMsg?.task_status && prevMsg.task_status !== 'pending')
@@ -351,6 +407,39 @@ export default function App() {
       }
     }
   }, [pushToast]);
+
+  const loadOlderHistory = async () => {
+    const page = historyPageRef.current;
+    if (!page.beforeId || page.loading || page.hash !== currentSessionHash) return;
+    page.loading = true;
+    setLoadingOlderHistory(true);
+    const container = scrollContainerRef.current;
+    const height = container?.scrollHeight || 0;
+    const top = container?.scrollTop || 0;
+    try {
+      const data = await fetchJsonWithRetry<{ history: Message[]; has_more: boolean; next_before_id?: number }>(
+        `${API_BASE}/api/sessions/${page.hash}/history?before_id=${page.beforeId}`,
+      );
+      if (historyPageRef.current !== page || currentSessionHashRef.current !== page.hash) return;
+      page.beforeId = data.next_before_id;
+      setHasOlderHistory(data.has_more);
+      isNearBottomRef.current = false;
+      speechRef.current?.stop();
+      setCurrentlySpeakingIndex(null);
+      setHistory(prev => {
+        const older = data.history.filter(m => (!m.turn_id || !undoneTurnsRef.current.has(m.turn_id)) && !prev.some(p => p.id === m.id));
+        return [...older, ...prev];
+      });
+      requestAnimationFrame(() => {
+        if (container && historyPageRef.current === page) container.scrollTop = top + container.scrollHeight - height;
+      });
+    } catch (err) {
+      if (historyPageRef.current === page) pushToast(getErrorMessage(err, 'Could not load older messages. Please retry.'));
+    } finally {
+      page.loading = false;
+      if (historyPageRef.current === page) setLoadingOlderHistory(false);
+    }
+  };
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -420,7 +509,7 @@ export default function App() {
     if (currentSessionHash && currentSessionHash !== 'temporary' && history.length === 0 && !streamApi.isStreaming(currentSessionHash)) {
       const oldHash = currentSessionHash;
       setSessions((prev) => prev.filter((s) => s.session_hash !== oldHash));
-      fetch(`${API_BASE}/api/sessions/${oldHash}`, { method: 'DELETE' }).catch((err) => console.error('Error deleting empty session:', err));
+      fetchWithRetry(`${API_BASE}/api/sessions/${oldHash}`, { method: 'DELETE' }).catch(() => undefined);
     }
   }, [currentSessionHash, history, streamApi]);
 
@@ -471,28 +560,13 @@ export default function App() {
   }, [userId, currentSessionHash, history, pushToast, streamApi]);
 
   const handleNewTemporarySession = useCallback(() => {
+    if (currentSessionHash === 'temporary' && requestsRef.current.has('temporary')) return;
     cleanupCurrentIfEmpty();
     setCurrentSessionHash('temporary');
     setTempHistory([]);
+    setStartupFailures(prev => { const next = { ...prev }; delete next.temporary; return next; });
     setIsMobileDrawerOpen(false);
   }, [cleanupCurrentIfEmpty]);
-
-  const handleToggleTemporary = useCallback(() => {
-    if (currentSessionHash === 'temporary') {
-      const target = preTemporaryHashRef.current || sessions[0]?.session_hash || '';
-      setTempHistory([]);
-      streamApi.clear('temporary');
-      if (target) {
-        handleSwitchSession(target);
-      } else {
-        handleNewSession();
-      }
-      preTemporaryHashRef.current = '';
-      return;
-    }
-    preTemporaryHashRef.current = currentSessionHash;
-    handleNewTemporarySession();
-  }, [currentSessionHash, sessions, streamApi, handleSwitchSession, handleNewSession, handleNewTemporarySession]);
 
   const handleTriggerRoutine = useCallback((hash: string, session: ChatSession) => {
     cleanupCurrentIfEmpty();
@@ -552,40 +626,79 @@ export default function App() {
     setTimeout(() => { scrollToBottom(true); }, 50);
   }, [currentSessionHash, fetchSessions, scrollToBottom]);
 
-  const handleCancelResearch = useCallback(() => {
-    if (currentSessionHash) {
-      streamApi.clear(currentSessionHash);
-    }
-  }, [currentSessionHash, streamApi]);
-
-  const handleSendMessage = useCallback(async (customText?: string) => {
+  const handleSendMessage = useCallback(async (customText?: string, retry?: { turnId: string; webSearch: boolean }) => {
     const text = (typeof customText === 'string' ? customText : inputValue).trim();
-    if (!text || streamApi.isStreaming(currentSessionHash) || !currentSessionHash) return;
+    if (!text || streamApi.isStreaming(currentSessionHash) || requestsRef.current.has(currentSessionHash) || !currentSessionHash) return;
     const capturedHash = currentSessionHash;
     const isTemp = capturedHash === 'temporary';
+    const request = { turnId: retry?.turnId || crypto.randomUUID(), controller: new AbortController(), text };
+    requestsRef.current.set(capturedHash, request);
 
     speechRef.current?.stop();
     processedLengthRef.current = 0;
     if (autoSpeakEnabled) { setCurrentlySpeakingIndex(999999); }
 
-    if (isTemp) { setTempHistory((prev) => [...prev, { role: 'user', content: text }]); }
-    else { setHistory((prev) => [...prev, { role: 'user', content: text }]); }
-
-    setInputValue('');
+    setStartupFailures(prev => { const next = { ...prev }; delete next[capturedHash]; return next; });
+    if (!retry) {
+      if (isTemp) { setTempHistory((prev) => [...prev, { role: 'user', content: text, turn_id: request.turnId }]); }
+      else { setHistory((prev) => [...prev, { role: 'user', content: text, turn_id: request.turnId }]); }
+      setInputValue('');
+    }
     if (textareaRef.current) { textareaRef.current.style.height = 'auto'; }
     setTimeout(() => { scrollToBottom(true); }, 50);
 
-    streamApi.set(capturedHash, { phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined });
+    streamApi.set(capturedHash, { turn_id: request.turnId, phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined });
+
+    // The browser also bounds startup if the API itself is unreachable.
+    const startupTimer = (retry || !deepSearchEnabled) ? setTimeout(() => {
+      if (requestsRef.current.get(capturedHash) !== request || request.controller.signal.aborted) return;
+      request.controller.abort();
+      requestsRef.current.delete(capturedHash);
+      streamApi.clear(capturedHash);
+      setStartupFailures(prev => ({ ...prev, [capturedHash]: { turnId: request.turnId, text, webSearch: retry?.webSearch ?? webSearchEnabled, message: 'The mentor did not start replying within 30 seconds. Please retry.' } }));
+      if (currentSessionHashRef.current === capturedHash) {
+        speechRef.current?.stop();
+        setCurrentlySpeakingIndex(null);
+      }
+    }, 30000) : undefined;
 
     try {
-      abortControllerRef.current = new AbortController();
-      const historyContext = isTemp ? tempHistory.map((m) => ({ role: m.role, content: m.content })) : [];
+      const historyContext = isTemp ? tempHistory.filter(m => !retry || m.turn_id !== retry.turnId).map((m) => ({ role: m.role, content: m.content })) : [];
       const response = await fetchWithRetry(`${API_BASE}/api/chat/stream`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: webSearchEnabled, deep_search: deepSearchEnabled }),
-        signal: abortControllerRef.current.signal,
+        body: JSON.stringify({ event_stream: true, turn_id: request.turnId, retry: !!retry, user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: retry?.webSearch ?? webSearchEnabled, deep_search: retry ? false : deepSearchEnabled }),
+        signal: request.controller.signal,
       }, { retries: 0 });
+      if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
       if (!response.body) { throw new Error('No readable response body'); }
+
+      if (response.headers.get('X-Mentor-Stream') === 'events') {
+        for await (const event of readStreamEvents(response.body)) {
+          if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
+          const stream = streamApi.get(capturedHash);
+          if (!stream || stream.turn_id !== request.turnId) return;
+          if (event.kind === 'token') {
+            stream.rawContent += event.data as string;
+            stream.phase = 'streaming';
+            if (stream.rawContent.trim()) clearTimeout(startupTimer);
+            processStreamingText(stream.rawContent, false);
+          } else if (event.kind === 'thought') stream.thought = event.data as string;
+          else if (event.kind === 'task') stream.task_proposal = event.data as Message['task_proposal'];
+          else if (event.kind === 'action') stream.action_bridge = event.data as Message['action_bridge'];
+          else if (event.kind === 'plan') {
+            stream.research_plan = event.data as ResearchPlan;
+            stream.research_query = text;
+            stream.phase = 'streaming';
+            stream.isNetworkDone = true;
+            setDeepSearchEnabled(false);
+          } else if (event.kind === 'done') {
+            stream.isNetworkDone = true;
+            processStreamingText(stream.rawContent, true);
+          }
+          streamApi.set(capturedHash, { ...stream });
+        }
+        return;
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -593,11 +706,22 @@ export default function App() {
       let accumulatedText = '';
       while (!done) {
         const { value, done: readerDone } = await reader.read();
+        if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
         done = readerDone;
         if (value) {
           const chunk = decoder.decode(value, { stream: !done });
           accumulatedText += chunk;
-          const stream = streamApi.get(capturedHash) || { phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined };
+          const stream = streamApi.get(capturedHash);
+          if (!stream || stream.turn_id !== request.turnId) return;
+          const errorOffset = accumulatedText.indexOf('\n[ERROR] ');
+          const contentOffset = accumulatedText.indexOf('[CONTENT]');
+          if (errorOffset >= 0 && !accumulatedText.substring(contentOffset + 9, errorOffset).trim()) {
+            const errorText = accumulatedText.substring(accumulatedText.indexOf('[ERROR]') + 7).split('\n')[0].trim();
+            let failure: { code?: string; message?: string } | undefined;
+            try { failure = JSON.parse(errorText); } catch { /* Wait for the complete error frame. */ }
+            if (failure?.message && (failure.code === 'startup_timeout' || failure.code === 'startup_failed')) throw new ApiError(failure.message, failure.code === 'startup_timeout' ? 504 : 502, failure);
+            continue;
+          }
 
           if (accumulatedText.includes('[RESEARCH_PLAN]')) {
             const planStart = accumulatedText.indexOf('[RESEARCH_PLAN]') + 15;
@@ -640,10 +764,7 @@ export default function App() {
               try {
                 const parsed = JSON.parse(bridgeStr);
                 stream.action_bridge = {
-                  core_desire: parsed.core_desire,
-                  suggested_goal_title: parsed.suggested_goal_title,
-                  category: parsed.category,
-                  auto_executed: parsed.auto_executed,
+                  ...parsed,
                   status: parsed.auto_executed ? 'added' : 'pending'
                 };
               } catch { /* Not fully streamed yet */ }
@@ -651,6 +772,7 @@ export default function App() {
           }
           if (accumulatedText.includes('[CONTENT]')) {
             let contentStr = accumulatedText.substring(accumulatedText.indexOf('[CONTENT]') + 9);
+            if (contentStr.trim() && '[ERROR]'.startsWith(contentStr.trim())) continue;
             if (contentStr.includes('[STREAM_END]')) {
               contentStr = contentStr.replace('[STREAM_END]', '').trimEnd();
             }
@@ -667,6 +789,7 @@ export default function App() {
           }
 
           processStreamingText(stream.rawContent, false);
+          if (stream.rawContent.trim()) clearTimeout(startupTimer);
           streamApi.set(capturedHash, { ...stream });
         }
       }
@@ -684,17 +807,20 @@ export default function App() {
       }
     } catch (err: unknown) {
       const error = err as Error;
-      if (error.name === 'AbortError') {
-        const stream = streamApi.get(capturedHash);
-        if (stream && stream.rawContent && stream.rawContent.trim().length > 0) {
-          const partialMsg: Message = { role: 'ai', content: stream.rawContent };
-          if (isTemp) { setTempHistory((prev) => [...prev, partialMsg]); }
-          else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, partialMsg]); }
-        }
-        streamApi.clear(capturedHash);
+      if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request || error.name === 'AbortError') {
         return;
       }
       console.error('Error in chat stream:', err);
+      if ((err instanceof ApiError && (err.status === 504 || (err.status === 502 && (err.details as { code?: string })?.code))) || (retry && !streamApi.get(capturedHash)?.rawContent.trim())) {
+        const partial = streamApi.get(capturedHash)?.rawContent;
+        setStartupFailures(prev => ({ ...prev, [capturedHash]: { turnId: request.turnId, text, webSearch: retry?.webSearch ?? webSearchEnabled, partial, message: getErrorMessage(err, 'Could not start the reply. Please retry.') } }));
+        streamApi.clear(capturedHash);
+        if (currentSessionHashRef.current === capturedHash) {
+          speechRef.current?.stop();
+          setCurrentlySpeakingIndex(null);
+        }
+        return;
+      }
       pushToast(getErrorMessage(err, 'Connection lost while streaming.'));
       
       const stream = streamApi.get(capturedHash);
@@ -715,6 +841,11 @@ export default function App() {
         else if (currentSessionHashRef.current === capturedHash) { setHistory((prev) => [...prev, errMsg]); }
       }
       streamApi.clear(capturedHash);
+    } finally {
+      clearTimeout(startupTimer);
+      if (requestsRef.current.get(capturedHash) === request && !request.controller.signal.aborted && !streamApi.get(capturedHash)?.research_plan) {
+        requestsRef.current.delete(capturedHash);
+      }
     }
   }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, deepSearchEnabled, autoSpeakEnabled, processStreamingText, pushToast, streamApi]);
 
@@ -722,9 +853,14 @@ export default function App() {
   // Deep Research Execution
   // ════════════════════════════════════════════════════════════
 
-  const handleProceedResearch = useCallback(async (plan: ResearchPlan, query: string) => {
+  const handleProceedResearch = useCallback(async (plan: ResearchPlan, query: string, retryTurn?: string) => {
     const capturedHash = currentSessionHash;
     const isTemp = capturedHash === 'temporary';
+    const pending = requestsRef.current.get(capturedHash) ?? (retryTurn ? { turnId: retryTurn, text: query, controller: new AbortController() } : undefined);
+    if (!pending || pending.controller.signal.aborted) return;
+    const request = { turnId: pending.turnId, controller: new AbortController(), text: pending.text };
+    requestsRef.current.set(capturedHash, request);
+    setStartupFailures(prev => { const next = { ...prev }; delete next[capturedHash]; return next; });
 
     // Remove the pending plan message from history and add a user marker
     const updateFn = isTemp ? setTempHistory : setHistory;
@@ -733,17 +869,30 @@ export default function App() {
     speechRef.current?.stop();
     processedLengthRef.current = 0;
 
-    streamApi.set(capturedHash, { phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined });
+    streamApi.set(capturedHash, { turn_id: request.turnId, phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined });
     setTimeout(() => { scrollToBottom(true); }, 50);
 
     try {
-      abortControllerRef.current = new AbortController();
       const response = await fetchWithRetry(`${API_BASE}/api/chat/research_execute`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, session_hash: capturedHash, query, plan }),
-        signal: abortControllerRef.current.signal,
+        body: JSON.stringify({ event_stream: true, turn_id: request.turnId, user_id: userId, session_hash: capturedHash, query, plan }),
+        signal: request.controller.signal,
       }, { retries: 0 });
+      if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
       if (!response.body) { throw new Error('No readable response body'); }
+
+      if (response.headers.get('X-Mentor-Stream') === 'events') {
+        for await (const event of readStreamEvents(response.body)) {
+          if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
+          const stream = streamApi.get(capturedHash);
+          if (!stream || stream.turn_id !== request.turnId) return;
+          if (event.kind === 'token') { stream.rawContent += event.data as string; stream.phase = 'streaming'; processStreamingText(stream.rawContent, false); }
+          else if (event.kind === 'thought') stream.thought = event.data as string;
+          else if (event.kind === 'done') { stream.isNetworkDone = true; processStreamingText(stream.rawContent, true); }
+          streamApi.set(capturedHash, { ...stream });
+        }
+        return;
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -751,11 +900,13 @@ export default function App() {
       let accumulatedText = '';
       while (!done) {
         const { value, done: readerDone } = await reader.read();
+        if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
         done = readerDone;
         if (value) {
           const chunk = decoder.decode(value, { stream: !done });
           accumulatedText += chunk;
-          const stream = streamApi.get(capturedHash) || { phase: 'thinking', thought: '', rawContent: '', displayedContent: '', charIndex: 0, task_proposal: undefined };
+          const stream = streamApi.get(capturedHash);
+          if (!stream || stream.turn_id !== request.turnId) return;
           if (accumulatedText.includes('[THOUGHT]')) {
             let thoughtEnd = accumulatedText.length;
             if (accumulatedText.includes('[CONTENT]')) { thoughtEnd = accumulatedText.indexOf('[CONTENT]'); }
@@ -794,32 +945,67 @@ export default function App() {
       }
     } catch (err: unknown) {
       const error = err as Error;
-      if (error.name === 'AbortError') { streamApi.clear(capturedHash); return; }
+      if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request || error.name === 'AbortError') return;
       console.error('Error in research stream:', err);
       pushToast(getErrorMessage(err, 'Deep Research connection lost. Please retry.'));
+      const partial = streamApi.get(capturedHash)?.rawContent;
+      setStartupFailures(prev => ({ ...prev, [capturedHash]: { turnId: request.turnId, text: query, webSearch: true, plan, partial, message: getErrorMessage(err, 'Research failed. Please retry.') } }));
       streamApi.clear(capturedHash);
+    } finally {
+      if (requestsRef.current.get(capturedHash) === request && !request.controller.signal.aborted) requestsRef.current.delete(capturedHash);
     }
   }, [currentSessionHash, userId, scrollToBottom, processStreamingText, pushToast, streamApi]);
 
   const handleStopMessage = useCallback(async () => {
-    if (!currentSessionHash) return;
-    abortControllerRef.current?.abort();
-    streamApi.clear(currentSessionHash);
-    const isTemp = currentSessionHash === 'temporary';
-    if (isTemp) {
-      setTempHistory(prev => {
-        if (prev.length > 0 && prev[prev.length - 1].role === 'user') { const lastUserMsg = prev[prev.length - 1].content; setInputValue(lastUserMsg); return prev.slice(0, -1); }
-        return prev;
-      });
-    } else {
-      setHistory(prev => {
-        if (prev.length > 0 && prev[prev.length - 1].role === 'user') { const lastUserMsg = prev[prev.length - 1].content; setInputValue(lastUserMsg); return prev.slice(0, -1); }
-        return prev;
-      });
-      try { await fetch(`${API_BASE}/api/sessions/${currentSessionHash}/revert`, { method: 'POST' }); } catch (err) { console.error('Error reverting chat on backend:', err); }
+    const capturedHash = currentSessionHash;
+    const request = requestsRef.current.get(capturedHash);
+    const stream = streamApi.get(capturedHash);
+    if (!request || request.undoing || !stream) return;
+    request.undoing = true;
+    request.controller.abort();
+    speechRef.current?.stop();
+    setCurrentlySpeakingIndex(null);
+    setInputValue(request.text);
+    streamApi.set(capturedHash, { ...stream, phase: 'thinking', rawContent: '', thought: 'Undoing this turn…', isNetworkDone: false, research_plan: undefined });
+    try {
+      await fetchWithRetry(`${API_BASE}/api/sessions/${capturedHash}/revert`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turn_id: request.turnId }),
+      }, { retries: 1, idempotent: true });
+      undoneTurnsRef.current.add(request.turnId);
+      if (capturedHash === 'temporary') setTempHistory(prev => prev.filter(m => m.turn_id !== request.turnId));
+      else if (currentSessionHashRef.current === capturedHash) setHistory(prev => prev.filter(m => m.turn_id !== request.turnId));
+      streamApi.clear(capturedHash);
+      requestsRef.current.delete(capturedHash);
+      fetchSessions(false);
+    } catch (err) {
+      pushToast(getErrorMessage(err, 'Could not undo this turn. Press Stop to retry.'));
+      streamApi.set(capturedHash, { ...stream, phase: 'thinking', rawContent: '', thought: 'Could not undo this turn. Press Stop to retry.', isNetworkDone: false, research_plan: undefined });
+    } finally {
+      request.undoing = false;
     }
     setTimeout(() => { if (textareaRef.current) { textareaRef.current.style.height = 'auto'; textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`; } }, 0);
-  }, [currentSessionHash, streamApi]);
+  }, [currentSessionHash, streamApi, fetchSessions, pushToast]);
+
+  const handleCancelResearch = handleStopMessage;
+
+  const handleToggleTemporary = useCallback(async () => {
+    if (currentSessionHash === 'temporary') {
+      if (requestsRef.current.has('temporary')) {
+        await handleStopMessage();
+        if (requestsRef.current.has('temporary')) return;
+      }
+      const target = preTemporaryHashRef.current || sessions[0]?.session_hash || '';
+      setTempHistory([]);
+      streamApi.clear('temporary');
+      if (target) handleSwitchSession(target);
+      else handleNewSession();
+      preTemporaryHashRef.current = '';
+      return;
+    }
+    preTemporaryHashRef.current = currentSessionHash;
+    handleNewTemporarySession();
+  }, [currentSessionHash, sessions, streamApi, handleSwitchSession, handleNewSession, handleNewTemporarySession, handleStopMessage]);
 
   const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInputValue(e.target.value);
@@ -897,7 +1083,7 @@ export default function App() {
       const ext = audioBlob.type.includes('webm') ? 'webm' : audioBlob.type.includes('ogg') ? 'ogg' : 'wav';
       const formData = new FormData();
       formData.append('file', audioBlob, `recording.${ext}`);
-      const response = await fetch(`${API_BASE}/api/audio/transcribe`, { method: 'POST', body: formData });
+      const response = await fetchWithRetry(`${API_BASE}/api/audio/transcribe`, { method: 'POST', body: formData });
       if (!response.ok) { const errData = await response.json().catch(() => ({ detail: 'Unknown error' })); throw new Error(errData.detail || `Server error ${response.status}`); }
       const data = await response.json();
       const transcribedText = data.text?.trim() || '';
@@ -909,7 +1095,10 @@ export default function App() {
   }, [pushToast]);
 
   useEffect(() => {
+    const requests = requestsRef.current;
     return () => {
+      for (const request of requests.values()) request.controller.abort();
+      requests.clear();
       if (wakeLockRef.current) { wakeLockRef.current.release(); wakeLockRef.current = null; }
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') { mediaRecorderRef.current.stop(); }
@@ -922,8 +1111,10 @@ export default function App() {
   // ════════════════════════════════════════════════════════════
 
   const toggleThought = useCallback((index: number) => {
-    setOpenThoughtIds((prev) => ({ ...prev, [index]: !prev[index] }));
-  }, []);
+    const messages = currentSessionHash === 'temporary' ? tempHistory : history;
+    const key = messageKey(currentSessionHash, messages[index], index);
+    setOpenThoughtIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, [currentSessionHash, tempHistory, history]);
 
   const handleFeedback = useCallback(async (msgIndex: number, rating: 'thumbs_up' | 'thumbs_down') => {
     const messages = currentSessionHash === 'temporary' ? tempHistory : history;
@@ -931,11 +1122,11 @@ export default function App() {
     if (!aiMsg || aiMsg.role !== 'ai') return;
     let userMsg = '';
     for (let i = msgIndex - 1; i >= 0; i--) { if (messages[i].role === 'user') { userMsg = messages[i].content; break; } }
-    const ratingKey = `${currentSessionHash}-${msgIndex}`;
+    const ratingKey = messageKey(currentSessionHash, aiMsg, msgIndex);
     if (ratedMessages[ratingKey] === rating) return;
     setRatedMessages((prev) => ({ ...prev, [ratingKey]: rating }));
     try {
-      await fetch(`${API_BASE}/api/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, session_hash: currentSessionHash, user_message: userMsg, ai_response: aiMsg.content, rating }) });
+      await fetchWithRetry(`${API_BASE}/api/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, session_hash: currentSessionHash, user_message: userMsg, ai_response: aiMsg.content, rating }) });
     } catch (err) { console.error('Error submitting feedback:', err); }
   }, [currentSessionHash, tempHistory, history, ratedMessages, userId]);
 
@@ -947,40 +1138,86 @@ export default function App() {
   const currentMessages = currentSessionHash === 'temporary' ? tempHistory : history;
   const isCurrentSessionStreaming = !!(currentSessionHash && streamApi.isStreaming(currentSessionHash));
 
-  const updateMessageStatusOnServer = async (index: number, task_status?: string, action_bridge_status?: string) => {
-    if (!currentSessionHash || currentSessionHash === 'temporary') return;
-    const msg = currentMessages[index];
+  const updateMessageStatusOnServer = async (index: number, task_status?: string, action_bridge_status?: string, sessionHash = currentSessionHash, msg = currentMessages[index]) => {
+    if (!sessionHash || sessionHash === 'temporary') return;
     try {
-      const res = await fetch(`${API_BASE}/api/messages/status`, {
+      await fetchWithRetry(`${API_BASE}/api/messages/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          session_hash: currentSessionHash,
+          session_hash: sessionHash,
           message_id: msg?.id,
+          turn_id: msg?.turn_id,
           message_index: index,
           task_status,
           action_bridge_status
         })
-      });
-      if (!res.ok) {
-        console.warn('Failed to persist message status to server:', res.status);
-      }
+      }, { idempotent: true });
     } catch (err) {
-      console.error('Failed to sync message status to server:', err);
+      pushToast(getErrorMessage(err, 'The action status could not be synced.'));
     }
   };
 
-  const handleApproveTask = async (index: number) => {
+  const approveAction = async (index: number, kind: 'task' | 'goal') => {
     const msg = currentMessages[index];
-    if (!msg || !msg.task_proposal) return;
+    const sessionHash = currentSessionHash;
+    if (!msg || !sessionHash || sessionHash === 'temporary') return;
+    const task = msg.task_proposal;
+    const goal = msg.action_bridge;
+    if (kind === 'task' ? !task || msg.task_status !== 'pending' : !goal || goal.status !== 'pending') return;
+    const actionKey = `${msg.turn_id ? `turn:${msg.turn_id}` : `message:${sessionHash}:${msg.id ?? index}`}:${kind}`;
+    if (actionApprovalsRef.current.has(actionKey)) return;
+    actionApprovalsRef.current.add(actionKey);
     try {
-      const response = await fetch(`${API_BASE}/api/tasks/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, title: msg.task_proposal.title, description: msg.task_proposal.description, schedule_time: msg.task_proposal.schedule_time, context: `Session: ${currentSessionHash}, Context: Auto-extracted from chat.` }) });
-      if (response.ok) {
-        const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
-        updateFn(prev => { const newArr = [...prev]; newArr[index] = { ...newArr[index], task_status: 'scheduled' }; return newArr; });
-        updateMessageStatusOnServer(index, 'scheduled');
+      const result = await fetchJsonWithRetry<{ task_id?: number; commitment_id?: number; goal_id?: number }>(`${API_BASE}${kind === 'task' ? '/api/tasks/' : '/api/goals'}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(kind === 'task' ? {
+          user_id: userId, title: task!.title, description: task!.description,
+          schedule_time: task!.schedule_time, cron_expression: task!.cron_expression,
+          context: `Session: ${sessionHash}`, action_key: actionKey,
+        } : {
+          user_id: userId, title: goal!.suggested_goal_title,
+          category: goal!.category || 'General', timeline: goal!.timeline || 'short-term',
+          checklist: goal!.core_desire ? [{ text: goal!.core_desire, done: false }] : [],
+        }),
+      });
+      const savedId = kind === 'task' ? (result.task_id ?? result.commitment_id) : result.goal_id;
+      if (typeof savedId !== 'number' || !Number.isInteger(savedId) || savedId <= 0) throw new Error('The action was not confirmed as saved. Please retry.');
+      if (currentSessionHashRef.current === sessionHash) {
+        setHistory(prev => prev.map(m => (m === msg || (msg.id != null && m.id === msg.id) || (msg.turn_id && m.turn_id === msg.turn_id && m.role === msg.role))
+          ? kind === 'task' ? { ...m, task_status: 'scheduled', task_proposal: { ...task!, execution_error: undefined } }
+            : { ...m, action_bridge: { ...goal!, status: 'added', execution_error: undefined } }
+          : m));
       }
-    } catch (err) { console.error('Failed to schedule task:', err); }
+      await updateMessageStatusOnServer(index, kind === 'task' ? 'scheduled' : undefined, kind === 'goal' ? 'added' : undefined, sessionHash, msg);
+    } catch (err) {
+      pushToast(getErrorMessage(err, kind === 'task' ? 'Could not schedule the reminder.' : 'Could not add the goal.'));
+    } finally {
+      actionApprovalsRef.current.delete(actionKey);
+    }
+  };
+  const handleApproveTask = (index: number) => approveAction(index, 'task');
+
+  const handleReminderResponse = async (action: string, index: number, newScheduleTime?: string) => {
+    const msg = currentMessages[index];
+    const sessionHash = currentSessionHash;
+    if (!msg || msg.task_status !== 'pending_checkin' || !msg.id || !sessionHash || sessionHash === 'temporary') return;
+    const actionKey = `reminder-response:${msg.id}`;
+    if (actionApprovalsRef.current.has(actionKey)) return;
+    actionApprovalsRef.current.add(actionKey);
+    try {
+      const saved = await fetchJsonWithRetry<{ task_status: string }>(`${API_BASE}/api/tasks/check-in/${msg.id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, new_schedule_time: newScheduleTime }),
+      }, { idempotent: true });
+      if (saved.task_status !== 'responded') throw new Error('The response was not confirmed as saved.');
+      if (currentSessionHashRef.current === sessionHash) {
+        setHistory(prev => prev.map(m => m.id === msg.id ? { ...m, task_status: 'responded' } : m));
+      }
+    } catch (error) {
+      pushToast(getErrorMessage(error, 'Your reminder response could not be saved. Please retry.'));
+    } finally {
+      actionApprovalsRef.current.delete(actionKey);
+    }
   };
 
   const handleDeclineTask = (index: number) => {
@@ -989,39 +1226,7 @@ export default function App() {
     updateMessageStatusOnServer(index, 'declined');
   };
 
-  const handleApproveActionBridge = async (index: number) => {
-    const msg = currentMessages[index];
-    if (!msg || !msg.action_bridge) return;
-    try {
-      const response = await fetch(`${API_BASE}/api/profile/goals`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: userId,
-          title: msg.action_bridge.suggested_goal_title,
-          category: 'Personal',
-          due_date: '',
-          checklist: [{ text: msg.action_bridge.core_desire, done: false }]
-        })
-      });
-      if (response.ok) {
-        const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
-        updateFn(prev => {
-          const newArr = [...prev];
-          if (newArr[index] && newArr[index].action_bridge) {
-            newArr[index] = {
-              ...newArr[index],
-              action_bridge: { ...newArr[index].action_bridge!, status: 'added' }
-            };
-          }
-          return newArr;
-        });
-        updateMessageStatusOnServer(index, undefined, 'added');
-      }
-    } catch (err) {
-      console.error('Failed to add goal from action bridge:', err);
-    }
-  };
+  const handleApproveActionBridge = (index: number) => approveAction(index, 'goal');
 
   const handleDeclineActionBridge = (index: number) => {
     const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
@@ -1073,9 +1278,6 @@ export default function App() {
     },
   });
 
-  if (!isAuthenticated) {
-    return <PasscodeGate onSuccess={() => setIsAuthenticated(true)} />;
-  }
 
   return (
     <>
@@ -1180,7 +1382,12 @@ export default function App() {
         {/* Messages Container */}
         <div className="messages-container" ref={scrollContainerRef} onScroll={handleScroll}>
           <div className="content-column">
-            {currentMessages.length === 0 && !isCurrentSessionStreaming ? (
+            {currentSessionHash !== 'temporary' && hasOlderHistory && (
+              <button className="btn-secondary" onClick={loadOlderHistory} disabled={loadingOlderHistory}>
+                {loadingOlderHistory ? 'Loading older messages…' : 'Load older messages'}
+              </button>
+            )}
+            {currentMessages.length === 0 && !isCurrentSessionStreaming && !startupFailures[currentSessionHash] ? (
               <WelcomeScreen
                 userName={userName}
                 isTemporary={currentSessionHash === 'temporary'}
@@ -1195,12 +1402,12 @@ export default function App() {
               <>
                 {currentMessages.map((msg, index) => (
                   <MessageItem
-                    key={index}
+                    key={msg.id ?? (msg.turn_id ? `${msg.turn_id}:${msg.role}` : index)}
                     msg={msg}
                     index={index}
                     currentSessionHash={currentSessionHash}
-                    rating={ratedMessages[`${currentSessionHash}-${index}`]}
-                    isThoughtOpen={!!openThoughtIds[index]}
+                    rating={ratedMessages[messageKey(currentSessionHash, msg, index)]}
+                    isThoughtOpen={!!openThoughtIds[messageKey(currentSessionHash, msg, index)]}
                     isStreaming={isCurrentSessionStreaming}
                     onToggleThought={toggleThought}
                     onFeedback={handleFeedback}
@@ -1215,16 +1422,22 @@ export default function App() {
                       setInputValue(content);
                       if (textareaRef.current) textareaRef.current.focus();
                     }}
-                    onActionClick={(action, msgIndex) => {
-                      handleSendMessage(`[Check-in Response] ${action}`);
-                      const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
-                      updateFn(prev => { const newArr = [...prev]; newArr[msgIndex] = { ...newArr[msgIndex], task_status: 'responded' }; return newArr; });
-                      updateMessageStatusOnServer(msgIndex, 'responded');
-                    }}
+                    onActionClick={handleReminderResponse}
                   />
                 ))}
 
                 {/* Streaming UI */}
+                {startupFailures[currentSessionHash] && (
+                  <div role="alert">
+                    <p>{startupFailures[currentSessionHash].message}</p>
+                    {startupFailures[currentSessionHash].partial && <details><summary>Copy unsaved reply</summary><pre style={{ whiteSpace: 'pre-wrap' }}>{startupFailures[currentSessionHash].partial}</pre></details>}
+                    <button className="btn-secondary" onClick={() => {
+                      const failure = startupFailures[currentSessionHash];
+                      if (failure.plan) void handleProceedResearch(failure.plan, failure.text, failure.turnId);
+                      else void handleSendMessage(failure.text, failure);
+                    }}>Retry</button>
+                  </div>
+                )}
                 {isCurrentSessionStreaming && (
                   <StreamingMessage
                     sessionHash={currentSessionHash}
@@ -1278,7 +1491,7 @@ export default function App() {
         initialSection={settingsSection}
         userId={String(userId)}
         onOpenLifeAudit={() => setShowAuditWizard(true)}
-        onLockNow={() => setIsAuthenticated(false)}
+        onLockNow={onLogout}
         onClearAllChats={handleClearAllChats}
         onRoutinesUpdated={() => setRoutinesUpdateTick((t) => t + 1)}
         onNotify={(msg) => pushToast(`${msg.title}: ${msg.desc}`, msg.type === 'error' ? 'error' : 'info')}

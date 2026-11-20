@@ -21,7 +21,7 @@ async def get_mentor_status(user_id: int = Query(..., description="User ID")):
     try:
         return memory_manager.get_mentor_status(user_id)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @router.post("/directives")
 async def create_directive(req: DirectiveCreateRequest):
@@ -46,7 +46,7 @@ async def create_directive(req: DirectiveCreateRequest):
             
         return directive
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @router.post("/directives/{directive_id}/verify")
 async def verify_directive(directive_id: int, req: DirectiveVerifyRequest):
@@ -57,4 +57,4 @@ async def verify_directive(directive_id: int, req: DirectiveVerifyRequest):
         memory_manager.update_directive_status(directive_id, req.status, req.verification_notes or "")
         return {"status": "ok", "directive_id": directive_id, "updated_status": req.status}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")

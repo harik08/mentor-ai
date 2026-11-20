@@ -1,3 +1,4 @@
+-c requirements-lock.txt
 # Development / testing dependencies (install in addition to requirements.txt)
 # Usage: pip install -r requirements-dev.txt
 pytest>=8.0.0

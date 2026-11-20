@@ -18,7 +18,7 @@ export interface MessageItemProps {
   onDeclineTask: (index: number) => void;
   onApproveActionBridge?: (index: number) => void;
   onDeclineActionBridge?: (index: number) => void;
-  onActionClick?: (action: string, msgIndex: number) => void;
+  onActionClick?: (action: string, msgIndex: number, newScheduleTime?: string) => void;
   onRegenerate?: (index: number) => void;
   onEditUserMessage?: (content: string) => void;
 }
@@ -43,6 +43,8 @@ const MessageItem: React.FC<MessageItemProps> = ({
   onEditUserMessage,
 }) => {
   const [userCopied, setUserCopied] = useState(false);
+  const [postponing, setPostponing] = useState(false);
+  const [newReminderTime, setNewReminderTime] = useState('');
 
   let displayContent = msg.content;
   let proactiveBadgeText = '';
@@ -227,6 +229,7 @@ const MessageItem: React.FC<MessageItemProps> = ({
               <button className="btn-primary" onClick={() => onApproveTask(index)}>Approve</button>
               <button className="btn-secondary" onClick={() => onDeclineTask(index)}>Decline</button>
             </div>
+            {msg.task_proposal.execution_error && <p role="alert">{msg.task_proposal.execution_error}</p>}
           </div>
         )}
 
@@ -250,19 +253,24 @@ const MessageItem: React.FC<MessageItemProps> = ({
                   <button
                     key={actionIdx}
                     className="btn-secondary"
-                    onClick={() => onActionClick && onActionClick(action, index)}
+                    onClick={() => action === 'Postpone' ? setPostponing(true) : onActionClick?.(action, index)}
                   >
                     {action}
                   </button>
                 ))
               ) : (
                 <>
-                  <button className="btn-primary" onClick={() => onApproveTask(index)}>Yes</button>
-                  <button className="btn-secondary" onClick={() => onDeclineTask(index)}>No</button>
-                  <button className="btn-secondary" onClick={() => onDeclineTask(index)}>Postpone</button>
+                  <button className="btn-primary" onClick={() => onActionClick?.('Yes, completed', index)}>Yes</button>
+                  <button className="btn-secondary" onClick={() => onActionClick?.('Not yet', index)}>Not yet</button>
+                  <button className="btn-secondary" onClick={() => setPostponing(true)}>Postpone</button>
                 </>
               )}
             </div>
+            {postponing && <form onSubmit={event => { event.preventDefault(); if (newReminderTime) onActionClick?.('Postpone', index, newReminderTime); }}>
+              <label>New reminder time (India time)<input type="datetime-local" required value={newReminderTime} onChange={event => setNewReminderTime(event.target.value)} /></label>
+              <button className="btn-primary" type="submit">Save new reminder time</button>
+              <button className="btn-secondary" type="button" onClick={() => setPostponing(false)}>Cancel</button>
+            </form>}
           </div>
         )}
 
@@ -287,10 +295,10 @@ const MessageItem: React.FC<MessageItemProps> = ({
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="status-icon--purple">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
-              <span className="action-bridge-title">Action Breakthrough Discovered</span>
+              <span className="action-bridge-title">Suggested Goal</span>
             </div>
             <div className="action-bridge-body">
-              <div className="action-bridge-desire">"{msg.action_bridge.core_desire}"</div>
+              {msg.action_bridge.core_desire && <div className="action-bridge-desire">"{msg.action_bridge.core_desire}"</div>}
               <div className="action-bridge-goal">
                 <strong>Suggested Goal:</strong> {msg.action_bridge.suggested_goal_title}
               </div>
@@ -303,6 +311,7 @@ const MessageItem: React.FC<MessageItemProps> = ({
                 Dismiss
               </button>
             </div>
+            {msg.action_bridge.execution_error && <p role="alert">{msg.action_bridge.execution_error}</p>}
           </div>
         )}
 

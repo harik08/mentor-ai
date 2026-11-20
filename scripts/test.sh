@@ -84,7 +84,7 @@ if $RUN_BACKEND; then
     fi
 
     echo "Running pytest..."
-    if "$PYTHON" -m pytest tests/ -v --tb=short 2>&1; then
+    if "$PYTHON" scripts/check_backend.py -v --tb=short 2>&1; then
       success "All backend tests passed"
     else
       fail "Backend tests FAILED"

@@ -80,3 +80,15 @@ def test_section_report_token_accounting():
     total_direct = count_tokens(joined_text)
     # Token counting across sections should match within ±15%
     assert abs(total_reported - total_direct) <= 5
+
+
+def test_active_goals_include_new_and_relevant_priorities_without_mutating_backlog():
+    goals = [{'id': i, 'title': f'Older priority {i}', 'created_at': '2020-01-01'} for i in range(130)]
+    goals[0]['title'] = 'Practice clarinet'
+    goals.append({'id': 131, 'title': 'New Python project', 'created_at': '2026-10-08'})
+    state = AccountabilityState(date='2026-10-08', active_goals=goals)
+    packet = build_state_packet(user_id=1, state=state, query='Help with clarinet practice')
+    selected = packet.split('SELECTED SAVED GOALS')[1]
+    assert 'Practice clarinet' in selected and 'New Python project' in selected
+    assert selected.count(' | ') == 4
+    assert len(state.active_goals) == 131

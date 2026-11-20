@@ -1,3 +1,4 @@
+import { privateFetch } from './apiClient';
 /**
  * Device-side speech synthesis (Web Speech API) — the primary TTS path.
  * The iOS Safari behaviours this works around are listed in the Workstream B table.
@@ -335,7 +336,7 @@ export class ServerSpeechEngine implements SpeechSink {
       const url =
         `${this.apiBase}/api/audio/tts?text=${encodeURIComponent(text)}` +
         `&voice=${encodeURIComponent(this.voice)}`;
-      const res = await fetch(url);
+      const res = await privateFetch(url);
       if (!res.ok) {
         if (!this.failed) {
           this.failed = true;

@@ -1,8 +1,10 @@
+import { privateFetch } from '../../../utils/apiClient';
+import { fetchJsonWithRetry, getErrorMessage } from '../../../utils/apiClient';
 import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../../../config';
 import { Field } from '../../ui/Field';
 import { MemoryList } from '../MemoryList';
-import type { MemoryState } from '../../../types';
+import type { MemoryState, MemoryItem } from '../../../types';
 
 export interface PersonalizationSectionProps {
   userId: string;
@@ -20,11 +22,41 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   const [memoryState, setMemoryState] = useState<MemoryState | null>(null);
   const [loadingMemories, setLoadingMemories] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [snapshots, setSnapshots] = useState<{ version: string; snapshots: { id: number; created_at: string; memories: MemoryState }[] } | null>(null);
+  const [selectedSnapshot, setSelectedSnapshot] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const snapshot = snapshots?.snapshots.find(item => String(item.id) === selectedSnapshot);
+
+  const loadSnapshots = async () => {
+    try {
+      setSnapshots(await fetchJsonWithRetry(`${API_BASE}/api/memory-snapshots`));
+    } catch (error) {
+      onNotify?.({ title: 'Could not load memory versions', desc: getErrorMessage(error, 'Please retry.'), type: 'error' });
+    }
+  };
+  const restoreSnapshot = async () => {
+    if (!snapshot || !snapshots || restoring) return;
+    setRestoring(true);
+    try {
+      await fetchJsonWithRetry(`${API_BASE}/api/memory-snapshots/restore`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot_id: snapshot.id, version: snapshots.version }),
+      });
+      await fetchMemories();
+      setSnapshots(null);
+      setSelectedSnapshot('');
+      onNotify?.({ title: 'Memory restored', desc: 'Your previous current version was saved too.', type: 'success' });
+    } catch (error) {
+      onNotify?.({ title: 'Could not restore memory', desc: getErrorMessage(error, 'Please retry.'), type: 'error' });
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   const fetchMemories = useCallback(async () => {
     setLoadingMemories(true);
     try {
-      const memRes = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
+      const memRes = await privateFetch(`${API_BASE}/api/memories?user_id=${userId}`);
       if (memRes.ok) {
         const data = await memRes.json();
         setMemoryState(data.memories || data);
@@ -43,7 +75,7 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
     let ignore = false;
     const load = async () => {
       try {
-        const memRes = await fetch(`${API_BASE}/api/memories?user_id=${userId}`);
+        const memRes = await privateFetch(`${API_BASE}/api/memories?user_id=${userId}`);
         if (memRes.ok) {
           const data = await memRes.json();
           if (!ignore) {
@@ -70,7 +102,7 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   const handleSaveMeta = async () => {
     setSavingMeta(true);
     try {
-      const res = await fetch(`${API_BASE}/api/profile/meta?user_id=${userId}`, {
+      const res = await privateFetch(`${API_BASE}/api/profile/meta?user_id=${userId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ meta_prompt: metaPrompt }),
@@ -90,7 +122,7 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
   const handleReRunAnalysis = async () => {
     setAnalyzing(true);
     try {
-      const res = await fetch(`${API_BASE}/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' });
+      const res = await privateFetch(`${API_BASE}/api/profile/cognitive/seed?user_id=${userId}`, { method: 'POST' });
       if (res.ok) {
         onNotify?.({ title: 'Analysis Complete', desc: 'AI profile updated from chat history.', type: 'success' });
         fetchMemories();
@@ -168,6 +200,20 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
       {/* Memories */}
       <div className="settings-memories-group">
         <h4 className="settings-subheading">Structured Long-term Memory</h4>
+        <button className="btn-secondary" onClick={loadSnapshots}>Browse saved memory versions</button>
+        {snapshots && <div>
+          <label>Saved version <select value={selectedSnapshot} onChange={event => setSelectedSnapshot(event.target.value)}>
+            <option value="">Choose a version to preview</option>
+            {snapshots.snapshots.map(item => <option key={item.id} value={item.id}>{item.created_at} · version {item.id}</option>)}
+          </select></label>
+          {!snapshots.snapshots.length && <p>No earlier versions saved yet.</p>}
+          {snapshot && <div>
+            <p>This replaces the current structured memories with the preview below. Your chat history is preserved.</p>
+            <ul>{Object.entries(snapshot.memories).flatMap(([category, items]) => items.map((item: MemoryItem) => <li key={`${category}:${item.id}`}>{category}: {item.content}</li>))}</ul>
+            {!Object.values(snapshot.memories).some(items => items.length) && <p>This version contains no structured memories.</p>}
+            <button className="btn-primary" disabled={restoring} onClick={restoreSnapshot}>{restoring ? 'Restoring…' : 'Restore this preview'}</button>
+          </div>}
+        </div>}
 
         {loadingMemories ? (
           <p className="text-muted text-xs">Loading memories...</p>

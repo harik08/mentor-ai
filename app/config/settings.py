@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 from typing import Optional
 from app.utils.logger import get_logger
 
@@ -34,12 +35,16 @@ class Settings(BaseSettings):
     RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.0-flash,gemini/gemini-1.5-flash,deepseek/deepseek-chat"
     TEMPERATURE: float = 0.65
     TOP_P: float = 0.9
-    MAX_TOKENS: Optional[int] = 900
+    MAX_TOKENS: Optional[int] = None  # Reply length is guided by the prompt, not a small cutoff.
     ANALYZER_TEMPERATURE: float = 0.1
-    ANALYZER_MAX_TOKENS: int = 400
+    ANALYZER_MAX_TOKENS: int = 1000
     REASONING_EFFORT: str = "low"        # "" disables thinking; low|medium|high
     LLM_TIMEOUT_SECONDS: int = 45
+    CHAT_STARTUP_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
     EXTRA_CORS_ORIGINS: str = ""
+    OWNER_PASSWORD_HASH: str = ""
+    PUBLIC_ORIGIN: str = ""
+    SESSION_COOKIE_SECURE: bool = False  # Set true for HTTPS hosting; HTTP is for loopback development.
     ACTIVE_SESSION_SUMMARIZATION_THRESHOLD: int = 30
     MIN_COOLDOWN_MESSAGES: int = 5
     GROQ_API_KEY: str = ""
@@ -57,24 +62,20 @@ class Settings(BaseSettings):
 
     # Daily Check-in & Life Ticker Settings (Workstream E)
     CHECKIN_ENABLED: bool = True
-    CHECKIN_WINDOW_START: str = "20:00"
     CHECKIN_HARD_DEADLINE: str = "23:59"
-    CHECKIN_NUDGE_TIERS: str = "20:00,21:30,22:45"
-    CHECKIN_AUTO_CLOSE_AT: str = "02:00"
-    CHECKIN_BYPASS_QUIET_HOURS: bool = True
     TICKER_ENABLED: bool = True
 
     # Token Budgets & Feature Flags (P7 / P8 / P10 knobs)
     HISTORY_TOKEN_BUDGET: int = 6000
-    HISTORY_MIN_TURNS: int = 8
     STATE_PACKET_TOKEN_BUDGET: int = 600
     SEMANTIC_MEMORY_TOKEN_BUDGET: int = 800
+    SEMANTIC_L2_DISTANCE_MAX: float = 1.18  # Calibrated on a copy; squared L2, not cosine distance.
     ACC_ENABLED: bool = True
     ACC_PROACTIVE_ENABLED: bool = True
     ACC_PACKET_IN_PROMPT: bool = True
     ACC_LEGACY_CONTEXT_FALLBACK: bool = False
-    ACC_MAX_PROACTIVE_PER_DAY: int = 3
-    ACC_QUIET_HOURS: str = "22:30-07:00"
+    ACC_MAX_PROACTIVE_PER_DAY: int = 1
+    ACC_QUIET_HOURS: str = "22:00-08:00"
 
 settings = Settings()
 

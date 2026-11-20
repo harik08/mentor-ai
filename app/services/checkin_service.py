@@ -8,6 +8,7 @@ from datetime import datetime, date, timedelta
 from app.utils.logger import get_logger
 from app.utils.tz import now_ist_naive, today_ist, now_iso
 from app.memory.memory_manager import MemoryManager
+from app.accountability.tracker import accountability_day
 
 logger = get_logger(__name__)
 
@@ -30,7 +31,10 @@ class CheckinService:
         notes: str = ""
     ) -> Dict[str, Any]:
         """Save a daily check-in and update accountability streaks."""
-        checkin_date = target_date or today_ist().isoformat()
+        checkin_date = target_date or accountability_day()
+        date.fromisoformat(checkin_date)
+        if checkin_type not in ('morning', 'midday', 'evening'):
+            raise ValueError('Choose morning, midday, or evening.')
         now_ts = now_iso()
 
         with self.memory_manager._get_connection() as conn:
@@ -75,65 +79,26 @@ class CheckinService:
 
     def _update_streak(self, conn, user_id: int, checkin_date_str: str, day_score: int):
         """Update or initialize accountability streak for user."""
-        row = conn.execute(
-            "SELECT current_streak, longest_streak, last_checkin_date, total_checkins, perfect_days_count FROM accountability_streaks WHERE user_id = ?",
-            (user_id,)
-        ).fetchone()
-
-        checkin_d = date.fromisoformat(checkin_date_str)
-        is_perfect_day = day_score >= 8
-
-        if not row:
-            # First checkin ever
-            current_streak = 1
-            longest_streak = 1
-            total_checkins = 1
-            perfect_days = 1 if is_perfect_day else 0
-            conn.execute('''
-                INSERT INTO accountability_streaks (
-                    user_id, current_streak, longest_streak, last_checkin_date,
-                    total_checkins, perfect_days_count, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ''', (user_id, current_streak, longest_streak, checkin_date_str, total_checkins, perfect_days))
-            return
-
-        curr_streak = row[0]
-        longest_streak = row[1]
-        last_date_str = row[2]
-        total_checkins = row[3] + 1
-        perfect_days = row[4] + (1 if is_perfect_day else 0)
-
-        if not last_date_str:
-            new_streak = 1
-        else:
-            last_d = date.fromisoformat(last_date_str)
-            diff = (checkin_d - last_d).days
-            if diff == 0:
-                # Same day additional checkin
-                new_streak = curr_streak
-            elif diff == 1:
-                # Consecutive day
-                new_streak = curr_streak + 1
-            else:
-                # Streak broken
-                new_streak = 1
-
-        new_longest = max(longest_streak, new_streak)
-
-        conn.execute('''
-            UPDATE accountability_streaks
-            SET current_streak = ?,
-                longest_streak = ?,
-                last_checkin_date = ?,
-                total_checkins = ?,
-                perfect_days_count = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE user_id = ?
-        ''', (new_streak, new_longest, checkin_date_str, total_checkins, perfect_days, user_id))
+        # Recompute from saved rows: edits and backdated check-ins must not inflate counts.
+        rows = conn.execute("SELECT date,COUNT(*),MAX(day_score) FROM daily_checkins WHERE user_id=? GROUP BY date ORDER BY date", (user_id,)).fetchall()
+        current = longest = total = perfect = 0
+        previous = None
+        for day, count, score in rows:
+            parsed = date.fromisoformat(day)
+            current = current + 1 if previous and (parsed - previous).days == 1 else 1
+            longest = max(longest, current)
+            total += count
+            perfect += score >= 8
+            previous = parsed
+        conn.execute("""INSERT INTO accountability_streaks(user_id,current_streak,longest_streak,last_checkin_date,total_checkins,perfect_days_count,updated_at)
+            VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET
+            current_streak=excluded.current_streak,longest_streak=excluded.longest_streak,last_checkin_date=excluded.last_checkin_date,
+            total_checkins=excluded.total_checkins,perfect_days_count=excluded.perfect_days_count,updated_at=CURRENT_TIMESTAMP""",
+            (user_id,current,longest,rows[-1][0] if rows else None,total,perfect))
 
     def get_checkin_status(self, user_id: int, target_date: Optional[str] = None) -> Dict[str, Any]:
         """Return today's completed checkins, streak info, and pending nudges."""
-        check_date = target_date or today_ist().isoformat()
+        check_date = target_date or accountability_day()
 
         with self.memory_manager._get_connection() as conn:
             # Get checkins for date
@@ -317,7 +282,7 @@ class CheckinService:
         with self.memory_manager._get_connection() as conn:
             cursor = conn.execute('''
                 INSERT INTO checkin_nudges (user_id, date, nudge_type, scheduled_time, delivered_at, status)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 'delivered')
+                VALUES (?, ?, ?, ?, NULL, 'pending')
             ''', (user_id, check_date, nudge_type, scheduled_time))
             return cursor.lastrowid
 

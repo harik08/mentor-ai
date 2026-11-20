@@ -8,59 +8,83 @@ from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# Patterns for simple messages that don't need deep cognitive analysis
-SIMPLE_MESSAGE_PATTERNS = [
-    r'^(hey|hi|hello|yo|sup|what\'?s? ?up|howdy|hola)[\.\!\?]*$',
-    r'^(thanks|thank you|thx|ty|thank u|tysm|thanks a lot|appreciate it)[\.\!\?]*$',
-    r'^(ok|okay|k|kk|okie|alright|aight|bet|copy|roger)[\.\!\?]*$',
-    r'^(yes|yeah|yep|yup|ya|yea|ye|nah|no|nope|nay)[\.\!\?]*$',
-    r'^(sure|cool|nice|great|awesome|dope|sweet|sick|lit|fire|based)[\.\!\?]*$',
-    r'^(lol|haha|lmao|hehe|rofl|xd|😂|💀|😭|🔥)[\.\!\?]*$',
-    r'^(got it|makes sense|i see|understood|noted|right|true|facts|fair)[\.\!\?]*$',
-    r'^(bye|goodbye|good night|gn|cya|see ya|later|peace|take care)[\.\!\?]*$',
-    r'^(hmm|hm|mhm|mmm|uh huh|ah|oh|ooh|wow|whoa|damn|bruh)[\.\!\?]*$',
-    r'^(good morning|good evening|gm|morning)[\.\!\?]*$',
-    r'^(idk|idc|nvm|nevermind|nothing|nm)[\.\!\?]*$',
-]
-SIMPLE_PATTERNS_COMPILED = [re.compile(p, re.IGNORECASE) for p in SIMPLE_MESSAGE_PATTERNS]
-
-# Maximum word count for a message to be considered "simple"
-MAX_SIMPLE_WORDS = 6
-
 ANALYZER_PROMPT = """You are the cognitive engine of an AI mentor. Decide how the AI should respond based on the conversation state.
 
 RESPONSE MODES:
+- "adaptive": A direct answer or flexible mentoring; do not force a question or a plan.
 - "active_listening": Mid-story. Be brief. Acknowledge emotion. No advice.
-- "reflective_exploration": Thought complete but no advice asked. Reflect meaning. Ask ONE deep question.
+- "reflective_exploration": Consider a useful reflection or question, without withholding requested information.
 - "contextual_coaching": Explicitly asking for guidance/advice. Acknowledge, then coach practically.
-- "maieutic_exploration": User is lost/stuck ("I don't know"). Ask Socratic questions to unearth desire.
+- "maieutic_exploration": A purposeful question may help with uncertainty; do not replace factual answers with questioning.
 - "adaptive_clarification": Unclear what they want. Ask what support they need.
 - "casual_chat": Small talk. Engage warmly.
 
 PROTOCOL (Compliance/Demeanor):
-- "enforcement": High discipline for procrastination/excuses.
+- "enforcement": Firmer, respectful accountability only for confirmed avoidance; do not infer laziness from uncertainty.
 - "standard": Normal operational mode.
 - "recovery": Deep emotional distress or burnout.
 
 TASK, DIRECTIVE, ACTION BRIDGE:
-- `extracted_task`: ONLY if user EXPLICITLY asks to set a reminder or schedule a task (e.g. "remind me to...", "schedule X at 5pm"). Otherwise null.
+- `extracted_task`: A requested reminder, or a useful reminder proposal with a concrete date/time. Missing time: null; ask for the time in the reply. Never invent a time.
 - `extracted_directive`: ONLY if user EXPLICITLY agrees to or establishes an imperative rule/command for today. Otherwise null. Never infer from normal conversation.
-- `suggested_action_bridge`: ONLY if user EXPLICITLY asks or agrees to commit to establishing a new goal. Otherwise null.
+- `suggested_action_bridge`: A requested goal, or an occasional relevant goal/commitment proposal. Do not turn ordinary questions or venting into tasks. Inferred commitments belong here, never as assigned directives.
+- `auto_execute`: true ONLY for a clear instruction to CREATE this action in the latest message. Wishes, mentions, hypotheticals, quoted examples, negation, and vague agreement are false. For true, `request_quote` must copy the latest user's actual instruction verbatim. Otherwise request_quote is empty. Never report execution results; the server does that.
 
 Output your analysis STRICTLY in this JSON format:
 {
     "internal_thought": "brief 1-sentence reasoning for strategy",
     "emotional_intensity": "low", "medium", or "high",
     "conversational_trajectory": "opening", "deepening", "shifting_topic", "wrapping_up", or "escalating",
-    "recommended_mode": "active_listening", "reflective_exploration", "contextual_coaching", "maieutic_exploration", "adaptive_clarification", or "casual_chat",
+    "recommended_mode": "adaptive", "active_listening", "reflective_exploration", "contextual_coaching", "maieutic_exploration", "adaptive_clarification", or "casual_chat",
     "recommended_protocol": "enforcement", "standard", or "recovery",
     "mode_confidence": float between 0.0 and 1.0,
     "follow_up_focus": "short thread to pull on",
-    "extracted_task": null OR { "title": "", "schedule_time": "YYYY-MM-DD HH:MM:SS", "cron_expression": "", "auto_execute": boolean },
-    "extracted_directive": null OR { "directive": "" },
-    "suggested_action_bridge": null OR { "suggested_goal_title": "", "category": "", "timeline": "short-term", "auto_execute": boolean }
+    "extracted_task": null OR { "title": "", "schedule_time": "YYYY-MM-DD HH:MM:SS", "cron_expression": "", "auto_execute": boolean, "request_quote": "" },
+    "extracted_directive": null OR { "directive": "", "auto_execute": boolean, "request_quote": "" },
+    "suggested_action_bridge": null OR { "suggested_goal_title": "", "category": "", "timeline": "short-term", "auto_execute": boolean, "request_quote": "" }
 }
 """
+
+
+def prepare_actions(state: dict, user_text: str) -> None:
+    """Treat model output as proposals; only grounded creation requests may execute."""
+    # ponytail: conservative English request gate; ambiguous wording uses approval cards.
+    prefix = r"^(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)*"
+    patterns = {
+        "extracted_task": prefix + r"(?:remind me\s+(?:to|about|at|on|in|tomorrow|tonight|next|this|every)\b|(?:set|create|add)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:reminder|alarm|task)\b|schedule\s+\S+)",
+        "suggested_action_bridge": prefix + r"(?:add|create|set|save|establish)\s+(?:(?:a|an|the|my|new)\s+)*(?:goal|commitment)\b",
+        "extracted_directive": prefix + r"(?:add|create|set|save|establish)\s+(?:(?:a|an|the|my|new)\s+)*(?:rule|directive)\b",
+    }
+    fields = {
+        "extracted_task": ("title", "description", "schedule_time", "cron_expression"),
+        "suggested_action_bridge": ("suggested_goal_title", "category", "timeline", "core_desire"),
+        "extracted_directive": ("directive",),
+    }
+    text = user_text.strip()
+    for key, allowed in fields.items():
+        raw = state.get(key)
+        if not isinstance(raw, dict) or not isinstance(raw.get(allowed[0]), str) or not raw[allowed[0]].strip():
+            state[key] = None
+            continue
+        action = {field: raw[field].strip() for field in allowed if isinstance(raw.get(field), str)}
+        quote = raw.get("request_quote")
+        action["auto_execute"] = bool(
+            raw.get("auto_execute") is True and isinstance(quote, str) and quote.strip()
+            and text.startswith(quote.strip()) and re.match(patterns[key], quote.strip(), re.IGNORECASE)
+        )
+        action["auto_executed"] = False
+        if key == "extracted_task":
+            # A bare "remind me to stretch" cannot authorize an invented schedule.
+            has_time = re.search(r"\b(?:tomorrow|tonight|today|next|every|daily|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(?:at|in|on)\s+(?:\d|an?\s+(?:hour|minute|day))|\b\d+(?::\d+)?\s*(?:am|pm|minutes?|hours?|days?)\b|\b\d{4}-\d{2}-\d{2}\b", text, re.IGNORECASE)
+            if not has_time or not action.get("schedule_time"):
+                state[key] = None
+                continue
+        if key == "extracted_directive" and not action["auto_execute"]:
+            state[key] = None
+            continue
+        if key == "suggested_action_bridge":
+            action["status"] = "pending"
+        state[key] = action
 
 class CognitiveAnalyzer:
     @staticmethod
@@ -92,15 +116,14 @@ class CognitiveAnalyzer:
 
     @staticmethod
     def _heuristic_state(user_text: str) -> dict:
-        """Deterministic heuristic fallback state when LLM JSON parsing fails completely."""
-        mode = "contextual_coaching" if "?" in user_text else "reflective_exploration"
+        """Leave response judgment to the mentor if analysis is unavailable."""
         return {
-            "internal_thought": f"Heuristic analysis applied for message (query check: {'yes' if '?' in user_text else 'no'}).",
+            "internal_thought": "Analysis unavailable; respond to the actual request using the conversation.",
             "emotional_intensity": "low",
             "conversational_trajectory": "opening",
-            "recommended_mode": mode,
+            "recommended_mode": "adaptive",
             "recommended_protocol": "standard",
-            "mode_confidence": 0.5,
+            "mode_confidence": 0.0,
             "follow_up_focus": "",
             "extracted_task": None,
             "extracted_directive": None,
@@ -108,62 +131,14 @@ class CognitiveAnalyzer:
         }
 
     @staticmethod
-    def should_skip_analysis(user_text: str, chat_history: list) -> bool:
-        """
-        Determines if a message is simple enough to skip the expensive 
-        cognitive analysis LLM call. Returns True for casual/short messages.
-        """
-        text = user_text.strip()
-        text_lower = text.lower()
-        action_keywords = ["remind", "timer", "goal", "schedule", "calendar", "habit", "everyday", "daily", "alarm", "set "]
-        if any(kw in text_lower for kw in action_keywords):
-            return False
-
-        # Check word count first
-        if len(text.split()) > MAX_SIMPLE_WORDS:
-            return False
-        
-        # Check against simple message patterns
-        for pattern in SIMPLE_PATTERNS_COMPILED:
-            if pattern.match(text):
-                return True
-        
-        return False
-
-    @staticmethod
-    async def analyze_state(user_text: str, chat_history: list) -> dict:
-        # Check if we can skip the expensive analysis for simple messages
-        if CognitiveAnalyzer.should_skip_analysis(user_text, chat_history):
-            logger.info(f"Simple message detected ('{user_text[:30]}'), skipping deep cognitive analysis.")
-            return {
-                "internal_thought": "Simple greeting/acknowledgment detected; using casual chat mode.",
-                "emotional_intensity": "low",
-                "conversational_trajectory": "opening",
-                "recommended_mode": "casual_chat",
-                "recommended_protocol": "standard",
-                "mode_confidence": 0.95,
-                "follow_up_focus": "",
-                "extracted_task": None,
-                "extracted_directive": None,
-                "suggested_action_bridge": None
-            }
-        
+    async def analyze_state(user_text: str, chat_history: list, temporal_context: str = "") -> dict:
+        # The owner chose a separate analysis before every reply, including greetings.
         raw_response = None
         try:
-            # Retrieve temporal context for analyzer
-            temporal_text = ""
-            try:
-                from app.utils.temporal_context import get_temporal_summary
-                last_msg_time = chat_history[-1].get("created_at") if chat_history else None
-                temporal_text = get_temporal_summary(user_id=12345, last_message_time=last_msg_time) + "\n\n"
-            except Exception as temp_err:
-                logger.error(f"Failed to fetch temporal summary for cognitive analyzer: {temp_err}")
-                
+            temporal_text = temporal_context + "\n\n" if temporal_context else ""
             history_text = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in chat_history[-6:]]) if chat_history else "No previous history in this session."
             
-            # Truncate user_text for cognitive analysis so large messages don't overload context or slow down response
-            truncated_user_text = user_text[:1000] if len(user_text) > 1000 else user_text
-            user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {truncated_user_text}\n\nProvide the JSON analysis."
+            user_message = f"{temporal_text}Recent History:\n{history_text}\n\nLatest User Message: {user_text}\n\nProvide the JSON analysis."
             
             reasoning_models = [m.strip() for m in settings.REASONING_FALLBACK_MODELS.split(",") if m.strip()]
             
@@ -173,20 +148,22 @@ class CognitiveAnalyzer:
                     system_prompt=ANALYZER_PROMPT,
                     chat_history=[],
                     override_models=reasoning_models,
-                    response_format={"type": "json_object"}
+                    response_format={"type": "json_object"},
+                    temperature=settings.ANALYZER_TEMPERATURE,
+                    max_tokens=settings.ANALYZER_MAX_TOKENS
                 ),
                 timeout=8.0
             )
             
             analysis = CognitiveAnalyzer._extract_json(raw_response)
-            if not analysis:
-                logger.warning(f"JSON extraction failed for raw response: {raw_response[:100]}. Using heuristic fallback.")
+            if not isinstance(analysis, dict) or not analysis:
+                logger.warning("Invalid cognitive analysis JSON; using adaptive fallback.")
                 return CognitiveAnalyzer._heuristic_state(user_text)
             
-            # Enforce adaptive_clarification when confidence is too low
+            # Uncertainty must not turn every reply into a clarification question.
             mode_confidence = analysis.get("mode_confidence", 0.8)
             if mode_confidence < 0.6 and analysis.get("recommended_mode") != "casual_chat":
-                analysis["recommended_mode"] = "adaptive_clarification"
+                analysis["recommended_mode"] = "adaptive"
 
             # Rule-first protocol override (P10 / §8.3)
             emotional_intensity = analysis.get("emotional_intensity", "low")
@@ -195,7 +172,7 @@ class CognitiveAnalyzer:
             
             return analysis
         except Exception as e:
-            logger.error(f"Failed cognitive analysis: {e}. Raw response: {raw_response}")
+            logger.warning("Cognitive analysis failed (%s); using adaptive fallback.", type(e).__name__)
             return CognitiveAnalyzer._heuristic_state(user_text)
 
     @staticmethod

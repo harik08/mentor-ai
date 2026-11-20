@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '../config';
 import type { ChatSession } from '../types';
@@ -36,7 +37,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
   const fetchRoutines = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
+      const res = await privateFetch(`${API_BASE}/api/routines/?user_id=${userId}`);
       if (res.ok) {
         const data = await res.json();
         setRoutines(data.routines || []);
@@ -95,13 +96,13 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
     try {
       let res;
       if (editingId) {
-        res = await fetch(`${API_BASE}/api/routines/${editingId}`, {
+        res = await privateFetch(`${API_BASE}/api/routines/${editingId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
       } else {
-        res = await fetch(`${API_BASE}/api/routines/`, {
+        res = await privateFetch(`${API_BASE}/api/routines/`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -122,7 +123,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
   const handleDelete = async (id: number) => {
     if (!confirm("Are you sure you want to delete this routine?")) return;
     try {
-      const res = await fetch(`${API_BASE}/api/routines/${id}`, {
+      const res = await privateFetch(`${API_BASE}/api/routines/${id}`, {
         method: 'DELETE'
       });
       if (res.ok) {
@@ -136,7 +137,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
   const handleToggle = async (routine: Routine) => {
     const nextVal = routine.is_enabled === 1 ? 0 : 1;
     try {
-      const res = await fetch(`${API_BASE}/api/routines/${routine.id}`, {
+      const res = await privateFetch(`${API_BASE}/api/routines/${routine.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_enabled: nextVal })
@@ -151,7 +152,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
 
   const handleRun = async (id: number) => {
     try {
-      const res = await fetch(`${API_BASE}/api/routines/${id}/trigger?user_id=${userId}`, {
+      const res = await privateFetch(`${API_BASE}/api/routines/${id}/trigger?user_id=${userId}`, {
         method: 'POST'
       });
       if (res.ok) {

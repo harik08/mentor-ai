@@ -44,29 +44,35 @@ def create_commitment(
     deadline_date: str = "",
     priority: int = 2,
     goal_id: Optional[int] = None,
-    db_path: Optional[str] = None
+    db_path: Optional[str] = None,
+    action_key: Optional[str] = None
 ) -> int:
     """Creates a new commitment and returns its auto-incremented ID."""
     if not start_date:
         start_date = date.today().isoformat()
     try:
         with _get_conn(db_path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if action_key:
+                existing = conn.execute('SELECT id FROM commitments WHERE user_id=? AND action_key=?', (user_id, action_key)).fetchone()
+                if existing:
+                    return existing[0]
             cursor = conn.execute('''
                 INSERT INTO commitments (
                     user_id, goal_id, title, description, kind, source,
                     schedule_json, time_of_day, grace_minutes, start_date,
-                    end_date, deadline_date, is_active, priority
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    end_date, deadline_date, is_active, priority, action_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             ''', (
                 user_id, goal_id, title, description, kind, source,
                 schedule_json, time_of_day, grace_minutes, start_date,
-                end_date, deadline_date, priority
+                end_date, deadline_date, priority, action_key
             ))
             conn.commit()
             return cursor.lastrowid
     except Exception as e:
         logger.error(f"Error creating commitment for user {user_id}: {e}")
-        return -1
+        raise
 
 
 def update_commitment(commitment_id: int, db_path: Optional[str] = None, **fields) -> bool:
@@ -428,7 +434,7 @@ def get_last_dispatched_at(user_id: int, db_path: Optional[str] = None) -> Optio
         return None
 
 
-def get_last_user_message_at(user_id: int, db_path: Optional[str] = None) -> Optional[str]:
+def get_last_user_message_at(user_id: int, db_path: Optional[str] = None, exclude_turn_id: Optional[str] = None) -> Optional[str]:
     """Retrieves the timestamp of the user's most recent chat message (role='user')."""
     try:
         with _get_conn(db_path) as conn:
@@ -436,8 +442,9 @@ def get_last_user_message_at(user_id: int, db_path: Optional[str] = None) -> Opt
                 SELECT cm.created_at FROM chat_messages cm
                 JOIN chat_sessions cs ON cs.session_hash = cm.session_hash
                 WHERE cs.user_id = ? AND cm.role = 'user'
+                  AND (? IS NULL OR cm.turn_id IS NULL OR cm.turn_id != ?)
                 ORDER BY cm.id DESC LIMIT 1
-            ''', (user_id,))
+            ''', (user_id, exclude_turn_id, exclude_turn_id))
             row = cursor.fetchone()
             return row[0] if row else None
     except Exception as e:

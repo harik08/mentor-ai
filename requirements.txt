@@ -1,10 +1,11 @@
+# Use the tested dependency versions. Hosting on another platform needs a fresh smoke check.
+-c requirements-lock.txt
 fastapi
 uvicorn
 litellm
 python-dotenv
 pydantic
 pydantic-settings
-langchain
 langchain-community
 chromadb
 sentence-transformers
@@ -14,3 +15,4 @@ edge-tts
 httpx
 pywebpush
 ddgs
+transformers

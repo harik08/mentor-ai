@@ -5,7 +5,7 @@ Computes the complete, high-signal AccountabilityState for a user.
 """
 import sqlite3
 from typing import Optional, Dict, Any, List
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 
 from app.config.settings import settings
 from app.accountability import store, tracker
@@ -15,12 +15,13 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-from app.utils.tz import now_ist_naive
+from app.utils.tz import now_ist_naive, parse_timestamp
 
 def compute_state(
     user_id: int,
     now_ist: Optional[datetime] = None,
-    db_path: Optional[str] = None
+    db_path: Optional[str] = None,
+    previous_interaction_at: Optional[str] = None
 ) -> AccountabilityState:
     """
     Deterministically computes the complete AccountabilityState for a user.
@@ -39,7 +40,7 @@ def compute_state(
     
     # Precompute date boundaries
     yesterday_str = (active_date - timedelta(days=1)).isoformat()
-    d7_ago_str = (active_date - timedelta(days=7)).isoformat()
+    d7_ago_str = (active_date - timedelta(days=6)).isoformat()
     deadline_horizon_str = (active_date + timedelta(days=getattr(settings, "ACC_DEADLINE_HORIZON_DAYS", 3))).isoformat()
     stalled_cutoff_str = (active_date - timedelta(days=getattr(settings, "ACC_STALLED_GOAL_DAYS", 7))).isoformat()
     streak_min = getattr(settings, "ACC_STREAK_HIGHLIGHT_MIN", 3)
@@ -53,6 +54,7 @@ def compute_state(
     streaks = []
     upcoming_deadlines = []
     stalled_goals = []
+    active_goals = []
     completed_goals_recent = []
     unresolved = []
     last_checkin_hours = None
@@ -73,6 +75,9 @@ def compute_state(
             for row in cur.fetchall():
                 item = dict(row)
                 if row["status"] == "pending":
+                    due = tracker.instance_due_datetime(item)
+                    difference = (due - now_ist).total_seconds()
+                    item['timing'] = 'today' if not item.get('due_time') else 'later' if difference > 0 else 'now' if difference >= -60 else 'overdue'
                     due_today.append(item)
                 elif row["status"] == "done":
                     completed_today.append(item)
@@ -147,6 +152,7 @@ def compute_state(
                 )
             ''', (user_id, stalled_cutoff_str, stalled_cutoff_str))
             stalled_goals = [dict(r) for r in cur.fetchall()]
+            active_goals = [dict(row) for row in conn.execute('SELECT id,title,category,created_at,updated_at,progress FROM user_goals WHERE user_id=? AND status=\'active\'', (user_id,))]
             
             # I. Completed Goals Recent (completed within last 7 days)
             cur = conn.execute('''
@@ -175,16 +181,16 @@ def compute_state(
                     compliance_7d = round(done_c / total_rated, 2)
                     
             # K. Last Checkin Hours
-            last_msg_at = store.get_last_user_message_at(user_id, db_path=db_path)
+            last_msg_at = previous_interaction_at if previous_interaction_at is not None else store.get_last_user_message_at(user_id, db_path=db_path)
             if last_msg_at:
                 try:
                     # Parse timestamp (handles 'YYYY-MM-DD HH:MM:SS' or ISO)
-                    msg_dt = datetime.fromisoformat(last_msg_at.replace(" ", "T"))
+                    msg_dt = parse_timestamp(last_msg_at, naive_timezone=timezone.utc).replace(tzinfo=None)
                     diff_seconds = (now_ist - msg_dt).total_seconds()
                     if diff_seconds >= 0:
                         last_checkin_hours = round(diff_seconds / 3600.0, 1)
                 except Exception as ex:
-                    logger.warning(f"Could not parse last_msg_at '{last_msg_at}': {ex}")
+                    logger.warning("Could not parse previous interaction timestamp")
                     
     except Exception as e:
         logger.error(f"Error computing accountability state for user {user_id}: {e}")
@@ -199,6 +205,7 @@ def compute_state(
         streaks=streaks,
         upcoming_deadlines=upcoming_deadlines,
         stalled_goals=stalled_goals,
+        active_goals=active_goals,
         completed_goals_recent=completed_goals_recent,
         last_checkin_hours=last_checkin_hours,
         compliance_7d=compliance_7d,

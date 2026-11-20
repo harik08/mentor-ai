@@ -32,3 +32,13 @@ def to_ist(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=IST)
     return dt.astimezone(IST)
+
+
+def parse_timestamp(value, naive_timezone=IST) -> datetime:
+    """Normalize stored times; SQLite chat timestamps are UTC, task wall times are IST."""
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
+    if not isinstance(dt, datetime):
+        raise ValueError("Expected an ISO timestamp")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=naive_timezone)
+    return dt.astimezone(IST)

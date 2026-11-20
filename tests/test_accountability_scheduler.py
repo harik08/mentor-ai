@@ -18,10 +18,11 @@ from app.config.settings import settings
 async def test_dispatch_rate_limit(temp_db, monkeypatch):
     """With ACC_MAX_PROACTIVE_PER_DAY=1 and multiple events, exactly 1 is dispatched and rest are suppressed."""
     monkeypatch.setattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", 1)
-    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda now=None: False)
+    monkeypatch.setattr(accountability_scheduler, "proactive_allowed", lambda *args, **kwargs: True)
+    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda *args, **kwargs: False)
     
     user_id = 901
-    mock_push = AsyncMock()
+    mock_push = AsyncMock(return_value=1)
     monkeypatch.setattr(accountability_scheduler, "send_push_notification", mock_push)
 
     # Insert 3 severity-3 events
@@ -57,10 +58,11 @@ async def test_dispatch_rate_limit(temp_db, monkeypatch):
 @pytest.mark.asyncio
 async def test_dispatch_quiet_hours_suppression(temp_db, monkeypatch):
     """During quiet hours, 0 pushes are sent and events become suppressed."""
-    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda now=None: True)
+    monkeypatch.setattr(accountability_scheduler, "proactive_allowed", lambda *args, **kwargs: True)
+    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda *args, **kwargs: True)
     
     user_id = 902
-    mock_push = AsyncMock()
+    mock_push = AsyncMock(return_value=1)
     monkeypatch.setattr(accountability_scheduler, "send_push_notification", mock_push)
     
     ev_list = [
@@ -88,12 +90,13 @@ async def test_dispatch_quiet_hours_suppression(temp_db, monkeypatch):
 @pytest.mark.asyncio
 async def test_severity_3_and_2_never_call_llm(temp_db, monkeypatch):
     """Severity 2 and 3 events send templated push and never invoke the LLM router."""
-    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda now=None: False)
+    monkeypatch.setattr(accountability_scheduler, "proactive_allowed", lambda *args, **kwargs: True)
+    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda *args, **kwargs: False)
     monkeypatch.setattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", 10)
     
     mock_llm = AsyncMock()
     monkeypatch.setattr(accountability_scheduler.llm_router, "get_response", mock_llm)
-    monkeypatch.setattr(accountability_scheduler, "send_push_notification", AsyncMock())
+    monkeypatch.setattr(accountability_scheduler, "send_push_notification", AsyncMock(return_value=1))
     
     user_id = 903
     ev_list = [
@@ -121,12 +124,13 @@ async def test_severity_3_and_2_never_call_llm(temp_db, monkeypatch):
 @pytest.mark.asyncio
 async def test_severity_1_calls_llm_with_state_packet_only(temp_db, monkeypatch):
     """Severity 1 critical event invokes LLM with only the state packet + event details."""
-    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda now=None: False)
+    monkeypatch.setattr(accountability_scheduler, "proactive_allowed", lambda *args, **kwargs: True)
+    monkeypatch.setattr(accountability_scheduler, "is_quiet_hours", lambda *args, **kwargs: False)
     monkeypatch.setattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", 10)
     
     mock_llm = AsyncMock(return_value="You missed the gym 3 times this week. What happened?")
     monkeypatch.setattr(accountability_scheduler.llm_router, "get_response", mock_llm)
-    monkeypatch.setattr(accountability_scheduler, "send_push_notification", AsyncMock())
+    monkeypatch.setattr(accountability_scheduler, "send_push_notification", AsyncMock(return_value=1))
     
     user_id = 904
     ev_list = [
@@ -165,7 +169,7 @@ async def test_severity_1_calls_llm_with_state_packet_only(temp_db, monkeypatch)
 def test_d4_mark_notified_leaves_uncompleted(temp_db):
     """mark_notified sets status='awaiting_confirmation' and leaves is_completed=0."""
     task_svc = TaskService(db_path=temp_db.db_path)
-    task_id = task_svc.create_task(user_id=905, title="Write unit tests", schedule_time="10:00")
+    task_id = task_svc.create_task(user_id=905, title="Write unit tests", schedule_time="2026-10-07 10:00:00")
     
     # Mark notified
     task_svc.mark_notified(task_id)

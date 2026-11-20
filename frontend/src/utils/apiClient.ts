@@ -18,6 +18,15 @@ export interface RetryOptions {
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
+export async function privateFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+    const method = (init.method || 'GET').toUpperCase();
+    const headers = new Headers(init.headers);
+    if (method !== 'GET' && method !== 'HEAD') headers.set('X-Mentor-Request', '1');
+    const response = await fetch(input, { ...init, headers, credentials: 'include' });
+    if (response.status === 401) window.dispatchEvent(new Event('mentor-session-expired'));
+    return response;
+}
+
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -71,7 +80,7 @@ export async function fetchWithRetry(
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {
         try {
-            const response = await fetch(input, init);
+            const response = await privateFetch(input, init);
             if (response.ok) {
                 return response;
             }
@@ -84,6 +93,9 @@ export async function fetchWithRetry(
         } catch (error) {
             const isAbort = error instanceof Error && error.name === 'AbortError';
             if (isAbort) {
+                throw error;
+            }
+            if (error instanceof ApiError && !RETRYABLE_STATUS.has(error.status)) {
                 throw error;
             }
             if (attempt >= retries) {

@@ -138,7 +138,7 @@ class TestResearchPlanGeneration:
 
     async def test_execute_research_stream_includes_plan_title_in_init(self):
         """First chunk should reference the plan title."""
-        plan = {"title": "UniqueTitle999", "summary": ".", "sub_queries": []}
+        plan = {"title": "UniqueTitle999", "summary": ".", "sub_queries": ["q"]}
 
         async def fake_stream(*args, **kwargs):
             yield "report"
@@ -203,11 +203,11 @@ class TestSearchServiceLogic:
         result = await ss.perform_web_search("   ")
         assert result == ""
 
-    async def test_perform_web_search_no_results_returns_empty(self):
-        """perform_web_search should return empty string when DDGS returns nothing."""
+    async def test_perform_web_search_no_results_discloses_failure(self):
+        """Failed search must not imply current verification."""
         ss = self._load_search_module([])
         result = await ss.perform_web_search("obscure topic nobody knows about 12345")
-        assert result == ""
+        assert 'no usable sources' in result
 
     def test_sync_web_search_returns_cleaned_dict_list(self):
         """sync_web_search should return [{title, href, body}] dicts."""

@@ -93,7 +93,7 @@ describe('Phase F9: Unified Settings Dialog & UI Controls', () => {
   });
 
   describe('Security Section', () => {
-    it('toggles passcode convenience lock and handles PIN change validation', async () => {
+    it('offers server logout instead of a browser-only PIN', async () => {
       const handleLockNow = vi.fn();
       const handleNotify = vi.fn();
 
@@ -102,11 +102,10 @@ describe('Phase F9: Unified Settings Dialog & UI Controls', () => {
       );
 
       // App lock toggle
-      const lockToggle = screen.getByRole('switch', { name: 'App lock passcode toggle' });
-      expect(lockToggle).toBeInTheDocument();
+      expect(screen.queryByRole('switch', { name: 'App lock passcode toggle' })).not.toBeInTheDocument();
 
       // Lock session now button
-      const lockBtn = screen.getByRole('button', { name: 'Lock Now' });
+      const lockBtn = screen.getByRole('button', { name: 'Log Out' });
       fireEvent.click(lockBtn);
       expect(handleLockNow).toHaveBeenCalled();
     });
@@ -151,7 +150,7 @@ describe('Phase F9: Unified Settings Dialog & UI Controls', () => {
       fireEvent.click(securityNavBtn);
 
       await waitFor(() => {
-        expect(screen.getByText('Security & Access')).toBeInTheDocument();
+        expect(screen.getByText('Private access')).toBeInTheDocument();
       });
     });
   });

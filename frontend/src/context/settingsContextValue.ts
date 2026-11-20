@@ -18,8 +18,6 @@ export interface SettingsState {
   speechRate: number;
   speechPitch: number;
   sidebarCollapsed: boolean;
-  passcodeEnabled: boolean;
-  passcode: string;
   setTheme: (theme: ThemeMode) => void;
   setAccent: (accent: AccentColor) => void;
   setDensity: (density: DensityMode) => void;
@@ -33,8 +31,6 @@ export interface SettingsState {
   setSpeechRate: (val: number) => void;
   setSpeechPitch: (val: number) => void;
   setSidebarCollapsed: (val: boolean) => void;
-  setPasscodeEnabled: (val: boolean) => void;
-  setPasscode: (passcode: string) => void;
 }
 
 export const SettingsContext = createContext<SettingsState | null>(null);

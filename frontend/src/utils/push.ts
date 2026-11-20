@@ -1,3 +1,4 @@
+import { privateFetch } from './apiClient';
 import { API_BASE } from '../config';
 
 function urlB64ToUint8Array(base64String: string) {
@@ -56,7 +57,7 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
         const registration = await navigator.serviceWorker.ready;
 
         // Fetch VAPID public key from backend
-        const response = await fetch(`${API_BASE}/api/tasks/vapid-public-key`);
+        const response = await privateFetch(`${API_BASE}/api/tasks/vapid-public-key`);
         if (!response.ok) {
             throw new Error('Failed to fetch VAPID public key from server');
         }
@@ -77,7 +78,7 @@ export async function subscribeUserToPush(userId: number | string = 12345): Prom
         }
 
         // Send subscription to backend with actual userId
-        const subResponse = await fetch(`${API_BASE}/api/tasks/push-subscription`, {
+        const subResponse = await privateFetch(`${API_BASE}/api/tasks/push-subscription`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'

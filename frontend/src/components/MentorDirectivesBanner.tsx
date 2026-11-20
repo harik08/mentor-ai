@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '../config';
 import type { MentorStatus, MentorDirective } from '../types';
@@ -14,7 +15,7 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
 
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/mentor/status?user_id=${userId}`);
+      const res = await privateFetch(`${API_BASE}/api/mentor/status?user_id=${userId}`);
       if (res.ok) {
         const data = await res.json();
         setMentorStatus(data);
@@ -36,7 +37,7 @@ export const MentorDirectivesBanner: React.FC<MentorDirectivesBannerProps> = ({ 
 
   const handleVerify = async (directiveId: number, status: 'verified' | 'failed') => {
     try {
-      const res = await fetch(`${API_BASE}/api/mentor/directives/${directiveId}/verify`, {
+      const res = await privateFetch(`${API_BASE}/api/mentor/directives/${directiveId}/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, verification_notes: 'User reported via status banner' })

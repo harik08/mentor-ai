@@ -35,7 +35,7 @@ async def get_routines(user_id: int = 12345):
         return {"routines": routines}
     except Exception as e:
         logger.error(f"Error getting routines: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @routine_router.get("/{routine_id}")
 async def get_routine(routine_id: int):
@@ -48,7 +48,7 @@ async def get_routine(routine_id: int):
         raise
     except Exception as e:
         logger.error(f"Error getting routine: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @routine_router.post("/")
 async def create_routine(req: RoutineCreateRequest):
@@ -60,7 +60,7 @@ async def create_routine(req: RoutineCreateRequest):
         return {"status": "ok", "routine_id": routine_id}
     except Exception as e:
         logger.error(f"Error creating routine: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @routine_router.put("/{routine_id}")
 async def update_routine(routine_id: int, req: RoutineUpdateRequest):
@@ -72,7 +72,7 @@ async def update_routine(routine_id: int, req: RoutineUpdateRequest):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error updating routine: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @routine_router.delete("/{routine_id}")
 async def delete_routine(routine_id: int):
@@ -81,7 +81,7 @@ async def delete_routine(routine_id: int):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error deleting routine: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @routine_router.post("/{routine_id}/trigger")
 async def trigger_routine(routine_id: int, user_id: int = 12345):
@@ -138,4 +138,4 @@ async def trigger_routine(routine_id: int, user_id: int = 12345):
         raise
     except Exception as e:
         logger.error(f"Error triggering routine: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")

@@ -149,6 +149,8 @@
 }
 
 /* Utility classes and helper icons */
+.goal-review-list { max-height: 40vh; overflow: auto; margin: 1rem 0; }
+.goal-review-item { display: flex; gap: .75rem; padding: .5rem; align-items: center; }
 
 .sidebar-icon-btn {
   color: var(--text-secondary);

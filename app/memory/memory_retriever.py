@@ -14,6 +14,10 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 task_service = TaskService()
 
+def memory_line(item):
+    source = {'owner': 'owner supplied', 'derived': 'AI interpretation of user messages', 'legacy': 'older memory; source unverified'}.get(item.get('source_kind'), 'source unverified')
+    return f"- {item['content']} [{source}; recorded {item.get('updated_at') or item.get('created_at') or 'date unknown'}]"
+
 
 def format_identity_memories(user_id: int, memory_manager: MemoryManager) -> str:
     """
@@ -26,13 +30,13 @@ def format_identity_memories(user_id: int, memory_manager: MemoryManager) -> str
     if memories.get("stable"):
         lines = ["Core context (background, values, long-term preferences):"]
         for m in memories["stable"]:
-            lines.append(f"- {m['content']}")
+            lines.append(memory_line(m))
         sections.append("\n".join(lines))
         
     if memories.get("pattern"):
         lines = ["Observed communication patterns & tendencies:"]
         for m in memories["pattern"]:
-            lines.append(f"- {m['content']}")
+            lines.append(memory_line(m))
         sections.append("\n".join(lines))
         
     return "\n\n".join(sections)
@@ -41,7 +45,8 @@ def format_identity_memories(user_id: int, memory_manager: MemoryManager) -> str
 def format_memories_for_prompt(
     user_id: int,
     memory_manager: MemoryManager,
-    include_legacy_prose: bool = False
+    include_legacy_prose: bool = False,
+    include_identity: bool = True
 ) -> str:
     """
     Retrieves and formats memories into the Mental Map of the User.
@@ -52,22 +57,22 @@ def format_memories_for_prompt(
     
     formatted_parts = []
     
-    if memories.get("stable"):
+    if include_identity and memories.get("stable"):
         lines = ["Core context (background, values, long-term preferences):"]
         for m in memories["stable"]:
-            lines.append(f"- {m['content']}")
+            lines.append(memory_line(m))
         formatted_parts.append("\n".join(lines))
         
     if memories.get("dynamic"):
         lines = ["Ongoing situation & projects (current focus, active goals, mood):"]
         for m in memories["dynamic"]:
-            lines.append(f"- {m['content']}")
+            lines.append(memory_line(m))
         formatted_parts.append("\n".join(lines))
         
-    if memories.get("pattern"):
+    if include_identity and memories.get("pattern"):
         lines = ["Observed communication patterns & tendencies:"]
         for m in memories["pattern"]:
-            lines.append(f"- {m['content']}")
+            lines.append(memory_line(m))
         formatted_parts.append("\n".join(lines))
         
     if include_legacy_prose:
@@ -107,6 +112,8 @@ def format_memories_for_prompt(
             formatted_parts.append("\n".join(g_lines))
             
     if not formatted_parts:
+        if not include_identity:
+            return ""
         return (
             "[MENTAL MAP OF THE USER]\n"
             "This is a new user with no saved history yet. Let the conversation develop naturally."

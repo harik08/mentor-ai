@@ -126,6 +126,19 @@ def test_system_cannot_mark_done(temp_db):
         tracker.record_status(inst_id, status="done", recorded_by="system", db_path=temp_db.db_path)
 
 
+def test_out_of_order_completion_retry_and_correction_recompute_streak(temp_db):
+    c_id = store.create_commitment(12345, 'Code', db_path=temp_db.db_path)
+    older = store.upsert_instance(c_id, 12345, '2026-08-25', db_path=temp_db.db_path)
+    newer = store.upsert_instance(c_id, 12345, '2026-08-26', db_path=temp_db.db_path)
+    for instance in (newer, older, newer):
+        tracker.record_status(instance, 'done', db_path=temp_db.db_path)
+    assert store.get_commitment(c_id, temp_db.db_path)['current_streak'] == 2
+    tracker.record_status(older, 'missed', db_path=temp_db.db_path)
+    assert store.get_commitment(c_id, temp_db.db_path)['current_streak'] == 1
+    with pytest.raises(PermissionError):
+        tracker.record_status(older, 'done', recorded_by='llm', db_path=temp_db.db_path)
+
+
 def test_get_skip_intent_payload(temp_db):
     """get_skip_intent returns friction information including current streak and options."""
     c_id = store.create_commitment(208, "Morning Run", db_path=temp_db.db_path)
@@ -162,3 +175,13 @@ def test_close_expired_instances_missed_vs_unknown(temp_db):
 
     assert inst1["status"] == "missed"
     assert inst2["status"] == "unknown"
+
+
+def test_late_rollover_does_not_reset_a_newer_confirmed_streak(temp_db):
+    commitment = store.create_commitment(209, 'Daily code', db_path=temp_db.db_path)
+    older = store.upsert_instance(commitment, 209, '2026-08-23', db_path=temp_db.db_path)
+    newer = store.upsert_instance(commitment, 209, '2026-08-24', db_path=temp_db.db_path)
+    store.mark_instance_notified(older, db_path=temp_db.db_path)
+    tracker.record_status(newer, 'done', db_path=temp_db.db_path)
+    tracker.close_expired_instances(209, datetime(2026, 8, 25, 9), temp_db.db_path)
+    assert store.get_commitment(commitment, temp_db.db_path)['current_streak'] == 1

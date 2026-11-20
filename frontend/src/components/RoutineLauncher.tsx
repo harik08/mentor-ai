@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config';
 import type { ChatSession } from '../types';
@@ -26,7 +27,7 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
     let isMounted = true;
     const fetchRoutines = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/routines/?user_id=${userId}`);
+        const res = await privateFetch(`${API_BASE}/api/routines/?user_id=${userId}`);
         if (res.ok && isMounted) {
           const data = await res.json();
           const enabled = (data.routines || []).filter((r: Routine) => r.is_enabled === 1);
@@ -51,7 +52,7 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
 
   const handleLaunch = async (id: number) => {
     try {
-      const res = await fetch(`${API_BASE}/api/routines/${id}/trigger?user_id=${userId}`, {
+      const res = await privateFetch(`${API_BASE}/api/routines/${id}/trigger?user_id=${userId}`, {
         method: 'POST'
       });
       if (res.ok) {

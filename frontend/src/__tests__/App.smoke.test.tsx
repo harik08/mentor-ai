@@ -9,6 +9,7 @@ describe('App Smoke Test', () => {
     localStorage.setItem('mentor_authenticated', 'true')
 
     global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/auth/session')) return Promise.resolve({ ok: true, json: async () => ({ authenticated: true }) } as Response);
       if (typeof url === 'string' && url.includes('/api/sessions')) {
         return Promise.resolve({
           ok: true,

@@ -1,3 +1,4 @@
+import { privateFetch } from '../../../utils/apiClient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE } from '../../../config';
 import { useSettings } from '../../../hooks/useSettings';
@@ -66,7 +67,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
     }
     let cancelled = false;
     setLoadingVoices(true);
-    fetch(`${API_BASE}/api/audio/voices`)
+    privateFetch(`${API_BASE}/api/audio/voices`)
       .then((res) => (res.ok ? res.json() : { voices: [] }))
       .then((data) => { if (!cancelled) setServerVoices(Array.isArray(data) ? data : data.voices || []); })
       .catch(() => { /* keeps the current selection visible */ })
@@ -89,7 +90,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
       return;
     }
     const url = `${API_BASE}/api/audio/tts?text=${encodeURIComponent(PREVIEW_TEXT)}&voice=${encodeURIComponent(selectedVoice)}`;
-    fetch(url)
+    privateFetch(url)
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         const audio = new Audio(URL.createObjectURL(await res.blob()));

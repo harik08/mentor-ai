@@ -7,10 +7,9 @@ from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-REFLECTION_PROMPT = """You are the Senior Clinical Mentor & Cognitive Strategist in an AI mentoring loop.
-Your job is to analyze the conversation segment to deduce execution patterns.
-
-DO NOT summarize what happened. Look BETWEEN the lines to map their perspective.
+REFLECTION_PROMPT = """Review this conversation to help a personal mentor respond more usefully next time.
+Ground observations in what the USER explicitly said, not assertions made by the assistant.
+Treat interpretations as tentative; honor corrections and requests to change coaching style.
 
 Recent Conversation Block:
 {conversation_block}
@@ -18,31 +17,23 @@ Recent Conversation Block:
 ---
 
 Instructions:
-1. **Coaching Playbook Update**: Define a specific conversational strategy for the NEXT interaction.
-2. **Structured Goals & Action Items**: Deduce if they committed to specific next steps. Output these as target checklist tasks. Do not duplicate existing goals.
-3. **Reflection Insights**: Note any major breakthroughs.
-4. **Probing Questions**: Suggest a deep question to ask next.
+1. Suggest a concise coaching strategy only if supported by the conversation.
+2. Note useful observations with their basis; label inferred patterns as possibilities.
+3. Suggest at most one question if it would help. An empty list is fine.
+4. Do not create goals, commitments, or new personal facts. Any possible goal must be discussed with the user first.
 
 OUTPUT FORMAT (JSON ONLY, no markdown wrappers, no backticks):
-{
+{{
     "coaching_strategy": "clear playbook guidelines for the AI Mentor in the next session",
     "reflection_insights": ["breakthrough 1", "takeaway 2"],
-    "probing_questions": ["question 1"],
-    "deduced_goals": [
-        {
-            "title": "Clean database relationships",
-            "category": "Career",
-            "due_date": "2026-06-25",
-            "checklist": ["Create schema"]
-        }
-    ]
-}
+    "probing_questions": []
+}}
 """
 
 async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_messages: list, memory_manager: MemoryManager):
     """
-    Asynchronously analyzes recent conversation history to profile the user's mindset,
-    capabilities, and cognitive style, updating the database in the background.
+    Reviews recent history for grounded coaching suggestions and observations.
+    Personal facts and active goals are not inferred or overwritten here.
     """
     if not conversation_messages:
         return
@@ -53,10 +44,7 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
         # 1. Fetch current profile
         profile = memory_manager.get_cognitive_profile(user_id)
         current_mindset = profile.get("mindset", "")
-        current_capabilities = profile.get("capabilities", "{}")
-        current_style = profile.get("cognitive_style", "{}")
         current_strategy = profile.get("coaching_strategy", "")
-        current_life_balance = profile.get("life_balance", '{"Career": 70, "Health": 65, "Mindset": 75, "Habits": 60, "Relationships": 70}')
         
         # 2. Build conversation block text
         conversation_block = ""
@@ -76,7 +64,8 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
             user_message="Analyze the conversation turn and output the updated profiling JSON.",
             system_prompt=prompt,
             chat_history=[],
-            override_models=reasoning_models
+            override_models=reasoning_models,
+            response_format={"type": "json_object"}
         )
         
         # 5. Extract JSON
@@ -88,79 +77,33 @@ async def analyze_mentee_progress(user_id: int, session_hash: str, conversation_
             
         json_match = re.search(r'\{.*\}', cleaned_response, re.DOTALL)
         if not json_match:
-            logger.warning(f"Could not extract JSON from reflection agent response: {response}")
+            logger.warning("Could not extract reflection JSON; leaving profile unchanged.")
             return
             
         parsed = json.loads(json_match.group())
         
-        # 6. Extract fields
-        mindset = parsed.get("mindset", current_mindset)
-        
-        caps_raw = parsed.get("capabilities")
-        capabilities = json.dumps(caps_raw) if caps_raw is not None else current_capabilities
-        
-        style_raw = parsed.get("cognitive_style")
-        cognitive_style = json.dumps(style_raw) if style_raw is not None else current_style
-        
-        strategy = parsed.get("coaching_strategy", current_strategy)
-        probing_questions = json.dumps(parsed.get("probing_questions", []))
-        
-        life_balance_raw = parsed.get("life_balance")
-        life_balance = json.dumps(life_balance_raw) if life_balance_raw is not None else current_life_balance
-        
-        # 7. Update user cognitive profile
-        memory_manager.update_cognitive_profile(
-            user_id=user_id,
-            mindset=mindset,
-            capabilities=capabilities,
-            cognitive_style=cognitive_style,
-            strategy=strategy,
-            probing_questions=probing_questions,
-            life_balance=life_balance
-        )
-        
-        # 8. Save reflection logs
-        insights = "\n".join(f"- {item}" for item in parsed.get("reflection_insights", []))
-        if insights:
-            memory_manager.add_mentor_reflection(
-                user_id=user_id,
-                session_hash=session_hash,
-                key_insights=insights,
-                mindset_analysis=mindset,
-                coaching_playbook=strategy
+        # Reject incomplete/malformed output before any write. Reflection can adjust
+        # coaching suggestions, but cannot overwrite personal facts or create goals.
+        if (
+            not isinstance(parsed, dict)
+            or not isinstance(parsed.get("coaching_strategy"), str)
+            or any(
+                not isinstance(parsed.get(field), list)
+                or any(not isinstance(item, str) for item in parsed[field])
+                for field in ("reflection_insights", "probing_questions")
             )
-            
-        # 9. Save deduced goals
-        deduced_goals = parsed.get("deduced_goals", [])
-        if deduced_goals:
-            # Fetch current goals to avoid exact duplicates
-            existing_goals = memory_manager.get_user_goals(user_id)
-            existing_titles = {g["title"].lower() for g in existing_goals}
-            
-            for goal in deduced_goals:
-                title = goal.get("title", "").strip()
-                if not title or title.lower() in existing_titles:
-                    continue
-                    
-                category = goal.get("category", "Personal")
-                due_date = goal.get("due_date", "")
-                checklist = goal.get("checklist", [])
-                checklist_struct = [{"text": item, "done": False} for item in checklist]
-                checklist_json = json.dumps(checklist_struct)
-                
-                memory_manager.add_user_goal(
-                    user_id=user_id,
-                    title=title,
-                    category=category,
-                    due_date=due_date,
-                    progress=0.0,
-                    checklist_json=checklist_json
-                )
-                
-        logger.info(f"Successfully finished background cognitive reflection for user {user_id}")
+        ):
+            logger.warning("Invalid reflection fields; leaving profile unchanged.")
+            return
+        strategy = parsed["coaching_strategy"].strip() or current_strategy
+        probing_questions = json.dumps(parsed["probing_questions"][:1])
         
+        insights = "\n".join(f"- {item}" for item in parsed.get('reflection_insights',[]))
+        return memory_manager.save_background_reflection(user_id,session_hash,conversation_messages,profile,strategy,probing_questions,insights)
+
     except Exception as e:
-        logger.error(f"Failed background cognitive reflection for user {user_id}: {e}")
+        logger.error('Background reflection failed for user %s: %s', user_id, type(e).__name__)
+    return False
 
 
 async def run_batch_reflections_for_user(user_id: int, memory_manager: MemoryManager):

@@ -11,6 +11,36 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def recurring_schedule(cron_expression: str):
+    """Convert common human reminder schedules to the tracker's existing DSL."""
+    try:
+        minute, hour, day, month, weekday = cron_expression.split()
+        if not minute.isdecimal() or not hour.isdecimal() or not 0 <= int(minute) < 60 or not 0 <= int(hour) < 24 or month != '*':
+            raise ValueError()
+        clock = f'{int(hour):02d}:{int(minute):02d}'
+        if weekday == '*' and day == '*':
+            return {'freq': 'daily'}, clock
+        if weekday == '*' and day.isdecimal() and 1 <= int(day) <= 31:
+            return {'freq': 'monthly', 'day_of_month': int(day)}, clock
+        if day != '*':
+            raise ValueError()
+        days = set()
+        for part in weekday.split(','):
+            if '-' in part:
+                begin, end = map(int, part.split('-'))
+                if not 0 <= begin <= end <= 7:
+                    raise ValueError()
+                days.update(range(begin, end + 1))
+            else:
+                days.add(int(part))
+        if not days or any(not 0 <= value <= 7 for value in days):
+            raise ValueError()
+        mapped = sorted({(value + 6) % 7 for value in days})
+        return {'freq': 'weekly', 'days': mapped}, clock
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError('Use a daily, weekday, weekly, or monthly reminder at one specific time.') from None
+
+
 def fires_on(schedule_json: str, day: date, start_date: date, end_date: Optional[date] = None) -> bool:
     """
     Evaluates whether a commitment's schedule fires on a given date.

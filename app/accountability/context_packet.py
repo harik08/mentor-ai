@@ -1,9 +1,11 @@
 """
-app/accountability/context_packet.py — Builds the compact, token-budgeted State Packet.
-Target ≤ 450 tokens. Pure Python formatting with degradation ladder.
+app/accountability/context_packet.py â€” Builds the compact, token-budgeted State Packet.
+Target â‰¤ 450 tokens. Pure Python formatting with degradation ladder.
 """
 from typing import Optional, Dict, Any, List
 from datetime import date, datetime
+import re
+from dataclasses import replace
 
 from app.config.settings import settings
 from app.utils.tokens import count_tokens
@@ -15,10 +17,8 @@ logger = get_logger(__name__)
 
 def _render_packet(
     state: AccountabilityState,
-    include_completed_goals: bool = True,
     max_streaks: int = 10,
     max_deadlines: int = 10,
-    max_overdue: int = 10,
     max_unverified: int = 5,
     include_stalled: bool = True,
     include_streaks: bool = True,
@@ -42,16 +42,23 @@ def _render_packet(
     else:
         comp_str = "--"
     lines.append(f"TODAY {done_today_count}/{total_today} done | 7d compliance {comp_str}")
+    if state.active_goals:
+        lines.append('SELECTED SAVED GOALS (subset; confirm current priorities): ' + ' | '.join(
+            goal.get('title', '') for goal in state.active_goals))
     
     # 2. DUE NOW
     if state.due_today:
-        items_str = []
-        for it in state.due_today:
-            t = it.get("title", "")
-            due = f" {it['due_time']}" if it.get("due_time") else ""
-            stk = f", streak {it['current_streak']}" if it.get("current_streak", 0) > 0 else ""
-            items_str.append(f"{t}{due} (pending{stk})")
-        lines.append(f"DUE NOW: {' | '.join(items_str)}")
+        for timing, label in (('now', 'DUE NOW'), ('overdue', 'DUE TIME PASSED (completion unconfirmed)'), ('later', 'DUE LATER'), ('today', 'ANYTIME TODAY')):
+            items_str = []
+            for it in state.due_today:
+                if it.get('timing', 'now') != timing:
+                    continue
+                t = it.get("title", "")
+                due = f" {it['due_time']}" if it.get("due_time") else ""
+                stk = f", streak {it['current_streak']}" if it.get("current_streak", 0) > 0 else ""
+                items_str.append(f"{t}{due} (pending{stk})")
+            if items_str:
+                lines.append(f"{label}: {' | '.join(items_str)}")
         
     # 3. DONE TODAY
     if include_done_today and state.completed_today:
@@ -106,7 +113,8 @@ def _render_packet(
 def build_state_packet(
     user_id: int,
     state: AccountabilityState,
-    max_tokens: Optional[int] = None
+    max_tokens: Optional[int] = None,
+    query: str = ''
 ) -> str:
     """
     Builds a concise, structured markdown/plain-text block representing current state.
@@ -114,6 +122,15 @@ def build_state_packet(
     """
     if max_tokens is None:
         max_tokens = getattr(settings, "STATE_PACKET_TOKEN_BUDGET", 450)
+    terms = set(re.findall(r'\w{3,}', query.lower())) - set('the and for you your goal goals what how can want help'.split())
+    # Keep the complete backlog in storage; send only relevant/recent candidates.
+    ranked = sorted(state.stalled_goals, key=lambda goal: (
+        len(terms & set(re.findall(r'\w{3,}', goal.get('title', '').lower()))),
+        goal.get('last_activity_at') or goal.get('created_at') or '', goal.get('id', 0)), reverse=True)
+    active = sorted(state.active_goals, key=lambda goal: (
+        len(terms & set(re.findall(r'\w{3,}', goal.get('title', '').lower()))),
+        goal.get('updated_at') or goal.get('created_at') or '', goal.get('id',0)), reverse=True)[:5]
+    state = replace(state, active_goals=active, stalled_goals=[goal for goal in ranked if goal.get('id') not in {g.get('id') for g in active}][:5])
         
     # Step 0: Full render
     packet = _render_packet(state)
@@ -121,32 +138,37 @@ def build_state_packet(
         return packet
         
     # Step 1: Drop completed goals / trim streaks to top 2
-    packet = _render_packet(state, include_completed_goals=False, max_streaks=2)
+    packet = _render_packet(state, max_streaks=2)
     if count_tokens(packet) <= max_tokens:
         return packet
         
     # Step 2: Trim upcoming deadlines to top 2
-    packet = _render_packet(state, include_completed_goals=False, max_streaks=2, max_deadlines=2)
+    packet = _render_packet(state, max_streaks=2, max_deadlines=2)
     if count_tokens(packet) <= max_tokens:
         return packet
         
     # Step 3: Trim overdue and unverified to 2
-    packet = _render_packet(state, include_completed_goals=False, max_streaks=2, max_deadlines=2, max_unverified=2)
+    packet = _render_packet(state, max_streaks=2, max_deadlines=2, max_unverified=2)
     if count_tokens(packet) <= max_tokens:
         return packet
         
     # Step 4: Drop stalled goals & streaks entirely
-    packet = _render_packet(state, include_completed_goals=False, include_streaks=False, include_stalled=False, max_deadlines=1, max_unverified=1)
+    packet = _render_packet(state, include_streaks=False, include_stalled=False, max_deadlines=1, max_unverified=1)
     if count_tokens(packet) <= max_tokens:
         return packet
         
-    # Step 5: Minimal packet (essential summary, due now, missed yesterday, last check-in)
-    return _render_packet(
+    # Retain complete sections instead of cutting status text mid-sentence.
+    packet = _render_packet(
         state,
-        include_completed_goals=False,
         include_streaks=False,
         include_stalled=False,
         include_deadlines=False,
         include_done_today=False,
         max_unverified=1
     )
+    lines = packet.splitlines()
+    kept = []
+    for line in lines:
+        if count_tokens('\n'.join([*kept, line])) <= max_tokens:
+            kept.append(line)
+    return '\n'.join(kept)

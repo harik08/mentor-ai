@@ -1,0 +1,35 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: mentor_ai_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # Persistent storage: binds local app/db folder so SQLite & ChromaDB survive restarts
+      - ./app/db:/app/app/db
+    networks:
+      - mentor_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: mentor_ai_frontend
+    restart: unless-stopped
+    ports:
+      # Accessible on http://localhost:5173 and http://localhost:3000
+      - "5173:80"
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - mentor_net
+
+networks:
+  mentor_net:
+    driver: bridge

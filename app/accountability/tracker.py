@@ -6,8 +6,9 @@ and rollover expiration.
 import os
 import json
 import sqlite3
+from contextlib import closing
 from typing import Optional, Dict, Any, List
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, time
 
 from app.accountability import store
 from app.accountability.schedule import fires_on
@@ -21,6 +22,15 @@ ACC_SKIP_WARN_COUNT = 3    # Number of skips in 30d before displaying a friction
 
 
 from app.utils.tz import now_ist_naive, now_iso
+
+
+def instance_due_datetime(instance):
+    """Timed occurrences before rollover belong to the end of their accountability day."""
+    clock = time.fromisoformat(instance['due_time']) if instance.get('due_time') else time(ACC_DAY_ROLLOVER_HOUR)
+    day = date.fromisoformat(instance['due_date'])
+    if not instance.get('due_time') or clock.hour < ACC_DAY_ROLLOVER_HOUR:
+        day += timedelta(days=1)
+    return datetime.combine(day, clock)
 
 def accountability_day(now_ist: Optional[datetime] = None) -> str:
     """
@@ -193,6 +203,22 @@ def get_skip_intent(instance_id: int, db_path: Optional[str] = None) -> Dict[str
     }
 
 
+def _recompute_streak(conn, comm, preserve_imported=False):
+    rows = conn.execute('SELECT due_date,status FROM commitment_instances WHERE commitment_id=? ORDER BY due_date,id', (comm['id'],)).fetchall()
+    current = comm['current_streak'] if preserve_imported and not any(row['status'] in ('done','missed') for row in rows) else 0
+    longest = comm['longest_streak']
+    last_completed = ''
+    for row in rows:
+        if row['status'] == 'done':
+            current += 1
+            longest = max(longest,current)
+            last_completed = row['due_date']
+        elif row['status'] == 'missed':
+            current = 0
+    conn.execute('UPDATE commitments SET current_streak=?,longest_streak=?,last_completed_on=? WHERE id=?',
+                 (current,longest,last_completed,comm['id']))
+
+
 def record_status(
     instance_id: int,
     status: str,
@@ -216,7 +242,7 @@ def record_status(
     if status not in valid_statuses:
         raise ValueError(f"Invalid status '{status}'. Must be one of {valid_statuses}")
         
-    if status == "done" and recorded_by == "system":
+    if status == "done" and recorded_by != "user":
         logger.error(f"Reliability violation: system attempted to mark instance {instance_id} as done.")
         raise PermissionError("The system or AI cannot mark an instance done. Only the user can confirm completion.")
         
@@ -226,69 +252,21 @@ def record_status(
         if not skip_reason or not skip_reason.strip():
             raise ValueError("A non-empty skip_reason is required to skip an instance.")
             
-    inst = store.get_instance(instance_id, db_path=db_path)
-    if not inst:
-        raise ValueError(f"Instance {instance_id} not found")
-        
-    comm = store.get_commitment(inst["commitment_id"], db_path=db_path)
-    if not comm:
-        raise ValueError(f"Parent commitment {inst['commitment_id']} not found")
-        
-    prev_status = inst["status"]
-    due_date = inst["due_date"]
-    current_streak = comm.get("current_streak", 0)
-    longest_streak = comm.get("longest_streak", 0)
-    last_completed = comm.get("last_completed_on", "")
-    
-    completed_at = now_iso() if status == "done" else None
-    
-    # ── Streak Calculation Rule ──
-    if status == "done":
-        # Idempotency check: don't double count if already done for this due_date
-        if prev_status != "done" or last_completed != due_date:
-            current_streak += 1
-            longest_streak = max(longest_streak, current_streak)
-            last_completed = due_date
-            store.update_commitment(
-                comm["id"],
-                current_streak=current_streak,
-                longest_streak=longest_streak,
-                last_completed_on=last_completed,
-                db_path=db_path
-            )
-            
-    elif status == "missed":
-        current_streak = 0
-        store.update_commitment(comm["id"], current_streak=0, db_path=db_path)
-        
-    elif status in ("skipped", "unknown"):
-        # Streak is frozen — remains unchanged
-        pass
-        
-    elif status == "pending":
-        # If reverting from done, roll back streak
-        if prev_status == "done" and last_completed == due_date:
-            current_streak = max(0, current_streak - 1)
-            last_completed = ""
-            store.update_commitment(
-                comm["id"],
-                current_streak=current_streak,
-                last_completed_on=last_completed,
-                db_path=db_path
-            )
-            
-    # Update instance row
-    store.set_instance_status(
-        instance_id=instance_id,
-        status=status,
-        note=note,
-        recorded_by=recorded_by,
-        completed_at=completed_at,
-        skip_reason=skip_reason,
-        db_path=db_path
-    )
-    
-    return store.get_instance(instance_id, db_path=db_path) or {}
+    # One transaction makes retries, concurrent clicks, and older corrections consistent.
+    with closing(store._get_conn(db_path)) as conn, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        inst = conn.execute('SELECT * FROM commitment_instances WHERE id=?', (instance_id,)).fetchone()
+        if not inst:
+            raise ValueError(f'Instance {instance_id} not found')
+        comm = conn.execute('SELECT * FROM commitments WHERE id=?', (inst['commitment_id'],)).fetchone()
+        if not comm:
+            raise ValueError('Parent commitment not found')
+        completed_at = (inst['completed_at'] or now_iso()) if status == 'done' else None
+        conn.execute("""UPDATE commitment_instances SET status=?,note=?,recorded_by=?,completed_at=?,skip_reason=? WHERE id=?""",
+                     (status,note,recorded_by,completed_at,skip_reason,instance_id))
+        # Preserve an imported streak if its historical occurrences are unavailable.
+        _recompute_streak(conn, comm, preserve_imported=inst['status'] != 'done')
+        return dict(conn.execute('SELECT * FROM commitment_instances WHERE id=?', (instance_id,)).fetchone())
 
 
 def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db_path: Optional[str] = None) -> int:
@@ -306,6 +284,7 @@ def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db
     try:
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
+            conn.execute('BEGIN IMMEDIATE')
             cursor = conn.execute(
                 "SELECT * FROM commitment_instances WHERE user_id = ? AND status = 'pending' AND due_date < ?",
                 (user_id, active_day)
@@ -316,14 +295,14 @@ def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db
                 inst_id = row["id"]
                 comm_id = row["commitment_id"]
                 if row["notified_at"] is not None:
-                    # Missed -> reset streak
                     conn.execute("UPDATE commitment_instances SET status = 'missed' WHERE id = ?", (inst_id,))
-                    conn.execute("UPDATE commitments SET current_streak = 0 WHERE id = ?", (comm_id,))
                 else:
                     # Unknown -> freeze streak
                     conn.execute("UPDATE commitment_instances SET status = 'unknown' WHERE id = ?", (inst_id,))
                 closed_count += 1
-                
+            for comm_id in {row['commitment_id'] for row in rows}:
+                comm = conn.execute('SELECT * FROM commitments WHERE id=?', (comm_id,)).fetchone()
+                _recompute_streak(conn, comm, preserve_imported=True)
             conn.commit()
     except Exception as e:
         logger.error(f"Error closing expired instances for user {user_id}: {e}")

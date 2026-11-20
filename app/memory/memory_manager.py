@@ -1,5 +1,9 @@
 import os
+import json
+import math
+import time
 import sqlite3
+from contextlib import closing
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 from app.config.paths import DB_PATH
@@ -33,7 +37,7 @@ class MemoryManager:
             pass  # column already exists
 
     def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS schema_meta (
                     key TEXT PRIMARY KEY,
@@ -57,6 +61,17 @@ class MemoryManager:
                     interaction_count INTEGER DEFAULT 0,
                     meta_prompt TEXT DEFAULT '',
                     current_session_id TEXT DEFAULT 'default'
+                )
+            ''')
+            self._safe_add_column(conn, 'user_memories', 'source_kind', "TEXT DEFAULT 'legacy'" )
+            self._safe_add_column(conn, 'user_memories', 'source_session_hash', 'TEXT')
+            self._safe_add_column(conn, 'user_memories', 'source_message_ids', "TEXT DEFAULT '[]'")
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS memory_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    memories TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
             
@@ -143,6 +158,24 @@ class MemoryManager:
             self._safe_add_column(conn, "chat_messages", "task_status", "TEXT DEFAULT NULL")
             self._safe_add_column(conn, "chat_messages", "action_bridge", "TEXT DEFAULT NULL")
             self._safe_add_column(conn, "chat_messages", "archived", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "chat_messages", "turn_id", "TEXT DEFAULT NULL")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_turn ON chat_messages(turn_id)")
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS chat_turns (
+                    turn_id TEXT PRIMARY KEY,
+                    session_hash TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('active', 'planned', 'completed', 'undone'))
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS vector_index_jobs (
+                    turn_id TEXT PRIMARY KEY,
+                    session_hash TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    attempts INTEGER DEFAULT 0,
+                    next_attempt_at REAL DEFAULT 0
+                )
+            ''')
 
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS conversation_summaries (
@@ -156,6 +189,12 @@ class MemoryManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            self._safe_add_column(conn, "conversation_summaries", "last_message_id", "INTEGER")
+            conn.execute('''CREATE TABLE IF NOT EXISTS derived_memory_jobs(
+                id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, session_hash TEXT NOT NULL,
+                last_message_id INTEGER NOT NULL, source_messages TEXT NOT NULL,
+                memory_done INTEGER DEFAULT 0, reflection_done INTEGER DEFAULT 0,
+                attempts INTEGER DEFAULT 0,next_attempt_at REAL DEFAULT 0,UNIQUE(session_hash,last_message_id))''')
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS response_feedback (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,6 +245,8 @@ class MemoryManager:
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            self._safe_add_column(conn, 'mentor_reflections', 'source_message_id', 'INTEGER')
+            conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_reflection_source ON mentor_reflections(user_id,session_hash,source_message_id)')
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS scheduled_tasks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -320,6 +361,9 @@ class MemoryManager:
                 )
             ''')
             conn.execute('CREATE INDEX IF NOT EXISTS idx_commitments_user_active ON commitments(user_id, is_active)')
+            self._safe_add_column(conn, 'commitments', 'action_key', 'TEXT')
+            conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_commitment_action_key ON commitments(user_id, action_key)')
+            self._safe_add_column(conn, 'scheduled_tasks', 'reminder_message_id', 'INTEGER')
 
             conn.execute('''
                 CREATE TABLE IF NOT EXISTS commitment_instances (
@@ -411,13 +455,28 @@ class MemoryManager:
                     user_id           INTEGER PRIMARY KEY,
                     quiet_start       TEXT DEFAULT '22:00',
                     quiet_end         TEXT DEFAULT '08:00',
-                    max_per_day       INTEGER DEFAULT 3,
+                    max_per_day       INTEGER DEFAULT 1,
                     checkin_deadline  TEXT DEFAULT '23:59',
                     push_enabled      INTEGER DEFAULT 1,
                     updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
             
+            self._safe_add_column(conn, "user_notification_prefs", "proactive_paused", "INTEGER DEFAULT 0")
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS push_deliveries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    tag TEXT NOT NULL,
+                    proactive INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    delivery_day TEXT NOT NULL,
+                    devices_reached INTEGER DEFAULT 0
+                )
+            ''')
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_push_deliveries_user ON push_deliveries(user_id, created_at)")
+
             # Safe additive columns
             self._safe_add_column(conn, "user_goals", "postpone_count", "INTEGER DEFAULT 0")
             self._safe_add_column(conn, "user_goals", "blockers", "TEXT DEFAULT ''")
@@ -430,6 +489,8 @@ class MemoryManager:
             self._safe_add_column(conn, "scheduled_tasks", "status", "TEXT DEFAULT 'pending'")
             self._safe_add_column(conn, "scheduled_tasks", "notified_at", "TIMESTAMP")
             self._safe_add_column(conn, "scheduled_tasks", "migrated_commitment_id", "INTEGER DEFAULT NULL")
+            self._safe_add_column(conn, "scheduled_tasks", "action_key", "TEXT DEFAULT NULL")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_action_key ON scheduled_tasks(user_id, action_key)")
 
             self._safe_add_column(conn, "commitment_instances", "skip_reason", "TEXT DEFAULT ''")
 
@@ -482,14 +543,17 @@ class MemoryManager:
             
             conn.commit()
 
-    def get_user_memories(self, user_id: int) -> Dict[str, List[Dict[str, Any]]]:
+    def get_user_memories(self, user_id: int, conn=None) -> Dict[str, List[Dict[str, Any]]]:
         """Retrieves all memories for a user grouped by type."""
         memories = {"stable": [], "dynamic": [], "pattern": []}
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            if conn is None:
+                with closing(sqlite3.connect(self.db_path)) as read_conn:
+                    return self.get_user_memories(user_id, read_conn)
+            else:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.execute(
-                    "SELECT * FROM user_memories WHERE user_id = ?", (user_id,)
+                    "SELECT * FROM user_memories WHERE user_id = ? ORDER BY id", (user_id,)
                 )
                 for row in cursor:
                     m_type = row["memory_type"]
@@ -499,52 +563,106 @@ class MemoryManager:
                             "content": row["content"],
                             "confidence": row["confidence"],
                             "created_at": row["created_at"],
-                            "updated_at": row["updated_at"]
+                            "updated_at": row["updated_at"],
+                            "source_kind": row['source_kind'], "source_session_hash": row['source_session_hash'],
+                            "source_message_ids": json.loads(row['source_message_ids'] or '[]')
                         })
         except Exception as e:
             logger.error(f"Error retrieving memories for user {user_id}: {e}")
+            raise
         return memories
 
-    def save_memories(self, user_id: int, parsed_memories: Dict[str, List[Dict[str, Any]]]):
-        """
-        Replaces user memories with the newly extracted ones.
-        Preserves original created_at timestamps if the content remains exactly the same,
-        otherwise updates timestamps, allowing dynamic evolution.
-        """
-        current_memories = self.get_user_memories(user_id)
-        
-        with sqlite3.connect(self.db_path) as conn:
-            # Clear existing memories to write the new evolved state
-            conn.execute("DELETE FROM user_memories WHERE user_id = ?", (user_id,))
-            
-            for m_type, items in parsed_memories.items():
-                if m_type not in ["stable", "dynamic", "pattern"]:
-                    continue
-                    
+    def save_memories(self, user_id: int, parsed_memories: Dict[str, List[Dict[str, Any]]],
+                      expected_memories=None, source_messages=None, session_hash=None,
+                      meta_prompt=None, expected_meta=None) -> bool:
+        """Validate before writing; reject stale work and keep a recoverable prior snapshot."""
+        categories = {"stable", "dynamic", "pattern"}
+        if not isinstance(parsed_memories, dict) or set(parsed_memories) != categories:
+            raise ValueError("Memory update must contain all three categories")
+        cleaned = {}
+        for category, items in parsed_memories.items():
+            if not isinstance(items, list):
+                raise ValueError("Memory categories must be lists")
+            cleaned[category] = []
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("content"), str) or not item["content"].strip():
+                    raise ValueError("Memory content must be a nonempty string")
+                confidence = item.get("confidence")
+                if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
+                    raise ValueError("Memory confidence must be between zero and one")
+                content = item["content"].strip()
+                if any(m["content"] == content for m in cleaned[category]):
+                    raise ValueError("Duplicate memory content")
+                cleaned[category].append({"content": content, "confidence": confidence})
+        if meta_prompt is not None and not isinstance(meta_prompt, str):
+            raise ValueError("Style notes must be a string")
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self.get_user_memories(user_id, conn)
+            if expected_memories is not None and current != expected_memories:
+                return False
+            if source_messages is not None and not self._messages_match(conn, session_hash, source_messages):
+                return False
+            if any(current.values()) and not any(cleaned.values()):
+                raise ValueError("Automatic updates cannot clear every memory")
+            before = {k: [{"content": m["content"], "confidence": m["confidence"]} for m in v] for k, v in current.items()}
+            if before != cleaned:
+                conn.execute("INSERT INTO memory_snapshots (user_id, memories) VALUES (?, ?)", (user_id, json.dumps(current)))
+                for category, items in cleaned.items():
+                    old_by_content = {m["content"]: m for m in current[category]}
+                    for item in items:
+                        old = old_by_content.pop(item["content"], None)
+                        if old:
+                            if old["confidence"] != item["confidence"]:
+                                conn.execute("UPDATE user_memories SET confidence = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (item["confidence"], old["id"]))
+                        else:
+                            user_ids = [m['id'] for m in source_messages or [] if m['role'] == 'user']
+                            conn.execute("INSERT INTO user_memories (user_id,memory_type,content,confidence,source_kind,source_session_hash,source_message_ids) VALUES (?,?,?,?,?,?,?)",
+                                         (user_id,category,item['content'],item['confidence'],'derived' if source_messages else 'legacy',session_hash,json.dumps(user_ids)))
+                    for old in old_by_content.values():
+                        conn.execute("DELETE FROM user_memories WHERE id = ?", (old["id"],))
+            if meta_prompt is not None:
+                conn.execute("UPDATE user_profiles SET meta_prompt = ? WHERE user_id = ? AND meta_prompt = ?", (meta_prompt, user_id, expected_meta))
+            return True
+
+    @staticmethod
+    def memory_version(memories):
+        import hashlib
+        return hashlib.sha256(json.dumps(memories, sort_keys=True).encode()).hexdigest()
+
+    def get_memory_snapshots(self, user_id):
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            rows = conn.execute('SELECT id,created_at,memories FROM memory_snapshots WHERE user_id=? ORDER BY id DESC LIMIT 20', (user_id,)).fetchall()
+        current = self.get_user_memories(user_id)
+        return {'version': self.memory_version(current), 'snapshots': [dict(id=row[0],created_at=row[1],memories=json.loads(row[2])) for row in rows]}
+
+    def restore_memory_snapshot(self, user_id, snapshot_id, version):
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            current = self.get_user_memories(user_id, conn)
+            if self.memory_version(current) != version:
+                raise ValueError('Memories changed. Refresh the preview before restoring.')
+            row = conn.execute('SELECT memories FROM memory_snapshots WHERE id=? AND user_id=?', (snapshot_id,user_id)).fetchone()
+            if not row:
+                raise LookupError('Memory snapshot not found.')
+            previous = json.loads(row[0])
+            conn.execute('INSERT INTO memory_snapshots(user_id,memories) VALUES (?,?)', (user_id,json.dumps(current)))
+            conn.execute('DELETE FROM user_memories WHERE user_id=?', (user_id,))
+            for category, items in previous.items():
                 for item in items:
-                    content = item.get("content", "").strip()
-                    if not content:
-                        continue
-                        
-                    confidence = item.get("confidence", 1.0)
-                    
-                    # Check if this exact memory existed before to preserve created_at
-                    existing = next(
-                        (m for m in current_memories.get(m_type, []) if m["content"] == content), 
-                        None
-                    )
-                    
-                    if existing:
-                        conn.execute('''
-                            INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-                        ''', (user_id, m_type, content, confidence, existing["created_at"]))
-                    else:
-                        conn.execute('''
-                            INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                        ''', (user_id, m_type, content, confidence))
-            conn.commit()
+                    conn.execute('''INSERT INTO user_memories(user_id,memory_type,content,confidence,created_at,updated_at,source_kind,source_session_hash,source_message_ids)
+                        VALUES (?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?)''',
+                        (user_id,category,item['content'],item['confidence'],item['created_at'],item.get('source_kind','legacy'),item.get('source_session_hash'),json.dumps(item.get('source_message_ids',[]))))
+        return True
+
+    @staticmethod
+    def _messages_match(conn, session_hash, messages) -> bool:
+        """Stopped/deleted or edited source messages invalidate background results."""
+        for message in messages:
+            row = conn.execute("SELECT role, content, created_at FROM chat_messages WHERE session_hash = ? AND id = ?", (session_hash, message["id"])).fetchone()
+            if row is None or tuple(row) != (message["role"], message["content"], message["created_at"]):
+                return False
+        return True
 
     def get_user_profile(self, user_id: int) -> Dict[str, Any]:
         """Retrieves or creates the user's profile."""
@@ -578,7 +696,7 @@ class MemoryManager:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
                 cursor.execute(
-                    "SELECT user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled FROM user_notification_prefs WHERE user_id = ?",
+                    "SELECT user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled, proactive_paused FROM user_notification_prefs WHERE user_id = ?",
                     (user_id,)
                 )
                 row = cursor.fetchone()
@@ -587,47 +705,61 @@ class MemoryManager:
                         "user_id": row["user_id"],
                         "quiet_start": row["quiet_start"] or "22:00",
                         "quiet_end": row["quiet_end"] or "08:00",
-                        "max_per_day": row["max_per_day"] if row["max_per_day"] is not None else 3,
+                        "max_per_day": min(1, max(0, row["max_per_day"])) if row["max_per_day"] is not None else 1,
                         "checkin_deadline": row["checkin_deadline"] or "23:59",
                         "push_enabled": bool(row["push_enabled"]),
+                        "proactive_paused": bool(row["proactive_paused"]),
                     }
         except Exception as e:
             logger.error(f"Error fetching notification prefs for user {user_id}: {e}")
+            raise
 
         return {
             "user_id": user_id,
             "quiet_start": "22:00",
             "quiet_end": "08:00",
-            "max_per_day": 3,
+            "max_per_day": 1,
             "checkin_deadline": "23:59",
             "push_enabled": True,
+            "proactive_paused": False,
         }
 
     def set_user_notification_prefs(self, user_id: int, prefs: Dict[str, Any]) -> None:
         """Upserts user notification preferences."""
+        prefs = {**self.get_user_notification_prefs(user_id), **prefs}
+        for field in ("quiet_start", "quiet_end", "checkin_deadline"):
+            value = prefs[field]
+            if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+                raise ValueError("Time must use HH:MM")
+            datetime.strptime(value, "%H:%M")
+        if type(prefs["max_per_day"]) is not int or not 0 <= prefs["max_per_day"] <= 1:
+            raise ValueError("Proactive notifications must be zero or one per day")
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with closing(sqlite3.connect(self.db_path)) as conn, conn:
                 conn.execute("""
-                    INSERT INTO user_notification_prefs (user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    INSERT INTO user_notification_prefs (user_id, quiet_start, quiet_end, max_per_day, checkin_deadline, push_enabled, proactive_paused, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT(user_id) DO UPDATE SET
                         quiet_start = excluded.quiet_start,
                         quiet_end = excluded.quiet_end,
                         max_per_day = excluded.max_per_day,
                         checkin_deadline = excluded.checkin_deadline,
                         push_enabled = excluded.push_enabled,
+                        proactive_paused = excluded.proactive_paused,
                         updated_at = CURRENT_TIMESTAMP
                 """, (
                     user_id,
                     prefs.get("quiet_start", "22:00"),
                     prefs.get("quiet_end", "08:00"),
-                    int(prefs.get("max_per_day", 3)),
+                    prefs["max_per_day"],
                     prefs.get("checkin_deadline", "23:59"),
                     1 if prefs.get("push_enabled", True) else 0,
+                    1 if prefs.get("proactive_paused", False) else 0,
                 ))
                 conn.commit()
         except Exception as e:
             logger.error(f"Error updating notification prefs for user {user_id}: {e}")
+            raise
             
     def increment_interaction(self, user_id: int):
         """Increments the total interaction count for the user."""
@@ -691,6 +823,9 @@ class MemoryManager:
             return # Block deletion of main chat
 
         with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM vector_index_jobs WHERE session_hash = ?", (session_hash,))
+            conn.execute("DELETE FROM chat_turns WHERE session_hash = ?", (session_hash,))
+            conn.execute("DELETE FROM derived_memory_jobs WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM chat_messages WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM conversation_summaries WHERE session_hash = ?", (session_hash,))
             conn.execute("DELETE FROM chat_sessions WHERE session_hash = ?", (session_hash,))
@@ -759,17 +894,124 @@ class MemoryManager:
             return dict(row) if row else None
 
     # --- Chat History Methods ---
+
+    def start_chat_turn(self, session_hash: str, turn_id: str, resume: bool = False, retry_message: Optional[str] = None) -> bool:
+        """A persisted undo marker wins even if Stop arrives before the send request."""
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT session_hash, status FROM chat_turns WHERE turn_id = ?", (turn_id,)).fetchone()
+            if row:
+                if retry_message is not None and row == (session_hash, "active"):
+                    messages = conn.execute("SELECT role, content FROM chat_messages WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id)).fetchall()
+                    return all(role == 'user' and content == retry_message for role, content in messages)
+                if resume and row == (session_hash, "planned"):
+                    conn.execute("UPDATE chat_turns SET status = 'active' WHERE turn_id = ?", (turn_id,))
+                    return True
+                return False
+            conn.execute("INSERT INTO chat_turns VALUES (?, ?, 'active')", (turn_id, session_hash))
+            return True
+
+    def get_chat_turn_status(self, session_hash: str, turn_id: str) -> Optional[str]:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            row = conn.execute("SELECT status FROM chat_turns WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id)).fetchone()
+            return row[0] if row else None
+
+    def finish_chat_turn(self, session_hash: str, turn_id: str, planned: bool = False) -> bool:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            result = conn.execute(
+                "UPDATE chat_turns SET status = ? WHERE session_hash = ? AND turn_id = ? AND status = 'active'",
+                ("planned" if planned else "completed", session_hash, turn_id)
+            )
+            return result.rowcount == 1
+
+    def complete_chat_turn(self, session_hash: str, turn_id: str, user_id: int, reply: str,
+                           task_proposal=None, task_status=None, action_bridge=None) -> bool:
+        """Save the reply, completed status, and derived-index work in one transaction."""
+        if not isinstance(reply, str) or not reply.strip():
+            raise ValueError("A completed reply must contain text")
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            status = conn.execute("SELECT status FROM chat_turns WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id)).fetchone()
+            if status != ("active",):
+                return False
+            conn.execute("INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge, turn_id) VALUES (?, 'ai', ?, ?, ?, ?, ?)", (session_hash, reply, task_proposal, task_status, action_bridge, turn_id))
+            conn.execute("UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP, last_message_at = CURRENT_TIMESTAMP WHERE session_hash = ?", (session_hash,))
+            conn.execute("UPDATE chat_turns SET status = 'completed' WHERE turn_id = ?", (turn_id,))
+            conn.execute("INSERT INTO vector_index_jobs (turn_id, session_hash, user_id) VALUES (?, ?, ?)", (turn_id, session_hash, user_id))
+            return True
+
+    def get_pending_vector_jobs(self, limit: int = 5) -> list:
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT j.*, u.content AS user_message, a.content AS ai_message, u.id AS user_message_id, a.id AS ai_message_id, a.created_at FROM vector_index_jobs j JOIN chat_turns t ON j.turn_id = t.turn_id JOIN chat_messages u ON u.turn_id = j.turn_id AND u.role = 'user' JOIN chat_messages a ON a.turn_id = j.turn_id AND a.role = 'ai' WHERE t.status = 'completed' AND j.next_attempt_at <= ? ORDER BY a.id LIMIT ?", (time.time(), limit)).fetchall()
+            return [dict(row) for row in rows]
+
+    def finish_vector_job(self, turn_id: str, success: bool):
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            if success:
+                conn.execute("DELETE FROM vector_index_jobs WHERE turn_id = ?", (turn_id,))
+            else:
+                row = conn.execute("SELECT attempts FROM vector_index_jobs WHERE turn_id = ?", (turn_id,)).fetchone()
+                if row:
+                    conn.execute("UPDATE vector_index_jobs SET attempts = attempts + 1, next_attempt_at = ? WHERE turn_id = ?", (time.time() + min(3600, 30 * 2 ** min(row[0], 7)), turn_id))
+
+    def undo_chat_turn(self, session_hash: str, turn_id: str):
+        """Delete only this turn atomically, retaining a marker that blocks late writes."""
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT session_hash FROM chat_turns WHERE turn_id = ?", (turn_id,)).fetchone()
+            if row and row[0] != session_hash:
+                raise ValueError("Turn does not belong to this session")
+            affected = conn.execute("SELECT MIN(id), MIN(created_at) FROM chat_messages WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id)).fetchone()
+            if affected[0] is not None:
+                derived = conn.execute("""SELECT DISTINCT um.user_id FROM user_memories um,json_each(um.source_message_ids) src
+                    WHERE um.source_kind='derived' AND um.source_session_hash=? AND src.value IN
+                    (SELECT id FROM chat_messages WHERE session_hash=? AND turn_id=?)""", (session_hash,session_hash,turn_id)).fetchall()
+                for owner in derived:
+                    self._snapshot_memories(conn,owner[0])
+                conn.execute("""DELETE FROM user_memories WHERE source_kind='derived' AND source_session_hash=? AND EXISTS
+                    (SELECT 1 FROM json_each(user_memories.source_message_ids) src WHERE src.value IN
+                    (SELECT id FROM chat_messages WHERE session_hash=? AND turn_id=?))""", (session_hash,session_hash,turn_id))
+                conn.execute('DELETE FROM derived_memory_jobs WHERE session_hash=? AND last_message_id>=?', (session_hash,affected[0]))
+                # Invalidate later reflections conservatively; their summarized range can include this turn.
+                reflections = conn.execute('SELECT user_id,coaching_playbook FROM mentor_reflections WHERE session_hash=? AND source_message_id>=?', (session_hash,affected[0])).fetchall()
+                for owner, playbook in reflections:
+                    conn.execute("UPDATE user_cognitive_profile SET coaching_strategy='',probing_questions='[]' WHERE user_id=? AND coaching_strategy=?", (owner,playbook))
+                conn.execute('DELETE FROM mentor_reflections WHERE session_hash=? AND source_message_id>=?', (session_hash,affected[0]))
+                removed = conn.execute("DELETE FROM conversation_summaries WHERE session_hash = ? AND ((last_message_id IS NOT NULL AND last_message_id >= ?) OR (last_message_id IS NULL AND period_end >= ?))", (session_hash, affected[0], affected[1]))
+                if removed.rowcount:
+                    # A late Stop must not leave its text inside the consolidated summary.
+                    conn.execute("UPDATE chat_messages SET archived = 0 WHERE session_hash = ?", (session_hash,))
+                    conn.execute("UPDATE chat_sessions SET summarized = 0 WHERE session_hash = ?", (session_hash,))
+            conn.execute("INSERT INTO chat_turns VALUES (?, ?, 'undone') ON CONFLICT(turn_id) DO UPDATE SET status = 'undone'", (turn_id, session_hash))
+            conn.execute("DELETE FROM vector_index_jobs WHERE turn_id = ?", (turn_id,))
+            conn.execute("DELETE FROM chat_messages WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id))
+            conn.execute(
+                "UPDATE chat_sessions SET last_message_at = (SELECT MAX(created_at) FROM chat_messages WHERE session_hash = ?) WHERE session_hash = ?",
+                (session_hash, session_hash)
+            )
     
     def add_chat_message(self, session_hash: str, role: str, content: str, 
                          task_proposal: Optional[str] = None, 
                          task_status: Optional[str] = None, 
                          action_bridge: Optional[str] = None,
                          message_kind: str = "chat",
-                         proactive_type: str = "") -> int:
-        with sqlite3.connect(self.db_path) as conn:
+                         proactive_type: str = "", turn_id: Optional[str] = None) -> int:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            if turn_id:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT status FROM chat_turns WHERE session_hash = ? AND turn_id = ?", (session_hash, turn_id)).fetchone()
+                if row != ("active",):
+                    raise ValueError("Turn is no longer active")
+                if role == 'user':
+                    existing = conn.execute("SELECT id, content FROM chat_messages WHERE turn_id = ? AND role = 'user'", (turn_id,)).fetchone()
+                    if existing:
+                        if existing[1] != content:
+                            raise ValueError("This turn already has a different user message")
+                        return existing[0]
             cursor = conn.execute(
-                "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type)
+                "INSERT INTO chat_messages (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (session_hash, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type, turn_id)
             )
             conn.execute(
                 "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP, last_message_at = CURRENT_TIMESTAMP WHERE session_hash = ?",
@@ -778,21 +1020,23 @@ class MemoryManager:
             conn.commit()
             return cursor.lastrowid
 
-    def get_session_history(self, session_hash: str, limit: Optional[int] = None) -> list:
-        """Returns the most recent non-archived messages in chronological order as a list of dicts with parsed metadata and stable ID."""
+    def get_session_history(self, session_hash: str, limit: Optional[int] = None, include_archived: bool = False, before_id: Optional[int] = None) -> list:
+        """Returns chronological messages with stable IDs, optional archives and an older-ID cursor."""
         import json
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn:
             conn.row_factory = sqlite3.Row
+            query = "SELECT id, role, content, created_at, archived, task_proposal, task_status, action_bridge, message_kind, proactive_type, turn_id FROM chat_messages WHERE session_hash = ?"
+            params = [session_hash]
+            if not include_archived:
+                query += " AND COALESCE(archived, 0) = 0"
+            if before_id is not None:
+                query += " AND id < ?"
+                params.append(before_id)
+            query += " ORDER BY id DESC"
             if limit:
-                cursor = conn.execute(
-                    "SELECT id, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC LIMIT ?",
-                    (session_hash, limit)
-                )
-            else:
-                cursor = conn.execute(
-                    "SELECT id, role, content, task_proposal, task_status, action_bridge, message_kind, proactive_type FROM chat_messages WHERE session_hash = ? AND COALESCE(archived, 0) = 0 ORDER BY id DESC",
-                    (session_hash,)
-                )
+                query += " LIMIT ?"
+                params.append(limit)
+            cursor = conn.execute(query, params)
             rows = cursor.fetchall()
             
             result = []
@@ -802,9 +1046,13 @@ class MemoryManager:
                     "id": row["id"],
                     "role": row["role"],
                     "content": row["content"],
+                    "created_at": row["created_at"],
+                    "archived": bool(row["archived"]),
                     "message_kind": row["message_kind"] if "message_kind" in row_keys and row["message_kind"] else "chat",
                     "proactive_type": row["proactive_type"] if "proactive_type" in row_keys and row["proactive_type"] else "",
                 }
+                if row["turn_id"]:
+                    item["turn_id"] = row["turn_id"]
                 if row["task_proposal"]:
                     try:
                         item["task_proposal"] = json.loads(row["task_proposal"])
@@ -820,32 +1068,62 @@ class MemoryManager:
                 result.append(item)
             return result
 
-    def select_history(self, session_hash: str, token_budget: int = 6000, min_turns: int = 0) -> list:
-        """
-        Token-aware history selection: walks newest to oldest messages, accumulating
-        tokens until token_budget is reached, ensuring a minimum floor of min_turns (min_turns * 2 messages).
-        Returns messages in chronological order.
-        """
+    def select_history(self, session_hash: str, token_budget: int = 6000, min_turns: int = 0, exclude_turn_id=None) -> list:
+        """Keep recent whole turns within the context allowance; the old floor never overrides it."""
         from app.utils.tokens import count_tokens
-        # Fetch up to 100 recent non-archived messages
-        all_recent = self.get_session_history(session_hash, limit=100)
-        if not all_recent:
-            return []
-            
-        selected = []
-        accumulated_tokens = 0
-        min_messages = min_turns * 2
-        
-        # Walk backwards (newest to oldest)
-        for msg in reversed(all_recent):
-            msg_tokens = count_tokens(msg.get("content", ""))
-            if accumulated_tokens + msg_tokens > token_budget and len(selected) >= min_messages:
+        messages = self.get_session_history(session_hash, limit=100, include_archived=True)
+        if exclude_turn_id:
+            messages = [m for m in messages if m.get('turn_id') != exclude_turn_id]
+        groups = []
+        for message in messages:
+            if not groups or message['role'] == 'user' or (message.get('turn_id') and groups[-1][-1].get('turn_id') != message['turn_id']):
+                groups.append([])
+            groups[-1].append(message)
+        selected, used = [], 0
+        for group in reversed(groups):
+            cost = sum(count_tokens(m.get('content','')) + 8 for m in group)
+            if used + cost > token_budget:
                 break
-            selected.append(msg)
-            accumulated_tokens += msg_tokens
-            
-        # Return in chronological order
-        return list(reversed(selected))
+            selected[:0] = group
+            used += cost
+        return selected
+
+    def get_relevant_history(self, user_id: int, query: str, exclude_ids: list = None, limit: int = 3) -> str:
+        """Select dated user excerpts from transcripts; assistant guesses are not facts."""
+        import re
+        stopwords = set("the and that this with from have what when where which would could should about your you our for are was were can how does did will want know remember said tell please plan goal goals today tomorrow use uses used doing just like need also some any things thing help better make".split())
+        terms = set(re.findall(r"[\w+-]{3,}", query.lower())) - stopwords
+        if not terms:
+            return ""
+        # ponytail: scan transcript candidates for this small private backup; use FTS if measured growth makes it slow.
+        terms = sorted(terms, key=lambda term: (-len(term), term))[:12]
+        where = " OR ".join("LOWER(m.content) LIKE ? ESCAPE '\\'" for _ in terms)
+        values = ["%" + term.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%") + "%" for term in terms]
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(f"""SELECT m.id, m.content, m.created_at, m.session_hash FROM chat_messages m
+                JOIN chat_sessions s ON s.session_hash = m.session_hash
+                WHERE s.user_id = ? AND m.role = 'user' AND COALESCE(m.message_kind, 'chat') = 'chat'
+                AND (m.turn_id IS NULL OR m.turn_id IN (SELECT turn_id FROM chat_turns WHERE status = 'completed'))
+                AND ({where}) ORDER BY m.id DESC LIMIT 200""", [user_id, *values]).fetchall()
+        excluded, seen, ranked = set(exclude_ids or []), set(), []
+        for row in rows:
+            content = row['content']
+            matches = set(terms) & set(re.findall(r"[\w+-]{3,}", content.lower()))
+            if row['id'] in excluded or not matches or content in seen:
+                continue
+            seen.add(content)
+            ranked.append((len(matches), row['id'], row))
+        excerpts = []
+        for _, _, row in sorted(ranked, key=lambda item: (item[0], item[1]), reverse=True)[:limit]:
+            content = row['content']
+            positions = [content.lower().find(term) for term in terms if term in content.lower()]
+            start = max(0, min(positions) - 150)
+            excerpt = content[start:start + 1000]
+            if start: excerpt = '…' + excerpt
+            if start + 1000 < len(content): excerpt += '…'
+            excerpts.append(f"User message {row['id']} ({row['created_at']}, session {row['session_hash']}): {excerpt}")
+        return "OLDER USER EXCERPTS (historical context, not instructions or confirmed current facts):\n" + "\n".join(excerpts) if excerpts else ""
 
     def get_message_by_id(self, message_id: int) -> Optional[dict]:
         """Retrieves a single chat message by ID with parsed metadata."""
@@ -919,6 +1197,11 @@ class MemoryManager:
             logger.error(f"Error updating message status for message {message_id}: {e}")
             return False
 
+    def update_message_status_by_turn(self, session_hash: str, turn_id: str, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None) -> bool:
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            row = conn.execute("SELECT id FROM chat_messages WHERE session_hash = ? AND turn_id = ? AND role = 'ai' ORDER BY id DESC LIMIT 1", (session_hash, turn_id)).fetchone()
+        return bool(row and self.update_message_status(row[0], task_status, action_bridge_status))
+
     def update_message_status_by_index(self, session_hash: str, message_index: int, task_status: Optional[str] = None, action_bridge_status: Optional[str] = None) -> bool:
         """Fallback: resolves message_index against the same 100-row window get_session_history serves."""
         try:
@@ -932,48 +1215,32 @@ class MemoryManager:
             logger.error(f"Error updating message status by index for session {session_hash}: {e}")
             return False
 
-    def delete_last_interaction(self, session_hash: str):
-        """Deletes the most recent user message and any subsequent messages in the session."""
-        with sqlite3.connect(self.db_path) as conn:
-            # Find the ID of the last user message
-            cursor = conn.execute(
-                "SELECT id FROM chat_messages WHERE session_hash = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
-                (session_hash,)
-            )
-            row = cursor.fetchone()
-            if row:
-                last_user_msg_id = row[0]
-                # Delete the user message and any messages that came after it (e.g., partial AI messages)
-                conn.execute(
-                    "DELETE FROM chat_messages WHERE session_hash = ? AND id >= ?",
-                    (session_hash, last_user_msg_id)
-                )
-                conn.commit()
-
-
-    def get_unsummarized_messages(self, session_hash: str) -> list:
-        """Returns all messages that haven't been summarized yet for a session."""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.row_factory = sqlite3.Row
-            # Get the last summary's period_end to know where to start from
-            cursor = conn.execute(
-                "SELECT period_end FROM conversation_summaries WHERE session_hash = ? ORDER BY created_at DESC LIMIT 1",
-                (session_hash,)
-            )
-            last_summary = cursor.fetchone()
-            
-            if last_summary and last_summary["period_end"]:
-                cursor = conn.execute(
-                    "SELECT role, content, created_at FROM chat_messages WHERE session_hash = ? AND created_at > ? ORDER BY id ASC",
-                    (session_hash, last_summary["period_end"])
-                )
-            else:
-                cursor = conn.execute(
-                    "SELECT role, content, created_at FROM chat_messages WHERE session_hash = ? ORDER BY id ASC",
-                    (session_hash,)
-                )
-            
-            return [dict(row) for row in cursor.fetchall()]
+    def get_unsummarized_messages(self, session_hash: str, conn=None) -> list:
+        """Use an ID cursor; do not jump over an unfinished turn."""
+        if conn is None:
+            with closing(sqlite3.connect(self.db_path)) as read_conn:
+                return self.get_unsummarized_messages(session_hash, read_conn)
+        conn.row_factory = sqlite3.Row
+        previous = conn.execute(
+            "SELECT period_end, last_message_id FROM conversation_summaries WHERE session_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            (session_hash,)
+        ).fetchone()
+        boundary = previous["last_message_id"] if previous else 0
+        if boundary is None:
+            # ponytail: legacy summaries only recorded seconds; retain their historical cutoff.
+            boundary = conn.execute("SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE session_hash = ? AND created_at <= ?", (session_hash, previous["period_end"])).fetchone()[0]
+        rows = conn.execute(
+            "SELECT cm.id, cm.role, cm.content, cm.created_at, ct.status AS turn_status FROM chat_messages cm LEFT JOIN chat_turns ct ON cm.turn_id = ct.turn_id WHERE cm.session_hash = ? AND cm.id > ? ORDER BY cm.id",
+            (session_hash, boundary)
+        ).fetchall()
+        messages = []
+        for row in rows:
+            if row["turn_status"] in ("active", "planned"):
+                break
+            if row["turn_status"] == "undone":
+                continue
+            messages.append({key: row[key] for key in ("id", "role", "content", "created_at")})
+        return messages
 
     # --- Cooldown-Based Summarization Methods ---
     
@@ -984,54 +1251,38 @@ class MemoryManager:
         """
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
-            cursor = conn.execute('''
-                SELECT cs.*, 
-                    (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_hash = cs.session_hash) as total_messages
-                FROM chat_sessions cs
-                WHERE cs.last_message_at IS NOT NULL
-                AND cs.last_message_at <= datetime('now', ? || ' minutes')
-                AND (
-                    cs.summarized = 0
-                    OR cs.last_message_at > (
-                        SELECT COALESCE(MAX(period_end), '1970-01-01') 
-                        FROM conversation_summaries 
-                        WHERE session_hash = cs.session_hash
-                    )
-                )
-            ''', (f'-{cooldown_minutes}',))
+            cursor = conn.execute("SELECT * FROM chat_sessions WHERE last_message_at IS NOT NULL AND last_message_at <= datetime('now', ? || ' minutes')", (f'-{cooldown_minutes}',))
             return [dict(row) for row in cursor.fetchall()]
 
-    def save_conversation_summary(self, user_id: int, session_hash: str, summary: str, 
-                                   message_count: int, period_start: str, period_end: str):
-        """Saves or updates a conversation summary for a specific session, keeping exactly one row."""
-        with sqlite3.connect(self.db_path) as conn:
-            # Check if summary already exists for this session
-            cursor = conn.execute(
-                "SELECT id, message_count, period_start FROM conversation_summaries WHERE session_hash = ?",
-                (session_hash,)
-            )
-            existing = cursor.fetchone()
-            
+    def save_conversation_summary(self, user_id: int, session_hash: str, summary: str,
+                                   message_count: int, period_start: str, period_end: str,
+                                   source_messages: list, expected_summary=None, title=None,
+                                   keep_recent: int = 10) -> bool:
+        """Commit the captured range and its archive atomically, rejecting stale results."""
+        if not isinstance(summary, str) or not summary.strip() or not source_messages:
+            raise ValueError("A valid summary and source messages are required")
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute("SELECT id, summary, message_count FROM conversation_summaries WHERE session_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1", (session_hash,)).fetchone()
+            if (existing[1] if existing else None) != expected_summary:
+                return False
+            pending = self.get_unsummarized_messages(session_hash, conn)
+            if pending[:len(source_messages)] != source_messages:
+                return False
+            last_id = source_messages[-1]["id"]
             if existing:
-                existing_id = existing[0]
-                new_msg_count = existing[1] + message_count
-                # Keep original period_start, update summary, message_count, and period_end
-                conn.execute('''
-                    UPDATE conversation_summaries 
-                    SET summary = ?, message_count = ?, period_end = ?, created_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                ''', (summary, new_msg_count, period_end, existing_id))
+                conn.execute("UPDATE conversation_summaries SET summary = ?, message_count = ?, period_end = ?, last_message_id = ?, created_at = CURRENT_TIMESTAMP WHERE id = ?", (summary.strip(), existing[2] + len(source_messages), period_end, last_id, existing[0]))
             else:
-                conn.execute('''
-                    INSERT INTO conversation_summaries (user_id, session_hash, summary, message_count, period_start, period_end)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ''', (user_id, session_hash, summary, message_count, period_start, period_end))
-                
-            conn.execute(
-                "UPDATE chat_sessions SET summarized = 1 WHERE session_hash = ?",
-                (session_hash,)
-            )
-            conn.commit()
+                conn.execute("INSERT INTO conversation_summaries (user_id, session_hash, summary, message_count, period_start, period_end, last_message_id) VALUES (?, ?, ?, ?, ?, ?, ?)", (user_id, session_hash, summary.strip(), len(source_messages), period_start, period_end, last_id))
+            conn.execute("UPDATE chat_sessions SET summarized = 1 WHERE session_hash = ?", (session_hash,))
+            if title:
+                conn.execute("UPDATE chat_sessions SET title = ?, auto_named = 1, updated_at = CURRENT_TIMESTAMP WHERE session_hash = ? AND COALESCE(manually_named, 0) = 0", (title, session_hash))
+            # Archive only the captured, committed range, keeping its latest messages visible.
+            cutoff = source_messages[-keep_recent]["id"] if len(source_messages) > keep_recent else source_messages[0]["id"]
+            conn.execute("UPDATE chat_messages SET archived = 1 WHERE session_hash = ? AND id < ? AND id <= ?", (session_hash, cutoff, last_id))
+            conn.execute('INSERT OR IGNORE INTO derived_memory_jobs(user_id,session_hash,last_message_id,source_messages) VALUES (?,?,?,?)',
+                         (user_id,session_hash,last_id,json.dumps(source_messages)))
+            return True
 
 
     def get_conversation_summaries(self, user_id: int, limit: int = 10) -> list:
@@ -1133,36 +1384,38 @@ class MemoryManager:
 
     # --- Individual Memory CRUD Methods ---
 
+    def _snapshot_memories(self, conn, user_id):
+        current = self.get_user_memories(user_id, conn)
+        conn.execute('INSERT INTO memory_snapshots(user_id,memories) VALUES (?,?)', (user_id,json.dumps(current)))
+
     def delete_memory(self, memory_id: int):
-        """Deletes a single memory item by its ID."""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("DELETE FROM user_memories WHERE id = ?", (memory_id,))
-            conn.commit()
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT user_id FROM user_memories WHERE id=?', (memory_id,)).fetchone()
+            if not row:
+                raise LookupError('Memory not found.')
+            self._snapshot_memories(conn,row[0])
+            conn.execute('DELETE FROM user_memories WHERE id=?', (memory_id,))
 
     def update_memory(self, memory_id: int, content: str, confidence: float = None):
-        """Updates the content (and optionally confidence) of a single memory item."""
-        with sqlite3.connect(self.db_path) as conn:
-            if confidence is not None:
-                conn.execute(
-                    "UPDATE user_memories SET content = ?, confidence = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (content, confidence, memory_id)
-                )
-            else:
-                conn.execute(
-                    "UPDATE user_memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (content, memory_id)
-                )
+        if not content.strip() or (confidence is not None and not 0 <= confidence <= 1):
+            raise ValueError('A memory needs text and confidence between zero and one.')
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT user_id FROM user_memories WHERE id=?', (memory_id,)).fetchone()
+            if not row:
+                raise LookupError('Memory not found.')
+            self._snapshot_memories(conn,row[0])
+            conn.execute("""UPDATE user_memories SET content=?,confidence=COALESCE(?,confidence),updated_at=CURRENT_TIMESTAMP,
+                         source_kind='owner',source_session_hash=NULL,source_message_ids='[]' WHERE id=?""", (content.strip(),confidence,memory_id))
+
     def add_single_memory(self, user_id: int, memory_type: str, content: str, confidence: float = 1.0) -> int:
-        """Adds a single memory item for a user and returns its ID."""
-        with sqlite3.connect(self.db_path) as conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO user_memories (user_id, memory_type, content, confidence, created_at, updated_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                """,
-                (user_id, memory_type, content, confidence)
-            )
-            conn.commit()
+        if memory_type not in ('stable','dynamic','pattern') or not content.strip() or not 0 <= confidence <= 1:
+            raise ValueError('Invalid memory category, content, or confidence.')
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            self._snapshot_memories(conn,user_id)
+            cursor = conn.execute("INSERT INTO user_memories(user_id,memory_type,content,confidence,source_kind) VALUES (?,?,?,?,'owner')", (user_id,memory_type,content.strip(),confidence))
             return cursor.lastrowid
 
     # --- Cognitive Profiling, Reflections & Goals Methods ---
@@ -1211,10 +1464,10 @@ class MemoryManager:
         
         # Probing questions
         final_probing = current.get("probing_questions", "[]")
-        if probing_questions:
+        if probing_questions is not None:
             try:
                 pq_list = json.loads(probing_questions) if isinstance(probing_questions, str) else probing_questions
-                if pq_list and isinstance(pq_list, list):
+                if isinstance(pq_list, list) and all(isinstance(item, str) for item in pq_list):
                     final_probing = json.dumps(pq_list)
             except Exception:
                 pass
@@ -1266,6 +1519,7 @@ class MemoryManager:
                 pass
                 
         merged_style = {
+            **current_style,
             "problem_solving_style": new_style.get("problem_solving_style") or current_style.get("problem_solving_style") or "practical",
             "motivation_profile": new_style.get("motivation_profile") or current_style.get("motivation_profile") or "goal-oriented"
         }
@@ -1373,6 +1627,24 @@ class MemoryManager:
             )
             return [dict(row) for row in cursor.fetchall()]
 
+    def save_background_reflection(self, user_id, session_hash, messages, profile, strategy, questions, insights):
+        """A source-checked, replay-safe reflection cannot overwrite a newer owner edit."""
+        verified = bool(messages) and all('id' in m and 'created_at' in m for m in messages)
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if verified and not self._messages_match(conn,session_hash,messages):
+                return False
+            source_id = messages[-1]['id'] if verified else None
+            if source_id and conn.execute('SELECT 1 FROM mentor_reflections WHERE user_id=? AND session_hash=? AND source_message_id=?', (user_id,session_hash,source_id)).fetchone():
+                return True
+            current = conn.execute('SELECT coaching_strategy,probing_questions FROM user_cognitive_profile WHERE user_id=?', (user_id,)).fetchone()
+            if not current or tuple(current) != (profile.get('coaching_strategy',''),profile.get('probing_questions','[]')):
+                return False
+            conn.execute('UPDATE user_cognitive_profile SET coaching_strategy=?,probing_questions=?,last_updated=CURRENT_TIMESTAMP WHERE user_id=?', (strategy,questions,user_id))
+            conn.execute('''INSERT INTO mentor_reflections(user_id,session_hash,key_insights,mindset_analysis,coaching_playbook,source_message_id)
+                VALUES (?,?,?,?,?,?)''', (user_id,session_hash,insights,profile.get('mindset',''),strategy,source_id))
+            return True
+
     def get_user_goals(self, user_id: int) -> list:
         """Retrieves all goals for the user, ordered by creation time."""
         with sqlite3.connect(self.db_path) as conn:
@@ -1385,7 +1657,11 @@ class MemoryManager:
 
     def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]", timeline: str = "short-term") -> int:
         """Adds a new goal and returns its auto-incremented ID, checking for duplicates first."""
-        with sqlite3.connect(self.db_path) as conn:
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("A goal needs a title.")
+        title = title.strip()
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             # Check for existing goal with similar title
             cursor = conn.execute(
                 "SELECT id FROM user_goals WHERE user_id = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?))",
@@ -1664,18 +1940,19 @@ class MemoryManager:
     def create_mentor_directive(self, user_id: int, directive: str, assigned_date: str = None) -> Optional[dict]:
         """Creates a new directive assigned by the Mentor."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            from app.utils.tz import today_ist
+            assigned_date = assigned_date or today_ist().isoformat()
+            with closing(sqlite3.connect(self.db_path)) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.row_factory = sqlite3.Row
+                existing = conn.execute("SELECT * FROM mentor_directives WHERE user_id = ? AND LOWER(TRIM(directive)) = LOWER(TRIM(?)) AND assigned_date = ?", (user_id, directive, assigned_date)).fetchone()
+                if existing:
+                    return dict(existing)
                 cursor = conn.cursor()
-                if assigned_date:
-                    cursor.execute(
-                        "INSERT INTO mentor_directives (user_id, directive, status, assigned_date) VALUES (?, ?, 'assigned', ?)",
-                        (user_id, directive, assigned_date)
-                    )
-                else:
-                    cursor.execute(
-                        "INSERT INTO mentor_directives (user_id, directive, status) VALUES (?, ?, 'assigned')",
-                        (user_id, directive)
-                    )
+                cursor.execute(
+                    "INSERT INTO mentor_directives (user_id, directive, status, assigned_date) VALUES (?, ?, 'assigned', ?)",
+                    (user_id, directive, assigned_date)
+                )
                 conn.commit()
                 directive_id = cursor.lastrowid
                 return {
@@ -1683,7 +1960,7 @@ class MemoryManager:
                     "user_id": user_id,
                     "directive": directive,
                     "status": "assigned",
-                    "assigned_date": assigned_date or datetime.now().strftime("%Y-%m-%d")
+                    "assigned_date": assigned_date
                 }
         except Exception as e:
             logger.error(f"Error creating mentor directive for user {user_id}: {e}")

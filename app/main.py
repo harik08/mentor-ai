@@ -1,13 +1,14 @@
-from fastapi import FastAPI, HTTPException, status, UploadFile, File
+from fastapi import FastAPI, HTTPException, status, UploadFile, File, Query, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from contextlib import asynccontextmanager
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, field_validator
+from typing import Optional, List, Dict, Any, Literal
 import uuid
 import json
 import re
 import asyncio
+from time import perf_counter
 from datetime import datetime
 
 from app.utils.logger import get_logger
@@ -23,7 +24,7 @@ from app.scheduler.accountability_scheduler import start_accountability_schedule
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
-from app.services.cognitive_analyzer import CognitiveAnalyzer
+from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions
 from app.services.groq_service import groq_service
 from app.config.settings import settings
 from app.routers.task_router import task_router
@@ -33,6 +34,10 @@ from app.routers.life_audit_router import router as life_audit_router
 from app.routers.tracker_router import router as tracker_router
 from app.routers.checkin_router import router as checkin_router
 from app.scheduler.checkin_scheduler import start_checkin_scheduler
+from app.scheduler.vector_index_scheduler import start_vector_index_scheduler
+from app.utils.stream_events import stream_event
+from app.services.auth_service import require_owner, router as auth_router
+from app.routers.goal_review_router import router as goal_review_router
 
 logger = get_logger(__name__)
 
@@ -73,6 +78,8 @@ async def lifespan(app: FastAPI):
     checkin_task = start_checkin_scheduler(memory_manager)
     logger.info("Background daily check-in scheduler started.")
     
+    vector_index_task = start_vector_index_scheduler(memory_manager, vector_memory)
+
     yield  # The app is running
     
     # Shutdown actions
@@ -86,13 +93,18 @@ async def lifespan(app: FastAPI):
     proactive_intervention_task.cancel()
     accountability_task.cancel()
     checkin_task.cancel()
+    vector_index_task.cancel()
+    await asyncio.gather(summarization_task, consolidation_task, task_scheduler_task, routine_scheduler_task,
+                         proactive_intervention_task, accountability_task, checkin_task, vector_index_task,
+                         return_exceptions=True)
     logger.info("Background schedulers stopped.")
 
 # Initialize FastAPI app with the lifespan context manager
 app = FastAPI(
     title="AI Mentor Backend",
     description="REST Backend system for the personal AI mentor React Web Chat",
-    lifespan=lifespan
+    lifespan=lifespan, dependencies=[Depends(require_owner)],
+    docs_url=None, redoc_url=None, openapi_url=None
 )
 
 allowed_origins = [
@@ -115,12 +127,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware('http')
+async def private_response_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store, no-transform'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
 app.include_router(task_router)
 app.include_router(routine_router)
 app.include_router(mentor_authority_router)
 app.include_router(life_audit_router)
 app.include_router(tracker_router)
 app.include_router(checkin_router)
+app.include_router(auth_router)
+app.include_router(goal_review_router)
 
 
 # --- Request/Response Schemas ---
@@ -137,17 +160,33 @@ class SwitchSessionRequest(BaseModel):
     session_hash: str
 
 class ChatStreamRequest(BaseModel):
+    event_stream: bool = False
+    retry: bool = False
+    turn_id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=128)
     user_id: int = 12345
     session_hash: str
-    message: str = Field(..., max_length=8000)
+    message: str = Field(..., min_length=1, max_length=64000)
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
     web_search: Optional[bool] = False
     deep_search: Optional[bool] = False
 
+    @field_validator('chat_history')
+    @classmethod
+    def validate_temporary_history(cls, history):
+        if history is None:
+            return history
+        if len(history) > 100 or sum(len(item.get('content', '')) for item in history) > 128000:
+            raise ValueError('Temporary history is too large. Start a new temporary chat.')
+        if any(item.get('role') not in ('user', 'assistant', 'ai') or 'content' not in item for item in history):
+            raise ValueError('History must contain user or assistant messages with content.')
+        return history
+
 class ResearchExecuteRequest(BaseModel):
+    event_stream: bool = False
+    turn_id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=128)
     user_id: int = 12345
     session_hash: str
-    query: str
+    query: str = Field(min_length=1, max_length=64000)
     plan: Dict[str, Any]
 
 class FeedbackRequest(BaseModel):
@@ -159,13 +198,13 @@ class FeedbackRequest(BaseModel):
 
 class MemoryCreateRequest(BaseModel):
     user_id: int = 12345
-    category: str = "stable"
-    content: str
-    confidence: Optional[float] = 1.0
+    category: Literal['stable', 'dynamic', 'pattern'] = 'stable'
+    content: str = Field(min_length=1, max_length=16000)
+    confidence: Optional[float] = Field(default=1.0, ge=0, le=1)
 
 class MemoryUpdateRequest(BaseModel):
-    content: str
-    confidence: Optional[float] = None
+    content: str = Field(min_length=1, max_length=16000)
+    confidence: Optional[float] = Field(default=None, ge=0, le=1)
 
 class MetaUpdateRequest(BaseModel):
     meta_prompt: str
@@ -176,6 +215,7 @@ class GoalCreateRequest(BaseModel):
     category: str
     due_date: Optional[str] = ""
     checklist: Optional[List[Dict[str, Any]]] = None
+    timeline: str = "short-term"
 
 class GoalUpdateRequest(BaseModel):
     title: Optional[str] = None
@@ -207,7 +247,7 @@ async def get_sessions(user_id: int = 12345):
         return {"sessions": sessions}
     except Exception as e:
         logger.error(f"Error fetching sessions: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/sessions")
 async def create_session(req: SessionCreateRequest):
@@ -224,7 +264,7 @@ async def create_session(req: SessionCreateRequest):
         return {"status": "ok", "session": new_session}
     except Exception as e:
         logger.error(f"Error creating session: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/sessions/switch")
 async def switch_session(req: SwitchSessionRequest):
@@ -239,20 +279,22 @@ async def switch_session(req: SwitchSessionRequest):
         return {"status": "ok", "current_session": session}
     except Exception as e:
         logger.error(f"Error switching session: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.get("/api/sessions/{session_hash}/history")
-async def get_history(session_hash: str):
+async def get_history(session_hash: str, before_id: Optional[int] = Query(default=None, gt=0), limit: int = Query(default=100, ge=1, le=200)):
     """Retrieves conversation history for a specific session."""
     try:
         if session_hash == "temporary":
-            return {"history": []}
+            return {"history": [], "has_more": False, "next_before_id": None}
             
-        history = memory_manager.get_session_history(session_hash, limit=100)
-        return {"history": history}
+        history = memory_manager.get_session_history(session_hash, limit=limit + 1, include_archived=True, before_id=before_id)
+        has_more = len(history) > limit
+        history = history[-limit:]
+        return {"history": history, "has_more": has_more, "next_before_id": history[0]["id"] if has_more else None}
     except Exception as e:
         logger.error(f"Error fetching history: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/sessions/{session_hash}/rename")
 async def rename_session(session_hash: str, req: SessionRenameRequest):
@@ -271,7 +313,7 @@ async def rename_session(session_hash: str, req: SessionRenameRequest):
         return {"status": "ok", "title": new_title}
     except Exception as e:
         logger.error(f"Error renaming session {session_hash}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.get("/api/profile/focus")
 async def get_focus_profile(user_id: int = 12345):
@@ -281,26 +323,32 @@ async def get_focus_profile(user_id: int = 12345):
         return {"status": "ok", "profile": profile}
     except Exception as e:
         logger.error(f"Error fetching focus profile for user {user_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.delete("/api/sessions/{session_hash}")
 async def delete_session(session_hash: str):
     """Deletes the chat session, SQLite history, summaries, and ChromaDB vector memories."""
     try:
-        # 1. Delete vectors from ChromaDB
-        vector_memory.delete_session_interactions(session_hash)
-        
-        # 2. Delete entries from SQLite database
-        memory_manager.delete_session(session_hash)
+        if session_hash.startswith('main_chat_'):
+            raise HTTPException(409, 'The main chat cannot be deleted.')
+        active = _active_streams.pop(session_hash, None)
+        if active:
+            active[1].cancel()
+        # SQLite is authoritative: late index writes/retrieval cannot revive a deleted session.
+        await asyncio.to_thread(memory_manager.delete_session, session_hash)
+        await asyncio.to_thread(vector_memory.delete_session_interactions, session_hash)
         
         return {"status": "ok", "deleted_session": session_hash}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error deleting session {session_hash}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 class MessageStatusUpdateRequest(BaseModel):
     session_hash: Optional[str] = None
     message_id: Optional[int] = None
+    turn_id: Optional[str] = None
     message_index: Optional[int] = None
     task_status: Optional[str] = None
     action_bridge_status: Optional[str] = None
@@ -322,6 +370,10 @@ async def update_message_status(req: MessageStatusUpdateRequest):
             updated = memory_manager.update_message_status(
                 req.message_id, req.task_status, req.action_bridge_status
             )
+        elif req.session_hash and req.turn_id:
+            updated = memory_manager.update_message_status_by_turn(
+                req.session_hash, req.turn_id, req.task_status, req.action_bridge_status
+            )
         elif req.session_hash and req.message_index is not None:
             updated = memory_manager.update_message_status_by_index(
                 req.session_hash, req.message_index, req.task_status, req.action_bridge_status
@@ -334,40 +386,84 @@ async def update_message_status(req: MessageStatusUpdateRequest):
         raise
     except Exception as e:
         logger.error(f"Error updating message status: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 
-_active_streams: set[str] = set()
+# ponytail: one API worker owns live tasks; shared cancellation is needed for multiple workers.
+_active_streams: dict[str, tuple[str, asyncio.Task]] = {}
+
+
+def _claim_stream(session_hash: str, turn_id: str):
+    if session_hash in _active_streams:
+        raise HTTPException(status_code=409, detail="A response is already generating for this session.")
+    _active_streams[session_hash] = (turn_id, asyncio.current_task())
+
+
+def _release_stream(session_hash: str, turn_id: str):
+    if _active_streams.get(session_hash, (None,))[0] == turn_id:
+        _active_streams.pop(session_hash, None)
+
+
+class UndoTurnRequest(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=128)
+
+
+@app.post("/api/sessions/{session_hash}/revert")
+async def undo_turn(session_hash: str, req: UndoTurnRequest):
+    try:
+        await asyncio.to_thread(memory_manager.undo_chat_turn, session_hash, req.turn_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    active = _active_streams.get(session_hash)
+    if active and active[0] == req.turn_id:
+        active[1].cancel()
+        _release_stream(session_hash, req.turn_id)
+    await asyncio.to_thread(vector_memory.delete_turn_interactions, req.turn_id)
+    return {"status": "undone", "turn_id": req.turn_id}
 
 
 @app.post("/api/chat/stream")
 async def chat_stream(req: ChatStreamRequest):
-    """Handles an incoming chat message, processes memories/monologue, and streams the reply."""
-    if req.session_hash in _active_streams and req.session_hash != "temporary":
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="A response is already generating for this session.")
+    started = perf_counter()
+    try:
+        async with asyncio.timeout(None if req.deep_search else settings.CHAT_STARTUP_TIMEOUT_SECONDS):
+            return await _prepare_chat_stream(req, started)
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="The mentor did not start replying within 30 seconds. Please retry.") from None
 
-    _active_streams.add(req.session_hash)
+
+async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
+    """Handles an incoming chat message, processes memories/monologue, and streams the reply."""
+    _claim_stream(req.session_hash, req.turn_id)
     try:
         is_temporary = req.session_hash == "temporary"
+        if not await asyncio.to_thread(memory_manager.start_chat_turn, req.session_hash, req.turn_id, retry_message=req.message if req.retry else None):
+            raise HTTPException(status_code=409, detail="This turn was already started or undone.")
         
+        from app.accountability import store as accountability_store
+        previous_interaction_at = None if is_temporary else await asyncio.to_thread(accountability_store.get_last_user_message_at, req.user_id, db_path=memory_manager.db_path, exclude_turn_id=req.turn_id)
+
         # 1. Save user message to database (if not temporary)
         if not is_temporary:
-            await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "user", req.message)
-            await asyncio.to_thread(memory_manager.increment_interaction, req.user_id)
-        
-        # 2. Retrieve structured memories (profile style/adaptive notes)
-        memory_context = await asyncio.to_thread(format_memories_for_prompt, req.user_id, memory_manager)
+            await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "user", req.message, turn_id=req.turn_id)
+            if not req.retry:
+                await asyncio.to_thread(memory_manager.increment_interaction, req.user_id)
         
         # INTERCEPT: If Deep Search is enabled, generate a Research Plan instead of normal chat
         if req.deep_search:
             from app.services.research_service import generate_research_plan
             plan = await generate_research_plan(req.message)
+            if not await asyncio.to_thread(memory_manager.finish_chat_turn, req.session_hash, req.turn_id, planned=True):
+                raise HTTPException(status_code=409, detail="This turn was undone.")
             async def plan_generator():
+                if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
+                    return
+                _active_streams[req.session_hash] = (req.turn_id, asyncio.current_task())
                 try:
-                    yield f"[RESEARCH_PLAN] {json.dumps(plan)}\n"
+                    yield stream_event(req.event_stream, 'plan', plan)
                 finally:
-                    _active_streams.discard(req.session_hash)
+                    _release_stream(req.session_hash, req.turn_id)
             return StreamingResponse(
                 plan_generator(),
                 media_type="text/event-stream",
@@ -375,14 +471,16 @@ async def chat_stream(req: ChatStreamRequest):
                     "Cache-Control": "no-cache, no-transform",
                     "Connection": "keep-alive",
                     "Content-Encoding": "identity",
-                    "X-Accel-Buffering": "no"
+                    "X-Accel-Buffering": "no", "X-Mentor-Stream": "events" if req.event_stream else "legacy"
                 }
             )
         
-        # 3. Retrieve Semantic Vector Memories (skip for temporary to isolate it)
+        # 2. Retrieve structured memories (profile style/adaptive notes)
+        memory_context = await asyncio.to_thread(
+            format_memories_for_prompt, req.user_id, memory_manager, include_identity=False
+        )
+        
         semantic_history = ""
-        if not is_temporary:
-            semantic_history = await asyncio.to_thread(vector_memory.retrieve_relevant_context, req.user_id, req.message)
         
         # 4. Fetch per-chat history (token-aware selection for persistent chats)
         if is_temporary:
@@ -392,11 +490,26 @@ async def chat_stream(req: ChatStreamRequest):
                 memory_manager.select_history,
                 req.session_hash,
                 token_budget=getattr(settings, "HISTORY_TOKEN_BUDGET", 6000),
-                min_turns=getattr(settings, "HISTORY_MIN_TURNS", 8)
+                exclude_turn_id=req.turn_id
             )
+            recent_ids = [message['id'] for message in chat_history]
             # Avoid sending the current message twice in LLM history
             if chat_history and chat_history[-1].get("role") == "user" and chat_history[-1].get("content") == req.message:
                 chat_history = chat_history[:-1]
+
+        async def load_related_context():
+            if is_temporary:
+                return ""
+            context = await asyncio.to_thread(memory_manager.get_relevant_history, req.user_id, req.message, recent_ids)
+            if not context:
+                context = await asyncio.to_thread(vector_memory.retrieve_relevant_context, req.user_id, req.message, exclude_ids=recent_ids, db_path=memory_manager.db_path)
+            return context
+
+        async def load_web_context():
+            if not req.web_search:
+                return ""
+            from app.services.search_service import perform_web_search
+            return await perform_web_search(req.message)
 
         # 4.5 Accountability State Packet & Temporal Summary
         state_packet = ""
@@ -408,28 +521,22 @@ async def chat_stream(req: ChatStreamRequest):
                 from app.accountability import store
                 from app.utils.temporal_context import get_temporal_summary
                 
-                acc_state = compute_state(req.user_id)
-                state_packet = build_state_packet(req.user_id, acc_state, max_tokens=getattr(settings, "STATE_PACKET_TOKEN_BUDGET", 450))
+                acc_state = await asyncio.to_thread(compute_state, req.user_id, db_path=memory_manager.db_path, previous_interaction_at=previous_interaction_at or '')
+                state_packet = await asyncio.to_thread(build_state_packet, req.user_id, acc_state, max_tokens=settings.STATE_PACKET_TOKEN_BUDGET, query=req.message)
                 
-                last_msg_time = store.get_last_user_message_at(req.user_id)
-                temporal_summary = get_temporal_summary(req.user_id, last_message_time=last_msg_time)
+                temporal_summary = await asyncio.to_thread(get_temporal_summary, req.user_id, last_message_time=previous_interaction_at, db_path=memory_manager.db_path)
             except Exception as acc_err:
                 logger.error(f"Failed to build accountability state packet: {acc_err}")
 
-        # 5. Cognitive Analysis
-        cognitive_state = await CognitiveAnalyzer.analyze_state(req.message, chat_history)
-        logger.info(f"Cognitive monologue completed: {cognitive_state.get('internal_thought', '')}")
-        
-        # 5.5 Optional Web Search Grounding
-        web_search_context = ""
-        if req.web_search:
-            try:
-                from app.services.search_service import perform_web_search
-                web_search_context = await perform_web_search(req.message)
-            except Exception as search_err:
-                logger.error(f"Failed to perform web search: {search_err}")
-                
-        # 5.6 Proactive & Auto-Execution Task and Directive Extraction
+        # Keep analysis on every answer, but overlap independent retrieval and search.
+        cognitive_state, semantic_history, web_search_context = await asyncio.gather(
+            CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary),
+            load_related_context(), load_web_context()
+        )
+        logger.info("Analysis and related context prepared")
+
+        # Validate proposals independently of the analyzer's self-reported intent/results.
+        prepare_actions(cognitive_state, req.message)
         extracted_task = cognitive_state.get("extracted_task")
         extracted_directive = cognitive_state.get("extracted_directive")
         suggested_bridge = cognitive_state.get("suggested_action_bridge")
@@ -437,30 +544,37 @@ async def chat_stream(req: ChatStreamRequest):
         if extracted_directive and not is_temporary:
             directive_text = extracted_directive.get("directive")
             if directive_text:
-                logger.info(f"Mentor assigned directive: {directive_text}")
-                memory_manager.create_mentor_directive(req.user_id, directive_text)
+                directive = memory_manager.create_mentor_directive(req.user_id, directive_text)
+                extracted_directive["auto_executed"] = bool(directive and directive.get("id", 0) > 0)
+                if not extracted_directive["auto_executed"]:
+                    extracted_directive["execution_error"] = "The rule could not be saved."
                 
         if extracted_task and not is_temporary:
-            logger.info(f"Task extracted: {extracted_task.get('title')}, auto_execute: {extracted_task.get('auto_execute')}")
+            logger.info('Reminder proposed; explicit execution=%s', extracted_task.get('auto_execute'))
             if extracted_task.get("auto_execute"):
                 try:
                     from app.services.task_service import TaskService
-                    task_svc = TaskService()
-                    t_id = task_svc.create_task(
+                    task_svc = TaskService(memory_manager.db_path)
+                    saved_task = task_svc.create_reminder(
                         user_id=req.user_id,
                         title=extracted_task.get("title", "Reminder"),
                         schedule_time=extracted_task.get("schedule_time", ""),
                         description=extracted_task.get("description", ""),
-                        cron_expression=extracted_task.get("cron_expression", "")
+                        cron_expression=extracted_task.get("cron_expression", ""),
+                        action_key=f"turn:{req.turn_id}:task"
                     )
-                    extracted_task["task_id"] = t_id
+                    t_id = saved_task.get('task_id', saved_task.get('commitment_id'))
+                    if not isinstance(t_id, int) or t_id <= 0:
+                        raise RuntimeError("Reminder write returned no valid ID")
+                    extracted_task.update(saved_task)
                     extracted_task["auto_executed"] = True
                     logger.info(f"Auto-created scheduled task ID: {t_id}")
                 except Exception as task_err:
                     logger.error(f"Failed to auto-execute task creation: {task_err}")
+                    extracted_task["execution_error"] = str(task_err) if isinstance(task_err, ValueError) else "The reminder could not be saved. Try approving it again."
 
         if suggested_bridge and not is_temporary:
-            logger.info(f"Action bridge extracted: {suggested_bridge.get('suggested_goal_title')}, auto_execute: {suggested_bridge.get('auto_execute')}")
+            logger.info('Goal proposed; explicit execution=%s', suggested_bridge.get('auto_execute'))
             if suggested_bridge.get("auto_execute"):
                 try:
                     g_id = memory_manager.add_user_goal(
@@ -470,11 +584,15 @@ async def chat_stream(req: ChatStreamRequest):
                         progress=0.0,
                         timeline=suggested_bridge.get("timeline", "short-term")
                     )
+                    if not isinstance(g_id, int) or g_id <= 0:
+                        raise RuntimeError("Goal write returned no valid ID")
                     suggested_bridge["goal_id"] = g_id
                     suggested_bridge["auto_executed"] = True
+                    suggested_bridge["status"] = "added"
                     logger.info(f"Auto-created goal ID: {g_id}")
                 except Exception as goal_err:
                     logger.error(f"Failed to auto-execute goal creation: {goal_err}")
+                    suggested_bridge["execution_error"] = "The goal could not be saved. Try approving it again."
         
         # 6. Generate system prompt
         routine_instruction = ""
@@ -485,7 +603,7 @@ async def chat_stream(req: ChatStreamRequest):
                 if routine and routine.get("is_enabled", 1) == 1:
                     routine_instruction = routine.get("system_instruction", "")
 
-        full_prompt = generate_dynamic_prompt(
+        full_prompt = await asyncio.to_thread(generate_dynamic_prompt,
             user_id=req.user_id,
             memory_manager=memory_manager,
             memory_context=memory_context,
@@ -496,7 +614,7 @@ async def chat_stream(req: ChatStreamRequest):
             web_search_context=web_search_context,
             routine_instruction=routine_instruction,
             state_packet=state_packet,
-            temporal_context=temporal_summary
+            temporal_context=temporal_summary, previous_interaction_at=previous_interaction_at
         )
 
         # 6.5 Token Attribution Logging (§9 guardrail 3)
@@ -520,89 +638,104 @@ async def chat_stream(req: ChatStreamRequest):
         except Exception as tok_log_err:
             logger.debug(f"Token logging error: {tok_log_err}")
         
+        logger.info("Chat preparation_ms=%.0f", (perf_counter() - request_started) * 1000)
+
         async def event_generator():
+            if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
+                return
+            _active_streams[req.session_hash] = (req.turn_id, asyncio.current_task())
             try:
                 accumulated_response = []
                 
-                # Stream the real cognitive monologue / internal thought
-                internal_thought = cognitive_state.get("internal_thought", "Analyzing context...")
-                yield f"[THOUGHT] {internal_thought}\n"
+                # Send a status label; the model's private analysis stays internal.
+                yield stream_event(req.event_stream, 'thought', 'Preparing your reply…')
                     
                 # Send the task proposal if exists
                 if extracted_task and not is_temporary:
-                    yield f"[TASK_PROPOSAL] {json.dumps(extracted_task)}\n"
+                    yield stream_event(req.event_stream, 'task', extracted_task)
                     
                 # Send the action bridge proposal if exists
                 if suggested_bridge and not is_temporary:
-                    yield f"[ACTION_BRIDGE] {json.dumps(suggested_bridge)}\n"
+                    yield stream_event(req.event_stream, 'action', suggested_bridge)
                     
-                yield "[CONTENT] "
+                yield stream_event(req.event_stream, 'ready')
                     
                 try:
                     response_models = [m.strip() for m in settings.RESPONSE_FALLBACK_MODELS.split(",") if m.strip()]
                     # Stream the content chunks
-                    async for chunk in llm_router.get_response_stream(
-                        user_message=req.message,
-                        system_prompt=full_prompt,
-                        chat_history=chat_history,
-                        override_models=response_models
-                    ):
-                        accumulated_response.append(chunk)
-                        yield chunk
+                    remaining = settings.CHAT_STARTUP_TIMEOUT_SECONDS - (perf_counter() - request_started)
+                    if remaining <= 0:
+                        raise TimeoutError()
+                    async with asyncio.timeout(remaining) as startup:
+                        first_content = False
+                        async for chunk in llm_router.get_response_stream(
+                            user_message=req.message,
+                            system_prompt=full_prompt,
+                            chat_history=chat_history,
+                            override_models=response_models
+                        ):
+                            if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
+                                return
+                            if chunk and chunk.strip() and not first_content:
+                                startup.reschedule(None)
+                                first_content = True
+                                logger.info("Chat first_content_ms=%.0f", (perf_counter() - request_started) * 1000)
+                            accumulated_response.append(chunk)
+                            yield stream_event(req.event_stream, 'token', chunk)
+                        if not first_content:
+                            raise RuntimeError("The model returned no answer text")
+                except TimeoutError:
+                    if ''.join(accumulated_response).strip():
+                        yield stream_event(req.event_stream, 'error', {"code": "stream_failed", "message": "The reply was interrupted and has not been saved. Please retry."})
+                        return
+                    else:
+                        yield stream_event(req.event_stream, 'error', {"code": "startup_timeout", "message": "The mentor did not start replying within 30 seconds. Please retry."})
+                        return
                 except Exception as stream_err:
-                    logger.error(f"Streaming error occurred: {stream_err}")
-                    yield " [AI Mentor Connection Error]"
+                    logger.error("Streaming failed: %s", type(stream_err).__name__)
+                    if not ''.join(accumulated_response).strip():
+                        yield stream_event(req.event_stream, 'error', {"code": "startup_failed", "message": "The mentor could not start a reply. Please retry."})
+                        return
+                    yield stream_event(req.event_stream, 'error', {"code": "stream_failed", "message": "The reply was interrupted and has not been saved. Please retry."})
+                    return
                 
                 # Save the final compiled AI response with metadata (skip for temporary)
                 full_reply = "".join(accumulated_response)
                 if full_reply and not is_temporary:
                     try:
-                        # Propose-only confirmation parser (P10 / Q5)
+                        # Legacy model tags are text, never authority to update saved items.
                         clean_reply = full_reply
                         final_action_bridge = suggested_bridge
                         confirm_matches = re.findall(r'\[CONFIRM_DONE\](.*?)\[/CONFIRM_DONE\]', full_reply, re.DOTALL)
                         if confirm_matches:
-                            for cm in confirm_matches:
-                                try:
-                                    cm_data = json.loads(cm)
-                                    final_action_bridge = {"type": "confirm_done", "data": cm_data, "status": "pending"}
-                                except Exception:
-                                    pass
                             clean_reply = re.sub(r'\s*\[CONFIRM_DONE\].*?\[/CONFIRM_DONE\]\s*', ' ', full_reply, flags=re.DOTALL).strip()
 
 
                         task_prop_json = json.dumps(extracted_task) if extracted_task else None
-                        task_stat = ("scheduled" if (extracted_task and extracted_task.get("auto_execute")) else "pending") if extracted_task else None
+                        task_stat = ("scheduled" if extracted_task.get("auto_executed") else "pending") if extracted_task else None
                         action_br_json = json.dumps(final_action_bridge) if final_action_bridge else None
                         
-                        await asyncio.to_thread(
-                            memory_manager.add_chat_message,
-                            req.session_hash, "ai", clean_reply,
-                            task_proposal=task_prop_json,
-                            task_status=task_stat,
-                            action_bridge=action_br_json
+                        saved = await asyncio.to_thread(
+                            memory_manager.complete_chat_turn,
+                            req.session_hash, req.turn_id, req.user_id, clean_reply,
+                            task_proposal=task_prop_json, task_status=task_stat, action_bridge=action_br_json
                         )
-                        await asyncio.to_thread(
-                            vector_memory.add_interaction,
-                            req.user_id, req.message, clean_reply, session_hash=req.session_hash
-                        )
-                        logger.info(f"Successfully saved AI response with metadata for session {req.session_hash}")
-                        
-                        # Proactively check and run summarization in the background
-                        try:
-                            from app.scheduler.summarization_scheduler import check_and_summarize_active_session
-                            asyncio.create_task(
-                                check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager)
-                            )
-                        except Exception as bg_err:
-                            logger.error(f"Failed to start background active-session summarization task: {bg_err}")
-                    except Exception as save_err:
-                        logger.error(f"Error saving chat reply: {save_err}")
-                
-                # Emit stream completion sentinel
-                yield "\n[STREAM_END]\n"
+                        if not saved:
+                            return
+                        logger.info("Reply saved; derived indexing queued for turn %s", req.turn_id)
+                    except Exception:
+                        logger.exception("Reply persistence failed")
+                        yield stream_event(req.event_stream, 'error', {"code": "persistence_failed", "message": "The reply could not be saved. Please copy it or retry before leaving this chat."})
+                        return
+                elif not await asyncio.to_thread(memory_manager.finish_chat_turn, req.session_hash, req.turn_id):
+                    return
+                yield stream_event(req.event_stream, 'done')
+                if full_reply and not is_temporary:
+                    from app.scheduler.summarization_scheduler import check_and_summarize_active_session
+                    asyncio.create_task(check_and_summarize_active_session(req.user_id, req.session_hash, memory_manager))
             finally:
-                _active_streams.discard(req.session_hash)
+                logger.info("Chat stream_closed_ms=%.0f", (perf_counter() - request_started) * 1000)
+                _release_stream(req.session_hash, req.turn_id)
                     
         return StreamingResponse(
             event_generator(),
@@ -611,14 +744,17 @@ async def chat_stream(req: ChatStreamRequest):
                 "Cache-Control": "no-cache, no-transform",
                 "Connection": "keep-alive",
                 "Content-Encoding": "identity",
-                "X-Accel-Buffering": "no"
+                "X-Accel-Buffering": "no", "X-Mentor-Stream": "events" if req.event_stream else "legacy"
             }
         )
         
+    except (HTTPException, asyncio.CancelledError):
+        _release_stream(req.session_hash, req.turn_id)
+        raise
     except Exception as e:
-        _active_streams.discard(req.session_hash)
+        _release_stream(req.session_hash, req.turn_id)
         logger.error(f"Error starting chat stream: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 # --- Deep Research Execution Endpoint ---
@@ -626,40 +762,47 @@ async def chat_stream(req: ChatStreamRequest):
 @app.post("/api/chat/research_execute")
 async def execute_deep_research(req: ResearchExecuteRequest):
     """Executes a previously approved deep research plan and streams the synthesized result."""
+    _claim_stream(req.session_hash, req.turn_id)
     try:
         from app.services.research_service import execute_research_stream
+        prior_status = await asyncio.to_thread(memory_manager.get_chat_turn_status, req.session_hash, req.turn_id)
+        if not await asyncio.to_thread(memory_manager.start_chat_turn, req.session_hash, req.turn_id, resume=True):
+            raise HTTPException(status_code=409, detail="This research turn was already started or undone.")
+        if prior_status is None and req.session_hash != "temporary":
+            await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "user", req.query, turn_id=req.turn_id)
         
         async def research_generator():
-            accumulated_response = []
-            yield "[THOUGHT] Executing deep research plan...\n"
-            yield "[CONTENT] "
-            
+            if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
+                return
+            _active_streams[req.session_hash] = (req.turn_id, asyncio.current_task())
             try:
-                async for chunk in execute_research_stream(req.query, req.plan):
-                    accumulated_response.append(chunk)
-                    yield chunk
-            except Exception as stream_err:
-                logger.error(f"Deep Research stream error: {stream_err}")
-                yield "\n[Error executing research. Please try again later.]"
-                
-            full_reply = "".join(accumulated_response)
-            if full_reply and req.session_hash != "temporary":
+                accumulated_response = []
+                yield stream_event(req.event_stream, 'thought', 'Executing deep research plan…')
+                yield stream_event(req.event_stream, 'ready')
                 try:
-                    await asyncio.to_thread(
-                        memory_manager.add_chat_message,
-                        req.session_hash, "ai", full_reply,
-                        task_proposal=None,
-                        task_status=None,
-                        action_bridge=None
-                    )
-                    await asyncio.to_thread(
-                        vector_memory.add_interaction,
-                        req.user_id, req.query, full_reply, session_hash=req.session_hash
-                    )
-                except Exception as save_err:
-                    logger.error(f"Error saving research response: {save_err}")
-
-            yield "\n[STREAM_END]\n"
+                    async for chunk in execute_research_stream(req.query, req.plan):
+                        if _active_streams.get(req.session_hash, (None,))[0] != req.turn_id:
+                            return
+                        accumulated_response.append(chunk)
+                        yield stream_event(req.event_stream, 'token', chunk)
+                except Exception as stream_err:
+                    logger.error("Research failed: %s", type(stream_err).__name__)
+                    yield stream_event(req.event_stream, 'error', {"code": "stream_failed", "message": "Research was interrupted and has not been saved. Please retry."})
+                    return
+                full_reply = "".join(accumulated_response)
+                if full_reply and req.session_hash != "temporary":
+                    try:
+                        saved = await asyncio.to_thread(memory_manager.complete_chat_turn, req.session_hash, req.turn_id, req.user_id, full_reply)
+                    except Exception:
+                        logger.exception("Research reply persistence failed")
+                        yield stream_event(req.event_stream, 'error', {"code": "persistence_failed", "message": "The research reply could not be saved. Please copy it before leaving this chat."})
+                        return
+                else:
+                    saved = await asyncio.to_thread(memory_manager.finish_chat_turn, req.session_hash, req.turn_id)
+                if saved:
+                    yield stream_event(req.event_stream, 'done')
+            finally:
+                _release_stream(req.session_hash, req.turn_id)
 
         return StreamingResponse(
             research_generator(),
@@ -668,12 +811,16 @@ async def execute_deep_research(req: ResearchExecuteRequest):
                 "Cache-Control": "no-cache, no-transform",
                 "Connection": "keep-alive",
                 "Content-Encoding": "identity",
-                "X-Accel-Buffering": "no"
+                "X-Accel-Buffering": "no", "X-Mentor-Stream": "events" if req.event_stream else "legacy"
             }
         )
+    except (HTTPException, asyncio.CancelledError):
+        _release_stream(req.session_hash, req.turn_id)
+        raise
     except Exception as e:
+        _release_stream(req.session_hash, req.turn_id)
         logger.error(f"Error starting deep research stream: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Feedback Endpoints ---
 
@@ -689,7 +836,7 @@ async def submit_feedback(req: FeedbackRequest):
         raise
     except Exception as e:
         logger.error(f"Error saving feedback: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.get("/api/feedback/stats")
 async def get_feedback_stats(user_id: int = 12345):
@@ -699,9 +846,27 @@ async def get_feedback_stats(user_id: int = 12345):
         return stats
     except Exception as e:
         logger.error(f"Error fetching feedback stats: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Memory Management Endpoints ---
+
+class MemoryRestoreRequest(BaseModel):
+    snapshot_id: int = Field(gt=0)
+    version: str = Field(min_length=64, max_length=64)
+
+@app.get('/api/memory-snapshots')
+async def memory_snapshots():
+    return await asyncio.to_thread(memory_manager.get_memory_snapshots, 12345)
+
+@app.post('/api/memory-snapshots/restore')
+async def restore_memory(req: MemoryRestoreRequest):
+    try:
+        await asyncio.to_thread(memory_manager.restore_memory_snapshot, 12345, req.snapshot_id, req.version)
+        return {'status': 'ok'}
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+    except LookupError as error:
+        raise HTTPException(404, str(error))
 
 @app.get("/api/memories")
 async def get_memories(user_id: int = 12345):
@@ -716,17 +881,19 @@ async def get_memories(user_id: int = 12345):
         }
     except Exception as e:
         logger.error(f"Error fetching memories: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/memories")
 async def create_memory(req: MemoryCreateRequest):
     """Creates a new structured memory item for the user."""
     try:
-        memory_id = memory_manager.add_single_memory(req.user_id, req.category, req.content, req.confidence or 1.0)
+        memory_id = memory_manager.add_single_memory(req.user_id, req.category, req.content, req.confidence if req.confidence is not None else 1.0)
         return {"status": "ok", "memory_id": memory_id}
+    except ValueError as error:
+        raise HTTPException(422, str(error))
     except Exception as e:
         logger.error(f"Error creating memory: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.delete("/api/memories/{memory_id}")
 async def delete_memory(memory_id: int):
@@ -734,9 +901,11 @@ async def delete_memory(memory_id: int):
     try:
         memory_manager.delete_memory(memory_id)
         return {"status": "ok", "deleted_id": memory_id}
+    except LookupError as error:
+        raise HTTPException(404, str(error))
     except Exception as e:
         logger.error(f"Error deleting memory {memory_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.put("/api/memories/{memory_id}")
 async def update_memory(memory_id: int, req: MemoryUpdateRequest):
@@ -744,9 +913,13 @@ async def update_memory(memory_id: int, req: MemoryUpdateRequest):
     try:
         memory_manager.update_memory(memory_id, req.content, req.confidence)
         return {"status": "ok", "updated_id": memory_id}
+    except LookupError as error:
+        raise HTTPException(404, str(error))
+    except ValueError as error:
+        raise HTTPException(422, str(error))
     except Exception as e:
         logger.error(f"Error updating memory {memory_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.put("/api/profile/meta")
 async def update_meta_prompt(req: MetaUpdateRequest, user_id: int = 12345):
@@ -756,7 +929,7 @@ async def update_meta_prompt(req: MetaUpdateRequest, user_id: int = 12345):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error updating meta prompt: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Cognitive Profile & Reflections Endpoints ---
 
@@ -808,7 +981,7 @@ async def get_cognitive_profile(user_id: int = 12345):
         }
     except Exception as e:
         logger.error(f"Error fetching cognitive profile: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/profile/cognitive/seed")
 async def seed_cognitive_profile(user_id: int = 12345):
@@ -820,7 +993,7 @@ async def seed_cognitive_profile(user_id: int = 12345):
         return result
     except Exception as e:
         logger.error(f"Error seeding cognitive profile: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.get("/api/profile/reflections")
 async def get_reflections(user_id: int = 12345, limit: int = 20):
@@ -830,7 +1003,7 @@ async def get_reflections(user_id: int = 12345, limit: int = 20):
         return {"reflections": reflections}
     except Exception as e:
         logger.error(f"Error fetching reflections: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Goals & Milestone Endpoints ---
 
@@ -849,7 +1022,7 @@ async def get_goals(user_id: int = 12345):
         return {"goals": goals}
     except Exception as e:
         logger.error(f"Error fetching goals: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/goals")
 async def add_goal(req: GoalCreateRequest):
@@ -863,12 +1036,13 @@ async def add_goal(req: GoalCreateRequest):
             category=req.category,
             due_date=req.due_date,
             progress=0.0,
-            checklist_json=checklist_json
+            checklist_json=checklist_json,
+            timeline=req.timeline
         )
         return {"status": "ok", "goal_id": goal_id}
     except Exception as e:
         logger.error(f"Error adding goal: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.put("/api/goals/{goal_id}")
 async def update_goal(goal_id: int, req: GoalUpdateRequest):
@@ -886,7 +1060,7 @@ async def update_goal(goal_id: int, req: GoalUpdateRequest):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error updating goal {goal_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.delete("/api/goals/{goal_id}")
 async def delete_goal(goal_id: int):
@@ -896,7 +1070,7 @@ async def delete_goal(goal_id: int):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error deleting goal {goal_id}: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Daily Briefing Endpoints ---
 
@@ -909,7 +1083,7 @@ async def get_today_briefing(user_id: int = 12345):
         return {"briefing": briefing}
     except Exception as e:
         logger.error(f"Error fetching daily briefing: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.post("/api/briefing/generate")
 async def generate_today_briefing(user_id: int = 12345):
@@ -923,7 +1097,7 @@ async def generate_today_briefing(user_id: int = 12345):
         raise
     except Exception as e:
         logger.error(f"Error generating daily briefing: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 # --- Audio Transcription ---
 
@@ -933,7 +1107,7 @@ async def transcribe_audio(file: UploadFile = File(...)):
     try:
         # Validate file size (25 MB limit for Groq free tier)
         max_size = 25 * 1024 * 1024  # 25 MB
-        audio_bytes = await file.read()
+        audio_bytes = await file.read(max_size + 1)
 
         if len(audio_bytes) > max_size:
             raise HTTPException(
@@ -964,7 +1138,7 @@ async def transcribe_audio(file: UploadFile = File(...)):
         raise
     except Exception as e:
         logger.error(f"Error in audio transcription: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 # --- Text to Speech (TTS) ---
@@ -1017,7 +1191,7 @@ async def get_voices():
         return {"voices": english_voices, "provider": "edge"}
     except Exception as e:
         logger.error(f"Error listing voices: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 
 @app.get("/api/audio/tts")
@@ -1067,10 +1241,11 @@ async def text_to_speech(
 
 class NotificationPrefsRequest(BaseModel):
     user_id: int = 12345
-    quiet_start: str = "22:00"
-    quiet_end: str = "08:00"
-    max_per_day: int = 3
-    checkin_deadline: str = "23:59"
+    quiet_start: str = Field(default="22:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    quiet_end: str = Field(default="08:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    max_per_day: int = Field(default=1, ge=0, le=1)
+    proactive_paused: bool = False
+    checkin_deadline: str = Field(default="23:59", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     push_enabled: bool = True
 
 
@@ -1081,7 +1256,7 @@ async def get_notification_settings(user_id: int = 12345):
 
 @app.put("/api/settings/notifications")
 async def update_notification_settings(req: NotificationPrefsRequest):
-    memory_manager.set_user_notification_prefs(req.user_id, req.model_dump(exclude={"user_id"}))
+    memory_manager.set_user_notification_prefs(req.user_id, req.model_dump(exclude={"user_id"}, exclude_unset=True))
     return {"status": "ok"}
 
 

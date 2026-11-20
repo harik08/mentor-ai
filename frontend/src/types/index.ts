@@ -15,14 +15,19 @@ export interface ActionBridgeProposal {
   status: 'pending' | 'added' | 'declined';
   category?: string;
   auto_executed?: boolean;
+  timeline?: string;
+  execution_error?: string;
 }
 
 export interface TaskProposal {
+  commitment_id?: number;
+  task_id?: number;
   title: string;
   schedule_time: string;
   description: string;
   cron_expression?: string;
   auto_executed?: boolean;
+  execution_error?: string;
   actions?: string[];
 }
 
@@ -33,6 +38,9 @@ export interface ResearchPlan {
 }
 
 export interface Message {
+  created_at?: string;
+  archived?: boolean;
+  turn_id?: string;
   id?: number;
   role: 'user' | 'ai';
   content: string;
@@ -52,6 +60,10 @@ export interface MemoryItem {
   content: string;
   confidence: number;
   memory_type: string;
+  source_kind?: 'owner' | 'derived' | 'legacy';
+  source_message_ids?: number[];
+  source_session_hash?: string;
+  updated_at?: string;
 }
 
 export interface MemoryState {
@@ -61,6 +73,7 @@ export interface MemoryState {
 }
 
 export interface StreamState {
+  turn_id?: string;
   phase: 'thinking' | 'streaming';
   thought: string;
   rawContent: string;
@@ -95,7 +108,7 @@ export interface GoalData {
   id: number;
   title: string;
   category: string;
-  status: 'active' | 'completed';
+  status: 'active' | 'completed' | 'archived';
   due_date: string;
   progress: number;
   checklist: { text: string; done: boolean }[];

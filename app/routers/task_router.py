@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pathlib import Path
 from app.services.task_service import TaskService
 from app.config.settings import settings, ENV_PATH
@@ -17,9 +17,14 @@ class TaskCreateRequest(BaseModel):
     schedule_time: str
     cron_expression: Optional[str] = ""
     context: Optional[str] = ""
+    action_key: Optional[str] = None
 
 class TaskStatusUpdateRequest(BaseModel):
-    is_completed: int
+    is_completed: Literal[0, 1]
+
+class CheckinResponseRequest(BaseModel):
+    action: Literal['Yes, completed', 'Not yet', 'Skip for today', 'Postpone']
+    new_schedule_time: Optional[str] = None
 
 class PushSubscriptionRequest(BaseModel):
     user_id: int = 12345
@@ -74,28 +79,42 @@ async def get_tasks(user_id: int = 12345):
         return {"tasks": tasks}
     except Exception as e:
         logger.error(f"Error getting tasks: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @task_router.post("/")
 async def create_task(req: TaskCreateRequest):
     try:
-        task_id = task_service.create_task(
+        saved = task_service.create_reminder(
             req.user_id, req.title, req.schedule_time, 
-            req.description, req.cron_expression, req.context
+            req.description, req.cron_expression, req.context, req.action_key
         )
-        return {"status": "ok", "task_id": task_id}
+        return {"status": "ok", **saved}
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         logger.error(f"Error creating task: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
 
 @task_router.put("/{task_id}/status")
 async def update_task_status(task_id: int, req: TaskStatusUpdateRequest):
     try:
         task_service.update_task_status(task_id, req.is_completed)
         return {"status": "ok"}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating task status: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")
+
+@task_router.post('/check-in/{message_id}')
+async def respond_checkin(message_id: int, req: CheckinResponseRequest):
+    from app.services.auth_service import OWNER_ID
+    try:
+        return task_service.respond_checkin(message_id, req.action, OWNER_ID, req.new_schedule_time)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 @task_router.post("/push-subscription")
 async def save_push_subscription(req: PushSubscriptionRequest):
@@ -104,4 +123,4 @@ async def save_push_subscription(req: PushSubscriptionRequest):
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error saving push subscription: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="The action could not be completed. Please retry.")

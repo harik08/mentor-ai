@@ -1,3 +1,4 @@
+import { privateFetch } from '../../utils/apiClient';
 import React, { useState } from 'react';
 import { API_BASE } from '../../config';
 import type { MemoryItem } from '../../types';
@@ -29,11 +30,12 @@ export const MemoryList: React.FC<MemoryListProps> = ({
     if (!newContent.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/memories`, {
+      const res = await privateFetch(`${API_BASE}/api/memories`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: Number(userId), category, content: newContent.trim() }),
       });
+      if (!res.ok) throw new Error('Memory save failed');
       if (res.ok) {
         setNewContent('');
         setIsAdding(false);
@@ -51,11 +53,12 @@ export const MemoryList: React.FC<MemoryListProps> = ({
     if (!editContent.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/memories/${id}`, {
+      const res = await privateFetch(`${API_BASE}/api/memories/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: editContent.trim() }),
       });
+      if (!res.ok) throw new Error('Memory update failed');
       if (res.ok) {
         setEditingId(null);
         onRefresh();
@@ -71,7 +74,8 @@ export const MemoryList: React.FC<MemoryListProps> = ({
   const handleDelete = async (id: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/memories/${id}`, { method: 'DELETE' });
+      const res = await privateFetch(`${API_BASE}/api/memories/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Memory deletion failed');
       if (res.ok) {
         onRefresh();
         onNotify?.({ title: 'Memory Deleted', desc: 'Memory item removed.', type: 'info' });
@@ -139,7 +143,10 @@ export const MemoryList: React.FC<MemoryListProps> = ({
                 </div>
               ) : (
                 <>
-                  <span className="memory-item-content">{item.content}</span>
+                  <span className="memory-item-content">{item.content}<small style={{ display: 'block' }}>
+                    {item.source_kind === 'owner' ? 'You supplied this' : item.source_kind === 'derived' ? 'AI interpretation' : 'Older memory · source unverified'}
+                    {item.updated_at && ` · ${item.updated_at}`}
+                  </small></span>
                   <div className="memory-item-actions">
                     <button
                       className="memory-action-icon-btn"

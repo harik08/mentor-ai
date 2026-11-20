@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { API_BASE } from '../config';
 import { Modal } from './ui/Modal';
@@ -71,6 +72,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   const [monthData, setMonthData] = useState<{ days: Record<string, { counts: { total: number; done: number; missed: number }; status: string }> } | null>(null);
 
   const { tickerData } = useTicker(userId);
+  const tickerProgress = Number.isFinite(tickerData?.progress_pct) ? Math.min(100, Math.max(0, tickerData!.progress_pct)) : 0;
 
   // New Commitment State
   const [showAddForm, setShowAddForm] = useState(false);
@@ -138,7 +140,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   // Mark all pending tasks done
   const handleMarkAllDone = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/tracker/mark-all-done`, {
+      const res = await privateFetch(`${API_BASE}/api/tracker/mark-all-done`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, date: selectedDate }),
@@ -257,7 +259,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
     });
 
     try {
-      const res = await fetch(`${API_BASE}/api/tracker/instances/${item.instance_id}/status`, {
+      const res = await privateFetch(`${API_BASE}/api/tracker/instances/${item.instance_id}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
@@ -277,7 +279,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
   const handleConfirmSkip = async () => {
     if (!skipTarget) return;
     try {
-      const res = await fetch(`${API_BASE}/api/tracker/instances/${skipTarget.instance_id}/status`, {
+      const res = await privateFetch(`${API_BASE}/api/tracker/instances/${skipTarget.instance_id}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -304,7 +306,7 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
 
     setSubmittingTask(true);
     try {
-      const res = await fetch(`${API_BASE}/api/tracker/commitments`, {
+      const res = await privateFetch(`${API_BASE}/api/tracker/commitments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -504,12 +506,12 @@ export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
                     stroke="var(--purple-500)"
                     strokeWidth="8"
                     strokeDasharray="251.2"
-                    strokeDashoffset={251.2 * (1 - Math.min(100, Math.max(0, tickerData.progress_pct)) / 100)}
+                    strokeDashoffset={251.2 * (1 - tickerProgress / 100)}
                     strokeLinecap="round"
                     transform="rotate(-90 50 50)"
                   />
                 </svg>
-                <span className="ticker-ring-text">{Math.round(tickerData.progress_pct)}%</span>
+                <span className="ticker-ring-text">{Math.round(tickerProgress)}%</span>
               </div>
             </div>
           )}

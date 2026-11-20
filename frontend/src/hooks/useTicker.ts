@@ -1,3 +1,4 @@
+import { privateFetch } from '../utils/apiClient';
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../config';
 
@@ -21,7 +22,7 @@ export function useTicker(userId: string | number) {
 
   const fetchTicker = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/checkin/ticker?user_id=${userId}`);
+      const res = await privateFetch(`${API_BASE}/api/checkin/ticker?user_id=${userId}`);
       if (res.ok) {
         const data: LifeTickerData = await res.json();
         setTickerData(data);
@@ -38,7 +39,7 @@ export function useTicker(userId: string | number) {
     let ignore = false;
     async function load() {
       try {
-        const res = await fetch(`${API_BASE}/api/checkin/ticker?user_id=${userId}`);
+        const res = await privateFetch(`${API_BASE}/api/checkin/ticker?user_id=${userId}`);
         if (res.ok) {
           const data: LifeTickerData = await res.json();
           if (!ignore) {

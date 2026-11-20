@@ -328,7 +328,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <button
                   className="composer-send-btn is-stop"
                   onClick={onStop}
-                  title="Stop generating"
+                  title="Stop and undo this turn"
                   aria-label="Stop generating"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">

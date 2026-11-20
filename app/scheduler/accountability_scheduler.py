@@ -13,7 +13,7 @@ import sqlite3
 from typing import Optional, List, Dict, Any
 from datetime import datetime, time
 
-from app.services.notification_service import send_push, is_quiet_hours
+from app.services.notification_service import send_push, is_quiet_hours, proactive_allowed
 send_push_notification = send_push
 
 from app.config.settings import settings
@@ -42,7 +42,7 @@ async def dispatch_events(
     - Severity 3: Templated push only (no LLM call)
     - Severity 2: Templated push only (no LLM call)
     - Severity 1: LLM call with state packet + event only
-    Respects quiet hours and max 3 pushes per day limit.
+    Respects saved preferences and the shared one-proactive-check-in daily limit.
     """
     if not detected_events:
         return
@@ -64,37 +64,18 @@ async def dispatch_events(
         return
 
     now = now_ist_naive()
-    if is_quiet_hours(now):
+    if is_quiet_hours(now, user_id=user_id, memory_manager=memory_manager):
         logger.info("Quiet hours active. Skipping push notifications.")
         suppressed_ids = [ev.get("id") for ev in hydrated_events if ev.get("id")]
         if suppressed_ids:
             store.set_events_status(suppressed_ids, "suppressed", db_path=db_path)
         return
 
-    dispatched_today = store.get_dispatched_push_count(user_id, db_path=db_path)
-    max_daily = getattr(settings, "ACC_MAX_PROACTIVE_PER_DAY", getattr(settings, "MAX_DAILY_PUSH_NOTIFICATIONS", 3))
-    if dispatched_today >= max_daily:
-        logger.info(f"Daily push limit reached ({dispatched_today}/{max_daily}). Skipping push notifications.")
-        suppressed_ids = [ev.get("id") for ev in hydrated_events if ev.get("id")]
-        if suppressed_ids:
-            store.set_events_status(suppressed_ids, "suppressed", db_path=db_path)
+    if not proactive_allowed(user_id, memory_manager, now):
         return
 
-    # Enforce minimum cooldown between proactive dispatches (3 hours)
-    last_dispatched = store.get_last_dispatched_at(user_id, db_path=db_path)
-    if last_dispatched:
-        try:
-            if isinstance(last_dispatched, str):
-                dt_str = last_dispatched.replace("Z", "").replace(" ", "T")
-                last_dt = datetime.fromisoformat(dt_str)
-            else:
-                last_dt = last_dispatched
-            hours_since = (now - last_dt).total_seconds() / 3600.0
-            if hours_since < 3.0:
-                logger.info(f"Proactive cooldown active ({hours_since:.1f}h < 3.0h). Skipping.")
-                return
-        except Exception as cd_err:
-            logger.debug(f"Cooldown parse check error: {cd_err}")
+    dispatched_today = 0
+    max_daily = min(1, memory_manager.get_user_notification_prefs(user_id)["max_per_day"], settings.ACC_MAX_PROACTIVE_PER_DAY)
 
     session = memory_manager.get_current_session(user_id)
     session_hash = session["session_hash"] if session else "default"
@@ -123,7 +104,9 @@ async def dispatch_events(
                 # Severity 3: Templated push only (no LLM call)
                 title = f"Mentor AI: {ev_type.replace('_', ' ').title()}"
                 body = f"Scheduled reminder: {payload.get('title', 'Action item due today')}."
-                await send_push_notification(user_id, title, body, tag=ev_type, task_service=task_service)
+                sent = await send_push_notification(user_id, title, body, tag=f"accountability_{ev_id}", task_service=task_service, memory_manager=memory_manager, proactive=True)
+                if not sent:
+                    continue
                 handled_ids.append(ev_id)
                 dispatched_today += 1
                 
@@ -136,7 +119,9 @@ async def dispatch_events(
                     body = f"Overdue task: '{payload.get('title')}' from {payload.get('due_date')} is still pending."
                 else:
                     body = f"Check-in on '{payload.get('title')}'."
-                await send_push_notification(user_id, title, body, tag=ev_type, task_service=task_service)
+                sent = await send_push_notification(user_id, title, body, tag=f"accountability_{ev_id}", task_service=task_service, memory_manager=memory_manager, proactive=True)
+                if not sent:
+                    continue
                 handled_ids.append(ev_id)
                 dispatched_today += 1
                 
@@ -144,7 +129,7 @@ async def dispatch_events(
                 # Severity 1: Call LLM with state packet + event only (No full chat history!)
                 system_prompt = (
                     "You are an authentic, direct personal mentor. Address the user directly about the critical accountability event below.\n"
-                    "Name one specific item. One question. Under 4 sentences. Include the deadline 'You have until 11:59 PM.' if applicable. "
+                    "Name one agreed item and its actual due time if present; never invent a deadline. Ask one respectful, useful question in at most 3 sentences. "
                     "Zero greetings. Zero pleasantries.\n\n"
                     f"{packet}\n\n"
                     f"CRITICAL EVENT: {ev_type}\n"
@@ -158,10 +143,12 @@ async def dispatch_events(
                 )
                 
                 if ai_message:
+                    sent = await send_push_notification(user_id, "Mentor Accountability Alert", ai_message, tag=f"accountability_{ev_id}", task_service=task_service, memory_manager=memory_manager, proactive=True)
+                    if not sent:
+                        continue
                     memory_manager.add_chat_message(
                         session_hash, "ai", ai_message, message_kind="proactive", proactive_type=ev_type
                     )
-                    await send_push_notification(user_id, "Mentor Accountability Alert", ai_message, tag=ev_type, task_service=task_service)
                     handled_ids.append(ev_id)
                     dispatched_today += 1
                     

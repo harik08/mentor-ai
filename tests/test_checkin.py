@@ -77,6 +77,17 @@ def test_save_daily_checkin_and_streak_progression(temp_db):
     assert status4["streak"]["longest_streak"] == 2  # preserved previous high
 
 
+def test_checkin_edits_and_backdated_entries_recompute_without_inflating(temp_db):
+    service = CheckinService(temp_db)
+    for day in ('2026-08-20', '2026-08-22', '2026-08-21', '2026-08-21'):
+        service.save_daily_checkin(12345, 'morning', target_date=day, day_score=9)
+    service.save_daily_checkin(12345, 'evening', target_date='2026-08-21', day_score=10)
+    streak = service.get_checkin_status(12345, '2026-08-22')['streak']
+    assert streak == {'current_streak': 3, 'longest_streak': 3, 'total_checkins': 4, 'perfect_days_count': 3}
+    service.save_daily_checkin(12345, 'morning', target_date='2026-08-22', day_score=4)
+    assert service.get_checkin_status(12345)['streak']['perfect_days_count'] == 2
+
+
 def test_life_ticker_data_calculation(temp_db):
     """Test life ticker returns valid waking window, progress percentage, and time left."""
     service = CheckinService(memory_manager=temp_db)

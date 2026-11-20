@@ -48,10 +48,33 @@ if "litellm" not in sys.modules:
         import litellm  # noqa: F401
     except ImportError:
         litellm_stub = types.ModuleType("litellm")
+        litellm_stub.acompletion = AsyncMock()
         litellm_stub.token_counter = MagicMock(side_effect=lambda model=None, text="", messages=None: len(text) // 4)
         sys.modules["litellm"] = litellm_stub
 
 from app.memory.memory_manager import MemoryManager
+
+
+@pytest.fixture(autouse=True)
+def isolate_legacy_api_tests(request):
+    """Feature tests use a dependency override; login tests exercise the real boundary."""
+    if request.node.get_closest_marker('auth'):
+        yield
+        return
+    from app.main import app
+    from app.services.auth_service import require_owner
+    app.dependency_overrides[require_owner] = lambda: None
+    yield
+    app.dependency_overrides.pop(require_owner, None)
+
+
+@pytest.fixture(autouse=True)
+def block_unmocked_model_calls(monkeypatch):
+    """Unit tests must never reach a paid model, even after module replacement."""
+    blocked = AsyncMock(side_effect=AssertionError("Mock the model call at its use site"))
+    monkeypatch.setattr("litellm.acompletion", blocked)
+    yield
+    assert blocked.await_count == 0, "An unmocked model call escaped the test's mock"
 
 
 @pytest.fixture

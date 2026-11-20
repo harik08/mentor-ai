@@ -52,18 +52,11 @@ def test_stream_emits_thought_content_and_end_sentinel(client):
         assert "[STREAM_END]" in content
 
 
-def test_stream_survives_persistence_failure(client, temp_db):
-    """If saving AI reply to DB throws an exception, stream still completes with [STREAM_END] to the client."""
-    original_add = temp_db.add_chat_message
-
-    def conditional_add(session_hash, role, content, **kwargs):
-        if role == "ai":
-            raise RuntimeError("DB Lock on AI save")
-        return original_add(session_hash, role, content, **kwargs)
-
+def test_stream_reports_persistence_failure(client, temp_db):
+    """A displayed reply is not successful until its durable write succeeds."""
     with patch("app.main.llm_router.get_response_stream", side_effect=fake_stream_generator), \
          patch("app.services.cognitive_analyzer.CognitiveAnalyzer.analyze_state", new=AsyncMock(return_value={"internal_thought": "ok"})), \
-         patch.object(temp_db, "add_chat_message", side_effect=conditional_add):
+         patch.object(temp_db, "complete_chat_turn", side_effect=RuntimeError("DB Lock on AI save")):
         
         response = client.post("/api/chat/stream", json={
             "message": "Hello mentor",
@@ -75,7 +68,9 @@ def test_stream_survives_persistence_failure(client, temp_db):
         assert response.status_code == 200
         content = response.text
         assert "Hello there!" in content
-        assert "[STREAM_END]" in content
+        assert '"code": "persistence_failed"' in content
+        assert "[STREAM_END]" not in content
+        assert not [m for m in temp_db.select_history("session_test_stream_02") if m['role'] == 'ai']
 
 
 def test_confirm_done_is_stripped_from_saved_reply(client, temp_db):
