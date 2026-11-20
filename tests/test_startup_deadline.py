@@ -13,7 +13,7 @@ async def test_preparation_timeout_returns_504_and_releases_the_session(temp_db,
     monkeypatch.setattr(main.CognitiveAnalyzer, 'analyze_state', slow)
     monkeypatch.setattr(main, 'vector_memory', MagicMock())
     with pytest.raises(HTTPException) as error:
-        await main.chat_stream(main.ChatStreamRequest(session_hash='timeout', turn_id='prep', message='Explain this'))
+        await main.chat_stream(main.ChatStreamRequest(session_hash='timeout', turn_id='prep', message='Remind me to stretch tomorrow at 9'))
     assert error.value.status_code == 504
     assert 'timeout' not in main._active_streams
 
@@ -88,3 +88,23 @@ async def test_research_planning_has_more_time_than_ordinary_chat(temp_db, monke
     response = await main.chat_stream(main.ChatStreamRequest(session_hash='research', turn_id='plan', message='Research this', deep_search=True))
     assert '[RESEARCH_PLAN]' in ''.join([chunk async for chunk in response.body_iterator])
     assert temp_db.get_chat_turn_status('research', 'plan') == 'planned'
+
+
+async def test_ordinary_conversation_skips_the_analysis_call(temp_db, monkeypatch):
+    monkeypatch.setattr(main, 'memory_manager', temp_db)
+    monkeypatch.setattr(main, 'vector_memory', MagicMock())
+    monkeypatch.setattr(main.settings, 'ACC_ENABLED', False)
+    analyzer = AsyncMock(return_value={})
+    monkeypatch.setattr(main.CognitiveAnalyzer, 'analyze_state', analyzer)
+    prompts = []
+    async def reply(**kwargs):
+        prompts.append(kwargs['system_prompt'])
+        yield 'I hear you.'
+    monkeypatch.setattr(main.llm_router, 'get_response_stream', reply)
+    response = await main.chat_stream(main.ChatStreamRequest(session_hash='talk', turn_id='talk', message='I felt really low today'))
+    _ = [chunk async for chunk in response.body_iterator]
+    analyzer.assert_not_awaited()
+    assert 'Analysis unavailable' not in prompts[0] and 'Read their tone yourself' in prompts[0]
+    response = await main.chat_stream(main.ChatStreamRequest(session_hash='talk', turn_id='goal', message='Add a goal to sleep by 11'))
+    _ = [chunk async for chunk in response.body_iterator]
+    analyzer.assert_awaited_once()

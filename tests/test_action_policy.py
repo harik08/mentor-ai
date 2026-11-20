@@ -71,7 +71,7 @@ async def test_failed_task_write_is_an_http_error_not_a_negative_success_id(temp
 
 @pytest.mark.parametrize("case", ["explicit", "inferred", "failed"])
 async def test_chat_records_actual_action_results_and_gives_them_to_reply_model(temp_db, monkeypatch, case):
-    text = "Remind me to stretch tomorrow at 9" if case != "inferred" else "I keep forgetting to stretch at 9"
+    text = "Remind me to stretch tomorrow at 9" if case != "inferred" else "I keep forgetting to stretch, maybe a reminder at 9 would help"
     state = {"extracted_task": {"title": "Stretch", "schedule_time": "2026-10-08 09:00:00",
                                "auto_execute": True, "request_quote": text}}
     monkeypatch.setattr(main, "memory_manager", temp_db)

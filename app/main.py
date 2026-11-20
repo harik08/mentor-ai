@@ -24,7 +24,7 @@ from app.scheduler.accountability_scheduler import start_accountability_schedule
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
-from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions
+from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions, needs_action_analysis
 from app.services.groq_service import groq_service
 from app.config.settings import settings
 from app.routers.task_router import task_router
@@ -528,10 +528,15 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
             except Exception as acc_err:
                 logger.error(f"Failed to build accountability state packet: {acc_err}")
 
-        # Keep analysis on every answer, but overlap independent retrieval and search.
+        # The analysis call only runs when the message mentions a reminder/goal/rule;
+        # ordinary conversation goes straight to the reply to cut first-word latency.
+        async def load_analysis():
+            if not needs_action_analysis(req.message):
+                return CognitiveAnalyzer.conversation_state()
+            return await CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary)
+
         cognitive_state, semantic_history, web_search_context = await asyncio.gather(
-            CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary),
-            load_related_context(), load_web_context()
+            load_analysis(), load_related_context(), load_web_context()
         )
         logger.info("Analysis and related context prepared")
 

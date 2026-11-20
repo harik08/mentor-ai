@@ -46,6 +46,19 @@ Output your analysis STRICTLY in this JSON format:
 """
 
 
+_ACTION_HINT = re.compile(
+    r"\b(?:remind(?:er|ers)?|alarm|schedule|goals?|commitments?|rules?|directives?)\b", re.IGNORECASE)
+
+
+def needs_action_analysis(user_text: str) -> bool:
+    """Only messages that mention a reminder, goal or rule need the extra analysis call.
+
+    Ordinary conversation skips it so the reply starts immediately; the mentor
+    prompt already adapts tone on its own.
+    """
+    return bool(_ACTION_HINT.search(user_text or ""))
+
+
 def prepare_actions(state: dict, user_text: str) -> None:
     """Treat model output as proposals; only grounded creation requests may execute."""
     # ponytail: conservative English request gate; ambiguous wording uses approval cards.
@@ -129,6 +142,16 @@ class CognitiveAnalyzer:
             "extracted_directive": None,
             "suggested_action_bridge": None
         }
+
+    @staticmethod
+    def conversation_state() -> dict:
+        """State for ordinary conversation, where no separate analysis call is made."""
+        state = CognitiveAnalyzer._heuristic_state("")
+        state["internal_thought"] = (
+            "Read their tone yourself: if they are sharing something hard, listen and acknowledge first; "
+            "if they want help or an answer, give it directly."
+        )
+        return state
 
     @staticmethod
     async def analyze_state(user_text: str, chat_history: list, temporal_context: str = "") -> dict:
