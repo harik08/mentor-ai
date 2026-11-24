@@ -121,3 +121,27 @@ def test_thinking_setting_is_dropped_for_models_without_it(monkeypatch):
     args = {"messages": [], "reasoning_effort": "low"}
     assert LLMService.for_model(args, "gemini/gemini-2.5-flash")["reasoning_effort"] == "low"
     assert "reasoning_effort" not in LLMService.for_model(args, "deepseek/deepseek-chat")
+
+
+async def test_owner_document_is_merged_into_the_portrait(temp_db, monkeypatch):
+    portrait.save_portrait(temp_db.db_path, OWNER, {"likes": ["Chess"]})
+    seen = []
+
+    async def fake(**kwargs):
+        seen.append(kwargs["system_prompt"])
+        return json.dumps({"likes": ["Chess", "Mountains"], "important_people": ["Ben: co-founder of Habrix"]})
+
+    monkeypatch.setattr(portrait, "llm_router", MagicMock(get_response=fake))
+    saved = await portrait.import_document(temp_db.db_path, OWNER, "Building Habrix with Ben. Loves mountains.", source="recap.md")
+    assert "Building Habrix with Ben" in seen[0] and '"Chess"' in seen[0]
+    assert saved["important_people"] == ["Ben: co-founder of Habrix"]
+    assert portrait.get_portrait(temp_db.db_path, OWNER)["portrait"]["likes"] == ["Chess", "Mountains"]
+
+
+async def test_unusable_import_changes_nothing(temp_db, monkeypatch):
+    import pytest
+    portrait.save_portrait(temp_db.db_path, OWNER, {"likes": ["Chess"]})
+    monkeypatch.setattr(portrait, "llm_router", MagicMock(get_response=AsyncMock(return_value="{}")))
+    with pytest.raises(ValueError):
+        await portrait.import_document(temp_db.db_path, OWNER, "text")
+    assert portrait.get_portrait(temp_db.db_path, OWNER)["portrait"]["likes"] == ["Chess"]
