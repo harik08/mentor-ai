@@ -24,6 +24,7 @@ def main():
         (sandbox / "docs").mkdir()
         shutil.copy2(root / "docs" / "token_baseline.json", sandbox / "docs" / "token_baseline.json")
         env = os.environ.copy()
+        env["LITELLM_MODE"] = "PRODUCTION"  # stop litellm loading the owner's real .env
         for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY",
                     "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "OWNER_PASSWORD_HASH", "PYTHONPATH"):
             env.pop(key, None)

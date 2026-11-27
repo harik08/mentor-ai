@@ -1,5 +1,6 @@
 import React from 'react';
 import { RoutineSettings } from '../../RoutineSettings';
+import { SectionHeader } from '../SectionHeader';
 
 export interface RoutinesSectionProps {
   userId: string;
@@ -12,8 +13,7 @@ export const RoutinesSection: React.FC<RoutinesSectionProps> = ({
 }) => {
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">Automated Routines</h3>
-      <p className="settings-section-subtitle">Named mentoring modes you can launch from the sidebar.</p>
+      <SectionHeader title="Automated Routines" description="Named mentoring modes you can launch from the sidebar." />
 
       <div className="settings-routine-embed">
         <RoutineSettings

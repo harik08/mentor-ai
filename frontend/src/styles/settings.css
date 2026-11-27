@@ -514,38 +514,6 @@
   gap: 8px;
 }
 
-/* ── Mobile View (< 640px) ── */
-@media (max-width: 640px) {
-  .settings-dialog-layout {
-    grid-template-columns: 1fr;
-    height: 100vh;
-    max-height: 100vh;
-    border-radius: 0;
-  }
-
-  .settings-dialog-mobile-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
-  }
-
-  .settings-dialog-desktop-header {
-    display: none;
-  }
-
-  .settings-dialog-sidebar.is-mobile-hidden,
-  .settings-dialog-content.is-mobile-hidden {
-    display: none;
-  }
-
-  .settings-sidebar-header {
-    display: none;
-  }
-}
-
 .settings-range-row {
   display: flex;
   align-items: center;
@@ -585,3 +553,46 @@
   line-height: var(--leading-relaxed);
   margin: var(--space-3) 0;
 }
+
+.settings-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+
+/* Collapsible blocks keep long settings pages short */
+.settings-fold {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.settings-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold > summary::after { content: '▾'; color: var(--text-muted); transition: transform 0.2s ease; }
+.settings-fold:not([open]) > summary::after { transform: rotate(-90deg); }
+.settings-fold-count { margin-left: auto; font-weight: 500; font-size: var(--text-xs); color: var(--text-muted); }
+.settings-fold-body { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }
+.settings-fold textarea.settings-textarea { min-height: 120px; }
+.portrait-editor { display: flex; flex-direction: column; gap: 8px; }
+
+.portrait-save {
+  position: sticky;
+  bottom: -2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--bg-modal);
+}
+
+.portrait-save button { flex: 1; min-height: 42px; }

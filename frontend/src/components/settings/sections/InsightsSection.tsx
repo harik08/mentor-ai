@@ -1,6 +1,7 @@
 import { privateFetch } from '../../../utils/apiClient';
 import React, { useState, useEffect } from 'react';
 import { API_BASE } from '../../../config';
+import { SectionHeader, EmptyState } from '../SectionHeader';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import type { CognitiveProfileData, ReflectionData, GoalData } from '../../../types';
 
@@ -110,8 +111,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
 
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">Cognitive Mirror & Growth</h3>
-      <p className="settings-section-subtitle">Compliance, streaks, and cognitive profile.</p>
+      <SectionHeader title="Cognitive Mirror &amp; Growth" description="Compliance, streaks, and cognitive profile." />
 
       {/* Sub tabs */}
       <div className="settings-segmented-row">
@@ -127,7 +127,11 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
       </div>
 
       {loading ? (
-        <p className="text-muted text-xs">Loading insights...</p>
+        <div className="insights-skeleton" role="status" aria-label="Loading insights">
+          <span className="insights-skeleton-card" />
+          <span className="insights-skeleton-card" />
+          <span className="visually-hidden-text">Loading insights...</span>
+        </div>
       ) : activeTab === 'today' ? (
         <div className="insights-tab-content">
           <div className="mirror-card">
@@ -204,7 +208,7 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
           {/* Goals List */}
           <div className="goals-items-list">
             {goals.length === 0 ? (
-              <p className="memory-empty-text">No active goals yet. Add a focus goal above.</p>
+              <EmptyState>No active goals yet. Add a focus goal above.</EmptyState>
             ) : (
               goals.map((goal) => (
                 <div key={goal.id} className="goal-item-row">
@@ -219,14 +223,15 @@ export const InsightsSection: React.FC<InsightsSectionProps> = ({
                     <span className={`goal-item-title ${goal.status === 'completed' ? 'is-done' : ''}`}>
                       {goal.title}
                     </span>
-                    <span className="goal-item-tag">{goal.category} · {goal.status}</span>
+                    <span className="goal-item-tag"><span className="goal-tag-pill">{goal.category}</span><span className={`goal-tag-pill is-${goal.status}`}>{goal.status}</span></span>
                   </div>
                   <button
                     className="memory-action-icon-btn is-danger"
                     onClick={() => handleDeleteGoal(goal.id)}
                     title="Delete goal"
+                    aria-label="Delete goal"
                   >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <polyline points="3 6 5 6 21 6" />
                       <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                     </svg>

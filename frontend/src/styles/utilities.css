@@ -1,21 +1,66 @@
 /* @section Utility Classes & Helpers */
 
+/* Empty state: optional icon (.empty-state-icon), one sentence, optional action button */
 .empty-state {
-  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
   text-align: center;
   color: var(--text-muted);
-  font-size: 0.85rem;
-  line-height: 1.5;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.empty-state-icon {
+  color: var(--text-muted);
+  opacity: 0.7;
+  margin-bottom: var(--space-1);
+}
+
+.empty-state-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.empty-state > .btn-primary,
+.empty-state > .btn-secondary {
+  margin-top: var(--space-2);
 }
 
 .seed-spinner {
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.15);
-  border-top-color: rgba(255, 255, 255, 0.6);
+  border: 2px solid var(--border-medium);
+  border-top-color: var(--text-secondary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
+}
+
+/* Subtle loading placeholder: <div class="skeleton"> sized by its parent */
+.skeleton {
+  display: block;
+  min-height: 1em;
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, var(--bg-card) 25%, var(--bg-surface-hover) 50%, var(--bg-card) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .seed-spinner {
+    animation-duration: 3s;
+  }
 }
 
 .card-icon {
@@ -71,40 +116,57 @@
   color: var(--text-secondary);
 }
 
+/* Legacy form buttons: kept in step with the .btn-* family */
 .cancel-btn,
 .save-btn {
-  padding: 10px 20px;
-  border-radius: 8px;
+  min-height: var(--control-h);
+  padding: 0 16px;
+  border-radius: var(--radius-md);
   font-family: var(--font-sans);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.cancel-btn:active:not(:disabled),
+.save-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
 }
 
 .cancel-btn {
-  background: transparent;
-  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-medium);
   color: var(--text-primary);
+  font-weight: 500;
 }
 
 .cancel-btn:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
 }
 
 .save-btn {
-  background: #a855f7;
-  border: 1px solid rgba(168, 85, 247, 0.3);
-  color: #fff;
+  background: var(--primary);
+  border: 1px solid transparent;
+  color: var(--primary-fg);
 }
 
-.save-btn:hover {
-  background: #b55fe6;
+.save-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
 }
 
-.save-btn:disabled {
+.save-btn:disabled,
+.cancel-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.cancel-btn:focus-visible,
+.save-btn:focus-visible,
+.btn-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .buttons-wrapper {
@@ -117,25 +179,27 @@
 .btn-back {
   background: transparent;
   color: var(--text-secondary);
-  border: 1px solid var(--border-color);
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 0.8rem;
+  border: 1px solid var(--border-medium);
+  min-height: var(--control-h-sm);
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .btn-back:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
 }
 
 .glass-panel {
-  background: rgba(30, 30, 35, 0.8);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
   padding: 16px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-lg);
 }
 
 .counter {

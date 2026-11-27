@@ -11,8 +11,9 @@ chromadb
 sentence-transformers
 langchain-chroma
 python-multipart
-edge-tts
 httpx
 pywebpush
 ddgs
 transformers
+# Free cloud voice (Microsoft Edge voices). Microsoft changes its handshake now and then; 7.2.x gets 403s.
+edge-tts>=7.3.1

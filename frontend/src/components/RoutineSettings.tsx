@@ -1,7 +1,9 @@
 import { privateFetch } from '../utils/apiClient';
 import React, { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '../config';
+import { Sparkles } from './AreaIcons';
 import type { ChatSession } from '../types';
+import { formatClock12 } from '../utils/istDate';
 
 interface Routine {
   id: number;
@@ -167,7 +169,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
     }
   };
 
-  if (loading) return <div className="routine-loading">Loading Custom Features...</div>;
+  if (loading) return <div className="routine-loading" role="status" aria-label="Loading custom features"><span /><span /></div>;
 
   return (
     <div className="routines-settings-wrapper">
@@ -181,13 +183,14 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
           </div>
           
           <p className="routines-intro-text">
-            Build your own dynamic check-ins, journal modules, or workout prompts. 
+            Build your own journal modules, reflection sessions or workout prompts. 
             The system prompt adapts automatically whenever these routines are running.
           </p>
 
           <div className="routines-grid">
             {routines.length === 0 ? (
               <div className="no-routines">
+                <Sparkles size={22} aria-hidden="true" />
                 <p>No custom features created yet. Add one to customize your mentor's routines!</p>
               </div>
             ) : (
@@ -197,7 +200,7 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
                     <div className="routine-card-title-row">
                       <h4>{routine.name}</h4>
                       <span className={`trigger-badge ${routine.trigger_type}`}>
-                        {routine.trigger_type === 'schedule' ? `Daily @ ${routine.schedule_time}` : 'Manual'}
+                        {routine.trigger_type === 'schedule' ? `Daily at ${formatClock12(routine.schedule_time)}` : 'Manual'}
                       </span>
                     </div>
                     {routine.description && <p className="routine-card-desc">{routine.description}</p>}
@@ -210,8 +213,9 @@ export const RoutineSettings: React.FC<RoutineSettingsProps> = ({ userId, onTrig
                   <div className="routine-card-actions">
                     <div className="toggle-wrapper">
                       <label className="switch">
-                        <input 
-                          type="checkbox" 
+                        <input
+                          type="checkbox"
+                          aria-label={`${routine.name} enabled`}
                           checked={routine.is_enabled === 1} 
                           onChange={() => handleToggle(routine)}
                         />

@@ -31,36 +31,28 @@ beforeEach(() => {
   }));
 });
 
-it('loads saved opt-out and pause, then saves only the changed preference', async () => {
-  const notify = vi.fn();
-  const view = renderWithProviders(<NotificationsSection userId="12345" onNotify={notify} />);
-  const pause = screen.getByRole('switch', { name: 'Pause proactive check-ins' });
-  await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'));
-  expect(screen.getByRole('switch', { name: 'Toggle web push notifications' })).toHaveAttribute('aria-checked', 'false');
-  fireEvent.click(pause);
-  await waitFor(() => expect(saved).toEqual([{ user_id: 12345, proactive_paused: false }]));
-  expect(enabled).toBe(false);
-  view.unmount();
+it('loads the saved opt-out and shows no check-in controls', async () => {
   renderWithProviders(<NotificationsSection userId="12345" />);
-  await waitFor(() => expect(screen.getByRole('switch', { name: 'Pause proactive check-ins' })).toHaveAttribute('aria-checked', 'false'));
+  const push = screen.getByRole('switch', { name: 'Toggle web push notifications' });
+  await waitFor(() => expect(push).toHaveAttribute('aria-checked', 'false'));
+  expect(screen.queryByRole('switch', { name: /check-in/i })).not.toBeInTheDocument();
+  expect(saved).toEqual([]);
 });
 
-it('does not claim success on a failed save and restores the saved pause state', async () => {
-  const notify = vi.fn(); fail = true;
+it('does not claim success on a failed save', async () => {
+  const notify = vi.fn(); fail = true; enabled = true;
   renderWithProviders(<NotificationsSection userId="12345" onNotify={notify} />);
-  const pause = screen.getByRole('switch', { name: 'Pause proactive check-ins' });
-  await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'));
-  fireEvent.click(pause);
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Toggle web push notifications' })).toHaveAttribute('aria-checked', 'true'));
+  fireEvent.change(screen.getByLabelText('Quiet hours start'), { target: { value: '23:00' } });
   await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })));
-  await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'));
   expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
 });
-
 
 it('does not report a successful test push when no device accepted it', async () => {
   const notify = vi.fn();
   renderWithProviders(<NotificationsSection userId="12345" onNotify={notify} />);
-  await waitFor(() => expect(screen.getByRole('switch', { name: 'Pause proactive check-ins' })).toHaveAttribute('aria-checked', 'true'));
+  enabled = false;
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send Test Notification' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send Test Notification' }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'No Push Sent', type: 'info' })));
 });

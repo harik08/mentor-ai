@@ -52,7 +52,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language = 'text', value, 
       <div className="code-block-header">
         <span className="code-block-lang">{displayLang}</span>
         <button
-          className="code-block-copy-btn"
+          className={`code-block-copy-btn ${copied ? 'is-copied' : ''}`}
           onClick={handleCopy}
           aria-label={copied ? 'Copied code to clipboard' : 'Copy code to clipboard'}
           title={copied ? 'Copied!' : 'Copy code'}

@@ -10,6 +10,17 @@ export function istTodayStr(): string {
   }).format(new Date());
 }
 
+/**
+ * Backend accountability day (app/accountability/tracker.py, ACC_DAY_ROLLOVER_HOUR = 2):
+ * the day for date D runs until D+1 02:00 IST, so between 00:00 and 02:00 IST it is still "yesterday".
+ * Subtracting the rollover hours from the instant, then taking the IST date, gives exactly that rule.
+ */
+export const ACCOUNTABILITY_ROLLOVER_HOUR = 2;
+
+export function accountabilityTodayStr(now: Date = new Date()): string {
+  return istFormatKey(new Date(now.getTime() - ACCOUNTABILITY_ROLLOVER_HOUR * 3_600_000));
+}
+
 export function istNowParts(): { hour: number; minute: number } {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: IST_TZ,
@@ -23,6 +34,14 @@ export function istNowParts(): { hour: number; minute: number } {
 
 export function formatIstDate(dateStr: string, opts: Intl.DateTimeFormatOptions): string {
   return new Date(`${dateStr}T12:00:00+05:30`).toLocaleDateString('en-IN', { timeZone: IST_TZ, ...opts });
+}
+
+/** "20:05" -> "8:05 PM". Returns the input untouched when it is not an HH:MM time. */
+export function formatClock12(hhmm: string | null | undefined): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(hhmm ?? '');
+  if (!match) return hhmm ?? '';
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? 'PM' : 'AM'}`;
 }
 
 export function addDays(dateStr: string, delta: number): string {

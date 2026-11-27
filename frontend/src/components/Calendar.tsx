@@ -1,10 +1,11 @@
-import { privateFetch } from '../utils/apiClient';
-import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '../config';
 import { Modal } from './ui/Modal';
 import { fetchJsonWithRetry, getErrorMessage } from '../utils/apiClient';
+import { Check, ChevronLeft, ChevronRight, SkipForward, Target, Trash2, CalendarDays, BellRing } from './AreaIcons';
+import { accountabilityTodayStr, istTodayStr, formatIstDate, addDays } from '../utils/istDate';
 import type { GoalData } from '../types';
-import { useTicker } from '../hooks/useTicker';
+import { requestGameRefresh } from '../utils/gameApi';
 
 export interface TrackerItem {
   instance_id: number;
@@ -18,22 +19,12 @@ export interface TrackerItem {
   streak: number;
   longest_streak: number;
   goal_title?: string;
-  note?: string;
-  skip_reason?: string;
-  completed_at?: string | null;
 }
 
 export interface DayTrackerView {
   date: string;
   items: TrackerItem[];
-  counts: {
-    total: number;
-    done: number;
-    pending: number;
-    skipped: number;
-    missed: number;
-    unknown: number;
-  };
+  counts: { total: number; done: number; pending: number; skipped: number; missed: number; unknown: number };
   completion_rate: number;
 }
 
@@ -46,9 +37,13 @@ export interface ScheduledTask {
   is_completed: number;
 }
 
+type Notify = (msg: { title: string; desc: string; type: 'success' | 'error' | 'info' }) => void;
+
 export interface CalendarProps {
   userId: number;
-  onNotify?: (msg: { title: string; desc: string; type: 'success' | 'error' | 'info' }) => void;
+  onNotify?: Notify;
+  /** Shows a back button that returns to the chat. */
+  onClose?: () => void;
 }
 
 export interface CalendarDialogProps extends CalendarProps {
@@ -56,888 +51,419 @@ export interface CalendarDialogProps extends CalendarProps {
   onClose: () => void;
 }
 
-import { istTodayStr, formatIstDate, addDays } from '../utils/istDate';
+type Tab = 'today' | 'month' | 'reminders';
+type MonthData = { days: Record<string, { counts: { total: number; done: number }; status: string }> };
 
-export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify }) => {
-  const getTodayStr = istTodayStr;
+const SUGGESTIONS = ['Gym', 'In bed by 1:00 AM', '1 hour of AI learning', 'No Reels after midnight'];
+const RING = 2 * Math.PI * 26;
 
-  const [selectedDate, setSelectedDate] = useState<string>(getTodayStr);
-  const [activeTab, setActiveTab] = useState<'tasks' | 'scheduled' | 'month'>('tasks');
-  const [dayView, setDayView] = useState<DayTrackerView | null>(null);
-  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
+const sendJson = (url: string, method: string, body?: unknown) => fetchJsonWithRetry(`${API_BASE}${url}`, {
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+}, { retries: 0 });
+
+const shiftMonth = (dateStr: string, delta: number) => {
+  const [year, month] = dateStr.split('-').map(Number);
+  const next = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return next.toISOString().slice(0, 10);
+};
+
+const IST_TZ = 'Asia/Kolkata';
+
+/** Reminder times are stored as IST wall-clock strings ("2026-08-25 20:00:00"); show them like "Today, 8:00 PM". */
+const formatReminderTime = (raw: string): string => {
+  const iso = raw.trim().replace(' ', 'T');
+  const when = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}+05:30`);
+  if (Number.isNaN(when.getTime())) return 'Time not set';
+  const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: IST_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(when);
+  const now = istTodayStr();
+  const clock = when.toLocaleTimeString('en-IN', { timeZone: IST_TZ, hour: 'numeric', minute: '2-digit', hour12: true }).toUpperCase();
+  const label = dayKey === now ? 'Today'
+    : dayKey === addDays(now, 1) ? 'Tomorrow'
+    : dayKey === addDays(now, -1) ? 'Yesterday'
+    : when.toLocaleDateString('en-IN', { timeZone: IST_TZ, weekday: 'short', day: 'numeric', month: 'short' });
+  return `${label}, ${clock}`;
+};
+
+const dayStatus = (info?: { counts: { total: number; done: number }; status: string }): string => {
+  if (!info || info.counts.total === 0) return '';
+  if (info.status === 'completed' || info.status === 'partial' || info.status === 'missed') return info.status;
+  return info.counts.done === info.counts.total ? 'completed' : '';
+};
+
+export const CalendarView: React.FC<CalendarProps> = ({ userId, onNotify, onClose }) => {
+  const [selectedDate, setSelectedDate] = useState<string>(() => accountabilityTodayStr());
+  const [tab, setTab] = useState<Tab>('today');
+  const [day, setDay] = useState<DayTrackerView | null>(null);
+  const [reminders, setReminders] = useState<ScheduledTask[]>([]);
   const [goals, setGoals] = useState<GoalData[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string>('');
-  const [refreshTick, setRefreshTick] = useState(0);
-  const [monthData, setMonthData] = useState<{ days: Record<string, { counts: { total: number; done: number; missed: number }; status: string }> } | null>(null);
+  const [month, setMonth] = useState<MonthData | null>(null);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  const [title, setTitle] = useState('');
+  const [repeats, setRepeats] = useState(true);
+  const [time, setTime] = useState('');
+  const [goalId, setGoalId] = useState('');
+  const [goalTitle, setGoalTitle] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const { tickerData } = useTicker(userId);
-  const tickerProgress = Number.isFinite(tickerData?.progress_pct) ? Math.min(100, Math.max(0, tickerData!.progress_pct)) : 0;
-
-  // New Commitment State
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newKind, setNewKind] = useState<'task' | 'habit'>('task');
-  const [newTimeOfDay, setNewTimeOfDay] = useState('');
-  const [newGoalId, setNewGoalId] = useState<number | ''>('');
-  const [submittingTask, setSubmittingTask] = useState(false);
-
-  // Skip reason modal
-  const [skipTarget, setSkipTarget] = useState<TrackerItem | null>(null);
-  const [skipReason, setSkipReason] = useState('');
-
-  // 7-day strip centered around selectedDate
-  const dateStrip = useMemo(() => {
-    const current = new Date(selectedDate + 'T12:00:00');
-    const dates: { dateStr: string; dayName: string; dayNum: number; isToday: boolean; isSelected: boolean }[] = [];
-    const todayStr = getTodayStr();
-
-    for (let i = -3; i <= 3; i++) {
-      const d = new Date(current);
-      d.setDate(current.getDate() + i);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      const dateStr = `${year}-${month}-${day}`;
-      const dayName = d.toLocaleDateString(undefined, { weekday: 'short' });
-      const dayNum = d.getDate();
-
-      dates.push({
-        dateStr,
-        dayName,
-        dayNum,
-        isToday: dateStr === todayStr,
-        isSelected: dateStr === selectedDate,
-      });
-    }
-    return dates;
-  }, [selectedDate]);
-
-  // Load Month Grid data
-  const loadMonthData = useCallback(async () => {
-    try {
-      const current = new Date(selectedDate + 'T12:00:00');
-      const year = current.getFullYear();
-      const month = current.getMonth() + 1;
-      const data = await fetchJsonWithRetry<{ days: Record<string, any> }>(
-        `${API_BASE}/api/tracker/month?user_id=${userId}&year=${year}&month=${month}`,
-        {},
-        { retries: 1 }
-      );
-      setMonthData(data);
-    } catch {
-      // Ignore non-critical month grid error
-    }
-  }, [userId, selectedDate]);
-
+  // The backend's day rolls over at 02:00 IST, so "today" must too (see accountabilityTodayStr).
+  const today = accountabilityTodayStr();
+  const reload = useCallback(() => setTick((value) => value + 1), []);
   useEffect(() => {
-    if (activeTab === 'month') {
-      loadMonthData();
-    }
-  }, [activeTab, loadMonthData, refreshTick]);
-
-  // Mark all pending tasks done
-  const handleMarkAllDone = async () => {
-    try {
-      const res = await privateFetch(`${API_BASE}/api/tracker/mark-all-done`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, date: selectedDate }),
-      });
-      if (res.ok) {
-        setRefreshTick((t) => t + 1);
-        onNotify?.({ title: 'All Completed', desc: 'All pending tasks marked as done for today.', type: 'success' });
-      }
-    } catch {
-      onNotify?.({ title: 'Error', desc: 'Could not mark all tasks as done.', type: 'error' });
-    }
-  };
-
-  // Load tracker data for the selected day
-  const loadDayData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const [dayData, schedData, goalsData] = await Promise.all([
-        fetchJsonWithRetry<DayTrackerView>(
-          `${API_BASE}/api/tracker/day?user_id=${userId}&date=${selectedDate}`,
-          {},
-          { retries: 1 }
-        ),
-        fetchJsonWithRetry<{ tasks?: ScheduledTask[] }>(
-          `${API_BASE}/api/tasks/?user_id=${userId}`,
-          {},
-          { retries: 1 }
-        ).catch(() => ({ tasks: [] })),
-        fetchJsonWithRetry<GoalData[]>(
-          `${API_BASE}/api/goals?user_id=${userId}`,
-          {},
-          { retries: 1 }
-        ).catch(() => []),
-      ]);
-
-      setDayView(dayData);
-      setScheduledTasks(schedData.tasks || []);
-      setGoals(goalsData || []);
-    } catch (err) {
-      console.error('Error fetching calendar data:', err);
-      setError(getErrorMessage(err, 'Could not load daily tasks.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [userId, selectedDate]);
+    window.addEventListener('goals:changed', reload);
+    return () => window.removeEventListener('goals:changed', reload);
+  }, [reload]);
+  const fail = (title_: string, failure: unknown) =>
+    onNotify?.({ title: title_, desc: getErrorMessage(failure, 'Please retry.'), type: 'error' });
 
   useEffect(() => {
     let ignore = false;
-    async function fetchCalendar() {
-      setLoading(true);
+    const get = <T,>(url: string) => fetchJsonWithRetry<T>(`${API_BASE}${url}`, {}, { retries: 1 });
+    Promise.all([
+      get<DayTrackerView>(`/api/tracker/day?user_id=${userId}&date=${selectedDate}`),
+      get<{ tasks?: ScheduledTask[] }>(`/api/tasks/?user_id=${userId}`).catch(() => ({ tasks: [] })),
+      get<{ goals?: GoalData[] }>(`/api/goals?user_id=${userId}`).catch(() => ({ goals: [] })),
+    ]).then(([dayView, tasks, goalData]) => {
+      if (ignore) return;
+      setDay({ ...dayView, date: selectedDate });
+      setReminders(tasks.tasks || []);
+      setGoals((goalData.goals || []).filter((goal) => goal.status === 'active'));
       setError('');
-      try {
-        const [dayData, schedData, goalsData] = await Promise.all([
-          fetchJsonWithRetry<DayTrackerView>(
-            `${API_BASE}/api/tracker/day?user_id=${userId}&date=${selectedDate}`,
-            {},
-            { retries: 1 }
-          ),
-          fetchJsonWithRetry<{ tasks?: ScheduledTask[] }>(
-            `${API_BASE}/api/tasks/?user_id=${userId}`,
-            {},
-            { retries: 1 }
-          ).catch(() => ({ tasks: [] })),
-          fetchJsonWithRetry<GoalData[]>(
-            `${API_BASE}/api/goals?user_id=${userId}`,
-            {},
-            { retries: 1 }
-          ).catch(() => []),
-        ]);
-
-        if (!ignore) {
-          setDayView(dayData);
-          setScheduledTasks(schedData.tasks || []);
-          setGoals(goalsData || []);
-        }
-      } catch (err) {
-        if (!ignore) {
-          console.error('Error fetching calendar data:', err);
-          setError(getErrorMessage(err, 'Could not load daily tasks.'));
-        }
-      } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
-      }
-    }
-
-    fetchCalendar();
-    return () => {
-      ignore = true;
-    };
-  }, [userId, selectedDate, refreshTick]);
-
-  // Toggle Task / Habit status
-  const handleToggleTaskStatus = async (item: TrackerItem) => {
-    const nextStatus: 'pending' | 'done' = item.status === 'done' ? 'pending' : 'done';
-
-    // Optimistic UI Update
-    setDayView((prev) => {
-      if (!prev) return prev;
-      const updatedItems: TrackerItem[] = prev.items.map((it) =>
-        it.instance_id === item.instance_id ? { ...it, status: nextStatus } : it
-      );
-      const doneCount = updatedItems.filter((it) => it.status === 'done').length;
-      return {
-        ...prev,
-        items: updatedItems,
-        counts: {
-          ...prev.counts,
-          done: doneCount,
-          pending: updatedItems.filter((it) => it.status === 'pending').length,
-        },
-        completion_rate: prev.counts.total > 0 ? doneCount / prev.counts.total : 0,
-      };
+    }).catch((failure) => {
+      if (!ignore) setError(getErrorMessage(failure, 'Could not load your day.'));
     });
+    return () => { ignore = true; };
+  }, [userId, selectedDate, tick]);
 
+  const monthKey = selectedDate.slice(0, 7);
+  useEffect(() => {
+    if (tab !== 'month') return;
+    let ignore = false;
+    const [year, monthNumber] = monthKey.split('-').map(Number);
+    fetchJsonWithRetry<MonthData>(`${API_BASE}/api/tracker/month?user_id=${userId}&year=${year}&month=${monthNumber}`)
+      .then((data) => { if (!ignore) setMonth(data); })
+      .catch(() => { /* the grid still works without the dots */ });
+    return () => { ignore = true; };
+  }, [tab, monthKey, userId, tick]);
+
+  // A day that has not finished loading must not show the previous day's list.
+  const view = day?.date === selectedDate ? day : null;
+  const items = view?.items ?? [];
+  const done = items.filter((item) => item.status === 'done').length;
+  const percent = items.length ? Math.round((done / items.length) * 100) : 0;
+
+  const setStatus = async (item: TrackerItem, status: 'done' | 'pending' | 'skipped') => {
+    // Tick immediately; the reload afterwards brings streaks up to date.
+    setDay((current) => current && {
+      ...current,
+      items: current.items.map((other) => (other.instance_id === item.instance_id ? { ...other, status } : other)),
+    });
     try {
-      const res = await privateFetch(`${API_BASE}/api/tracker/instances/${item.instance_id}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      if (!res.ok) {
-        throw new Error('Failed to update task');
-      }
-      setRefreshTick((t) => t + 1);
-    } catch (err) {
-      console.error('Failed to update status:', err);
-      onNotify?.({ title: 'Error', desc: 'Could not update task status.', type: 'error' });
-      loadDayData();
-    }
-  };
-
-  // Submit Skip
-  const handleConfirmSkip = async () => {
-    if (!skipTarget) return;
-    try {
-      const res = await privateFetch(`${API_BASE}/api/tracker/instances/${skipTarget.instance_id}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'skipped',
-          confirmed: true,
-          skip_reason: skipReason.trim() || 'Skipped for today',
-        }),
-      });
-      if (res.ok) {
-        setSkipTarget(null);
-        setSkipReason('');
-        setRefreshTick((t) => t + 1);
-        onNotify?.({ title: 'Task Skipped', desc: 'Item marked as skipped.', type: 'info' });
-      }
-    } catch {
-      onNotify?.({ title: 'Error', desc: 'Failed to skip task.', type: 'error' });
-    }
-  };
-
-  // Create new task or habit
-  const handleCreateCommitment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim()) return;
-
-    setSubmittingTask(true);
-    try {
-      const res = await privateFetch(`${API_BASE}/api/tracker/commitments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: userId,
-          title: newTitle.trim(),
-          description: newDescription.trim(),
-          kind: newKind,
-          time_of_day: newTimeOfDay || '',
-          start_date: selectedDate,
-          goal_id: newGoalId ? Number(newGoalId) : undefined,
-        }),
-      });
-
-      if (res.ok) {
-        setNewTitle('');
-        setNewDescription('');
-        setNewTimeOfDay('');
-        setNewGoalId('');
-        setShowAddForm(false);
-        setRefreshTick((t) => t + 1);
-        onNotify?.({
-          title: 'Added to Calendar',
-          desc: `New ${newKind} "${newTitle.trim()}" added.`,
-          type: 'success',
-        });
-      } else {
-        throw new Error();
-      }
-    } catch {
-      onNotify?.({ title: 'Error', desc: 'Failed to create daily task.', type: 'error' });
+      await sendJson(`/api/tracker/instances/${item.instance_id}/status`, 'POST',
+        status === 'skipped' ? { status, confirmed: true, skip_reason: 'Skipped for the day' } : { status });
+    } catch (failure) {
+      fail('Could not update', failure);
     } finally {
-      setSubmittingTask(false);
+      reload();
+      requestGameRefresh();
     }
   };
 
-  // Date formatting helpers
-  const formatSelectedDateHeader = (dateStr: string) => {
+  const removeItem = async (item: TrackerItem) => {
+    if (!window.confirm(`Stop tracking “${item.title}”? Past ticks are kept.`)) return;
     try {
-      return formatIstDate(dateStr, {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-    } catch {
-      return dateStr;
+      await sendJson(`/api/tracker/commitments/${item.commitment_id}`, 'DELETE');
+      setDay((current) => current && { ...current, items: current.items.filter((other) => other.commitment_id !== item.commitment_id) });
+      reload();
+    } catch (failure) {
+      fail('Could not remove', failure);
     }
   };
 
-  const renderMonthGrid = () => {
-    const current = new Date(selectedDate + 'T12:00:00');
-    const year = current.getFullYear();
-    const month = current.getMonth();
-    const monthName = current.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-
-    const firstDayOfMonth = new Date(year, month, 1);
-    const startingDayOfWeek = (firstDayOfMonth.getDay() + 6) % 7;
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    const cells = [];
-    for (let i = 0; i < startingDayOfWeek; i++) {
-      cells.push(<div key={`blank-start-${i}`} className="calendar-month-cell is-outside" />);
+  const addItem = async (name: string) => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    try {
+      await sendJson('/api/tracker/commitments', 'POST', {
+        user_id: userId,
+        title: name.trim(),
+        kind: repeats ? 'habit' : 'task',
+        schedule_json: JSON.stringify({ freq: repeats ? 'daily' : 'once' }),
+        time_of_day: time,
+        start_date: selectedDate,
+        goal_id: goalId ? Number(goalId) : undefined,
+      });
+      setTitle(''); setTime(''); setGoalId('');
+      reload();
+    } catch (failure) {
+      fail('Could not add', failure);
+    } finally {
+      setBusy(false);
     }
+  };
 
-    for (let d = 1; d <= daysInMonth; d++) {
-      const monthStr = String(month + 1).padStart(2, '0');
-      const dayStr = String(d).padStart(2, '0');
-      const dateStr = `${year}-${monthStr}-${dayStr}`;
-      const dayInfo = monthData?.days?.[dateStr];
-      const isSelected = dateStr === selectedDate;
-
-      cells.push(
-        <div
-          key={dateStr}
-          className={`calendar-month-cell ${isSelected ? 'is-selected' : ''}`}
-          onClick={() => {
-            setSelectedDate(dateStr);
-            setActiveTab('tasks');
-          }}
-        >
-          <span className="calendar-month-date-num">{d}</span>
-          {dayInfo && (
-            <span
-              className={`calendar-month-dot ${dayInfo.status}`}
-              title={`${dayInfo.counts.done}/${dayInfo.counts.total} completed`}
-            />
-          )}
-        </div>
-      );
+  const addGoal = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!goalTitle.trim() || busy) return;
+    setBusy(true);
+    try {
+      await sendJson('/api/goals', 'POST', { user_id: userId, title: goalTitle.trim(), category: 'General' });
+      setGoalTitle('');
+      reload();
+    } catch (failure) {
+      fail('Could not add the goal', failure);
+    } finally {
+      setBusy(false);
     }
+  };
 
-    return (
-      <div className="calendar-month-grid-wrapper">
-        <div className="calendar-month-header">
-          <h3 className="calendar-month-title">{monthName}</h3>
-          <div className="calendar-date-nav">
-            <button
-              className="calendar-nav-arrow"
-              onClick={() => {
-                const prev = new Date(year, month - 1, 1);
-                setSelectedDate(prev.toISOString().split('T')[0]);
-              }}
-            >
-              ‹
-            </button>
-            <button
-              className="calendar-nav-arrow"
-              onClick={() => {
-                const next = new Date(year, month + 1, 1);
-                setSelectedDate(next.toISOString().split('T')[0]);
-              }}
-            >
-              ›
-            </button>
-          </div>
-        </div>
-        <div className="calendar-month-grid">
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((h) => (
-            <div key={h} className="calendar-month-day-header">
-              {h}
-            </div>
-          ))}
-          {cells}
-        </div>
+  const completeGoal = async (goal: GoalData) => {
+    if (!window.confirm(`Mark the goal “${goal.title}” as achieved?`)) return;
+    try {
+      await sendJson(`/api/goals/${goal.id}`, 'PUT', { status: 'completed', progress: 100 });
+      onNotify?.({ title: 'Goal achieved', desc: goal.title, type: 'success' });
+      reload();
+      requestGameRefresh();
+    } catch (failure) {
+      fail('Could not update the goal', failure);
+    }
+  };
+
+  const heading = selectedDate === today ? 'Today' : formatIstDate(selectedDate, { weekday: 'long' });
+  const week = Array.from({ length: 7 }, (_, index) => addDays(selectedDate, index - 3));
+
+  const renderToday = () => (
+    <>
+      <div className="hub-week" role="group" aria-label="Choose a day">
+        <button type="button" className="hub-arrow" onClick={() => setSelectedDate(addDays(selectedDate, -7))} aria-label="Previous week"><ChevronLeft size={18} aria-hidden="true" /></button>
+        {week.map((date) => (
+          <button
+            type="button"
+            key={date}
+            className={`hub-day ${date === selectedDate ? 'is-selected' : ''} ${date === today ? 'is-today' : ''}`}
+            aria-pressed={date === selectedDate}
+            onClick={() => setSelectedDate(date)}
+          >
+            <span>{formatIstDate(date, { weekday: 'narrow' })}</span>
+            <strong>{Number(date.slice(8))}</strong>
+            <i className={`hub-day-dot ${dayStatus(month?.days?.[date])}`} aria-hidden="true" />
+          </button>
+        ))}
+        <button type="button" className="hub-arrow" onClick={() => setSelectedDate(addDays(selectedDate, 7))} aria-label="Next week"><ChevronRight size={18} aria-hidden="true" /></button>
       </div>
+
+      <section className={`hub-progress ${items.length > 0 && done === items.length ? 'is-complete' : ''}`} aria-live="polite">
+        <svg viewBox="0 0 64 64" className="hub-ring" aria-hidden="true">
+          <circle cx="32" cy="32" r="26" className="hub-ring-track" />
+          <circle cx="32" cy="32" r="26" className="hub-ring-fill" strokeDasharray={RING} strokeDashoffset={RING * (1 - percent / 100)} />
+        </svg>
+        <span className="hub-ring-label" aria-hidden="true">{items.length ? `${percent}%` : '–'}</span>
+        <div className="hub-progress-text">
+          <h3>{items.length ? `${done} of ${items.length} completed` : 'Nothing to tick yet'}</h3>
+          <p>{items.length === 0 ? 'Add the few things you want to do daily.' : done === items.length ? 'All done. Nicely handled.' : `${items.length - done} left for ${selectedDate === today ? 'today' : 'this day'}.`}</p>
+        </div>
+      </section>
+
+      {error ? (
+        <div className="hub-empty" role="alert"><p>{error}</p><button type="button" className="btn-secondary" onClick={reload}>Try again</button></div>
+      ) : !view ? (
+        <div className="hub-skeleton" role="status" aria-label="Loading your day"><span /><span /><span /></div>
+      ) : (
+        <ul className="hub-list">
+          {items.length === 0 && (
+            <li className="hub-empty hub-empty-card"><CalendarDays size={22} aria-hidden="true" /><span>Nothing planned for this day.</span></li>
+          )}
+          {items.map((item) => {
+            const checked = item.status === 'done';
+            return (
+              <li key={item.instance_id} className={`hub-item is-${item.status}`}>
+                <button
+                  type="button"
+                  className={`hub-check ${checked ? 'is-checked' : ''}`}
+                  onClick={() => void setStatus(item, checked ? 'pending' : 'done')}
+                  aria-label={checked ? `Uncomplete ${item.title}` : `Complete ${item.title}`}
+                  aria-pressed={checked}
+                >
+                  {checked && <Check size={18} strokeWidth={3} aria-hidden="true" />}
+                </button>
+                <div className="hub-item-text">
+                  <span className="hub-item-title">{item.title}</span>
+                  <span className="hub-item-meta">
+                    {item.due_time && <span>{item.due_time}</span>}
+                    {item.streak > 0 && <span className="hub-streak">🔥 {item.streak}d</span>}
+                    {item.goal_title && <span>🎯 {item.goal_title}</span>}
+                    {item.status === 'skipped' && <span>Skipped</span>}
+                    {item.status === 'missed' && <span>Missed</span>}
+                  </span>
+                </div>
+                <div className="hub-item-actions">
+                  {item.status === 'pending' && (
+                    <button type="button" className="hub-icon" onClick={() => void setStatus(item, 'skipped')} aria-label={`Skip ${item.title}`} title="Skip for today">
+                      <SkipForward size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button type="button" className="hub-icon is-danger" onClick={() => void removeItem(item)} aria-label={`Remove ${item.title}`} title="Stop tracking">
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <form className="hub-add" onSubmit={(event) => { event.preventDefault(); void addItem(title); }}>
+        <div className="hub-add-row">
+          <input className="hub-input" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} placeholder="Add a task or habit…" aria-label="New task or habit" />
+          <button type="submit" className="btn-primary" disabled={busy || !title.trim()}>Add</button>
+        </div>
+        {title.trim() && (
+          <div className="hub-add-options">
+            <select className="hub-input" value={repeats ? 'daily' : 'once'} onChange={(event) => setRepeats(event.target.value === 'daily')} aria-label="How often">
+              <option value="daily">Every day</option>
+              <option value="once">Only this day</option>
+            </select>
+            <input className="hub-input" type="time" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Time (optional)" />
+            {goals.length > 0 && (
+              <select className="hub-input" value={goalId} onChange={(event) => setGoalId(event.target.value)} aria-label="Linked goal (optional)">
+                <option value="">No linked goal</option>
+                {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
+              </select>
+            )}
+          </div>
+        )}
+        {view && items.length === 0 && (
+          <div className="hub-suggestions">
+            {SUGGESTIONS.map((name) => (
+              <button type="button" key={name} className="hub-chip" disabled={busy} onClick={() => void addItem(name)}>+ {name}</button>
+            ))}
+          </div>
+        )}
+      </form>
+
+      <section className="hub-goals">
+        <h3>Goals</h3>
+        <p className="hub-hint">Your mentor knows these and may ask about them when it fits the conversation.</p>
+        <ul className="hub-list">
+          {goals.map((goal) => (
+            <li key={goal.id} className="hub-item">
+              <span className="hub-goal-dot" aria-hidden="true"><Target size={18} /></span>
+              <div className="hub-item-text">
+                <span className="hub-item-title">{goal.title}</span>
+                {goal.progress > 0 && (
+                  <span className="hub-goal-progress">
+                    <progress max={100} value={Math.min(100, goal.progress)} aria-label={`${goal.title} progress`} />
+                    <span>{Math.round(goal.progress)}%</span>
+                  </span>
+                )}
+              </div>
+              <button type="button" className="hub-ghost" onClick={() => void completeGoal(goal)}>
+                <Check size={14} aria-hidden="true" />Achieved
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form className="hub-add-row" onSubmit={addGoal}>
+          <input className="hub-input" value={goalTitle} maxLength={200} onChange={(event) => setGoalTitle(event.target.value)} placeholder="Add a goal…" aria-label="New goal" />
+          <button type="submit" className="btn-secondary" disabled={busy || !goalTitle.trim()}>Add goal</button>
+        </form>
+      </section>
+    </>
+  );
+
+  const renderMonth = () => {
+    const [year, monthNumber] = monthKey.split('-').map(Number);
+    const blanks = (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7;
+    const length = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    return (
+      <>
+        <div className="hub-month-head">
+          <button type="button" className="hub-arrow" onClick={() => setSelectedDate(shiftMonth(selectedDate, -1))} aria-label="Previous month"><ChevronLeft size={18} aria-hidden="true" /></button>
+          <h3>{formatIstDate(`${monthKey}-01`, { month: 'long', year: 'numeric' })}</h3>
+          <button type="button" className="hub-arrow" onClick={() => setSelectedDate(shiftMonth(selectedDate, 1))} aria-label="Next month"><ChevronRight size={18} aria-hidden="true" /></button>
+        </div>
+        <div className="hub-month">
+          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((name) => <span key={name} className="hub-month-weekday">{name}</span>)}
+          {Array.from({ length: blanks }, (_, index) => <span key={`blank-${index}`} />)}
+          {Array.from({ length }, (_, index) => {
+            const date = `${monthKey}-${String(index + 1).padStart(2, '0')}`;
+            const info = month?.days?.[date];
+            return (
+              <button
+                type="button"
+                key={date}
+                className={`hub-month-day ${date === today ? 'is-today' : ''} ${info ? `is-${info.status}` : ''}`}
+                onClick={() => { setSelectedDate(date); setTab('today'); }}
+                aria-label={info ? `${date}: ${info.counts.done} of ${info.counts.total} completed` : date}
+              >
+                {index + 1}
+              </button>
+            );
+          })}
+        </div>
+        <p className="hub-hint hub-legend"><span className="is-completed">All done</span><span className="is-partial">Partly</span><span className="is-missed">Missed</span></p>
+      </>
     );
   };
 
-  const pendingItems = dayView?.items.filter((it) => it.status === 'pending' || it.status === 'unknown') || [];
-  const completedItems = dayView?.items.filter((it) => it.status === 'done') || [];
-  const otherItems = dayView?.items.filter((it) => it.status === 'skipped' || it.status === 'missed') || [];
+  const renderReminders = () => (
+    <>
+      <p className="hub-hint">Reminders saved in the app. Ask in chat, for example “remind me to sleep at 12:30”.</p>
+      {reminders.length === 0 ? (
+        <p className="hub-empty hub-empty-card"><BellRing size={22} aria-hidden="true" /><span>No reminders saved.</span></p>
+      ) : (
+        <ul className="hub-list">
+          {reminders.map((reminder) => (
+            <li key={reminder.id} className={`hub-item ${reminder.is_completed ? 'is-done' : ''}`}>
+              <div className="hub-item-text">
+                <span className="hub-item-title">{reminder.title}</span>
+                <span className="hub-item-meta">
+                  <span>{formatReminderTime(reminder.schedule_time)}</span>
+                  <span>{reminder.is_completed ? 'Completed' : 'Scheduled'}</span>
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 
   return (
-    <div className="calendar-container">
-      {/* ── Top Bar: Title & View Tabs ── */}
-      <div className="calendar-top-bar">
-        <div>
-          <h2 className="calendar-view-title">Daily Task & Calendar Hub</h2>
-          <p className="calendar-view-subtitle">
-            Track daily commitments, review habits, and monitor upcoming mentor check-ins.
-          </p>
+    <div className="hub">
+      <header className="hub-header">
+        {onClose && (
+          <button type="button" className="hub-back" onClick={onClose} aria-label="Back to chat">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+            <span>Back</span>
+          </button>
+        )}
+        <div className="hub-heading">
+          <h2>{tab === 'today' ? heading : tab === 'month' ? 'Month' : 'Reminders'}</h2>
+          <p>{formatIstDate(selectedDate, { day: 'numeric', month: 'long', year: 'numeric' })}</p>
         </div>
-        <div className="calendar-view-tabs">
-          <button
-            className={`calendar-tab-btn ${activeTab === 'tasks' ? 'active' : ''}`}
-            onClick={() => setActiveTab('tasks')}
-          >
-            Daily Tasks & Habits
-          </button>
-          <button
-            className={`calendar-tab-btn ${activeTab === 'month' ? 'active' : ''}`}
-            onClick={() => setActiveTab('month')}
-          >
-            Month Grid
-          </button>
-          <button
-            className={`calendar-tab-btn ${activeTab === 'scheduled' ? 'active' : ''}`}
-            onClick={() => setActiveTab('scheduled')}
-          >
-            Scheduled Reminders ({scheduledTasks.length})
-          </button>
-        </div>
+        {selectedDate !== today && <button type="button" className="hub-link" onClick={() => setSelectedDate(today)}>Go to today</button>}
+      </header>
+
+      <nav className="hub-tabs" aria-label="Calendar views">
+        {([['today', 'Daily list'], ['month', 'Month'], ['reminders', `Reminders (${reminders.length})`]] as [Tab, string][]).map(([id, label]) => (
+          <button type="button" key={id} className={tab === id ? 'is-active' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </nav>
+
+      <div className="hub-body">
+        {tab === 'today' ? renderToday() : tab === 'month' ? renderMonth() : renderReminders()}
       </div>
-
-      {activeTab === 'month' ? (
-        renderMonthGrid()
-      ) : activeTab === 'tasks' ? (
-        <>
-          {/* ── Celebration Banner ── */}
-          {dayView?.completion_rate === 1 && dayView.counts.total > 0 && (
-            <div className="calendar-celebration-banner">
-              <span>🎉 All set for today! Great momentum.</span>
-            </div>
-          )}
-
-          {/* ── Life Ticker Hero (Workstream E) ── */}
-          {tickerData && (
-            <div className="life-ticker-hero" role="region" aria-label="Life Ticker">
-              <div className="ticker-left">
-                <div className="ticker-phase-tag">{tickerData.phase_label}</div>
-                <div className="ticker-time-left">{tickerData.time_left_label}</div>
-                <div className="ticker-meta-line">
-                  <span>⏰ Wake: <strong>{tickerData.waketime}</strong></span>
-                  <span>🌙 Bed: <strong>{tickerData.bedtime}</strong></span>
-                  <span>⏳ Waking Window: <strong>{tickerData.total_waking_hours}h</strong></span>
-                  <span className="ticker-tz-tag">IST</span>
-                </div>
-              </div>
-              <div className="ticker-ring-container">
-                <svg width="90" height="90" viewBox="0 0 100 100">
-                  <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="none"
-                    stroke="var(--purple-500)"
-                    strokeWidth="8"
-                    strokeDasharray="251.2"
-                    strokeDashoffset={251.2 * (1 - tickerProgress / 100)}
-                    strokeLinecap="round"
-                    transform="rotate(-90 50 50)"
-                  />
-                </svg>
-                <span className="ticker-ring-text">{Math.round(tickerProgress)}%</span>
-              </div>
-            </div>
-          )}
-
-          {/* ── 7-Day Date Selector Strip ── */}
-          <div className="calendar-date-strip-wrapper">
-            <div className="calendar-date-nav">
-              <button
-                className="calendar-nav-arrow"
-                onClick={() => setSelectedDate(addDays(selectedDate, -1))}
-                aria-label="Previous Day"
-                title="Previous Day"
-              >
-                ‹
-              </button>
-              <button
-                className="calendar-today-btn"
-                onClick={() => setSelectedDate(getTodayStr())}
-              >
-                Today
-              </button>
-              <button
-                className="calendar-nav-arrow"
-                onClick={() => setSelectedDate(addDays(selectedDate, 1))}
-                aria-label="Next Day"
-                title="Next Day"
-              >
-                ›
-              </button>
-            </div>
-
-            <div className="calendar-date-strip">
-              {dateStrip.map((item) => (
-                <button
-                  key={item.dateStr}
-                  className={`calendar-date-pill ${item.isSelected ? 'is-selected' : ''} ${
-                    item.isToday ? 'is-today' : ''
-                  }`}
-                  onClick={() => setSelectedDate(item.dateStr)}
-                >
-                  <span className="calendar-date-weekday">{item.dayName}</span>
-                  <span className="calendar-date-number">{item.dayNum}</span>
-                  {item.isToday && <span className="calendar-today-dot" />}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* ── Selected Day Summary & Actions ── */}
-          <div className="calendar-day-summary-row">
-            <div className="calendar-day-heading-block">
-              <h3 className="calendar-selected-day-title">{formatSelectedDateHeader(selectedDate)}</h3>
-              {dayView && (
-                <div className="calendar-progress-badge">
-                  <span>
-                    {dayView.counts.done} of {dayView.counts.total} completed ({Math.round(dayView.completion_rate * 100)}%)
-                  </span>
-                  <div className="calendar-progress-track">
-                    <div
-                      className="calendar-progress-fill"
-                      style={{ width: `${Math.round(dayView.completion_rate * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="calendar-action-buttons-group">
-              {pendingItems.length > 0 && (
-                <button
-                  className="btn-secondary btn--sm calendar-mark-all-btn"
-                  onClick={handleMarkAllDone}
-                  title="Mark all pending tasks as done"
-                >
-                  ✓ Mark All Done
-                </button>
-              )}
-              <button
-                className="btn-primary btn--sm calendar-add-task-btn"
-                onClick={() => setShowAddForm(!showAddForm)}
-              >
-                {showAddForm ? '✕ Close' : '+ Add Task / Habit'}
-              </button>
-            </div>
-          </div>
-
-          {/* ── Add Task / Commitment Form ── */}
-          {showAddForm && (
-            <form className="calendar-add-form" onSubmit={handleCreateCommitment}>
-              <h4 className="calendar-form-title">Create New Daily Commitment</h4>
-              <div className="calendar-form-grid">
-                <div className="calendar-form-field full-width">
-                  <label className="calendar-form-label">Task / Habit Title *</label>
-                  <input
-                    type="text"
-                    className="settings-input"
-                    placeholder="e.g. 30 mins System Design Study"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    required
-                    autoFocus
-                  />
-                </div>
-
-                <div className="calendar-form-field">
-                  <label className="calendar-form-label">Type</label>
-                  <select
-                    className="settings-select"
-                    value={newKind}
-                    onChange={(e) => setNewKind(e.target.value as 'task' | 'habit')}
-                  >
-                    <option value="task">Single Task</option>
-                    <option value="habit">Recurring Daily Habit</option>
-                  </select>
-                </div>
-
-                <div className="calendar-form-field">
-                  <label className="calendar-form-label">Time of Day (Optional)</label>
-                  <input
-                    type="time"
-                    className="settings-input"
-                    value={newTimeOfDay}
-                    onChange={(e) => setNewTimeOfDay(e.target.value)}
-                  />
-                </div>
-
-                <div className="calendar-form-field full-width">
-                  <label className="calendar-form-label">Connect to Goal (Optional)</label>
-                  <select
-                    className="settings-select"
-                    value={newGoalId}
-                    onChange={(e) => setNewGoalId(e.target.value ? Number(e.target.value) : '')}
-                  >
-                    <option value="">-- None / General Focus --</option>
-                    {goals.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.title} ({g.category})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="calendar-form-actions">
-                <button
-                  type="button"
-                  className="btn-secondary btn--sm"
-                  onClick={() => setShowAddForm(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary btn--sm"
-                  disabled={submittingTask || !newTitle.trim()}
-                >
-                  {submittingTask ? 'Saving...' : 'Save Commitment'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* ── Tasks List ── */}
-          {loading ? (
-            <div className="calendar-loading">Loading daily tasks and commitments...</div>
-          ) : error ? (
-            <div className="calendar-loading calendar-error">
-              <p>{error}</p>
-              <button className="btn-secondary btn--sm" onClick={loadDayData}>
-                Try again
-              </button>
-            </div>
-          ) : dayView?.items.length === 0 ? (
-            <div className="no-tasks-card">
-              <svg
-                width="32"
-                height="32"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                className="no-tasks-icon"
-              >
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              <h4 className="no-tasks-heading">No commitments scheduled for this day</h4>
-              <p className="no-tasks no-tasks-desc">
-                Add your daily habits or tasks to hold yourself accountable with your AI Mentor.
-              </p>
-              <button
-                className="btn-primary btn--sm"
-                onClick={() => setShowAddForm(true)}
-              >
-                + Add your first task
-              </button>
-            </div>
-          ) : (
-            <div className="calendar-task-sections">
-              {/* Due / Pending Section */}
-              {pendingItems.length > 0 && (
-                <div className="calendar-task-group">
-                  <h4 className="calendar-group-title">
-                    Pending / Due Today ({pendingItems.length})
-                  </h4>
-                  <div className="calendar-task-items">
-                    {pendingItems.map((item) => (
-                      <div key={item.instance_id} className="calendar-task-row pending">
-                        <button
-                          className="calendar-check-btn"
-                          onClick={() => handleToggleTaskStatus(item)}
-                          title="Mark as completed"
-                          aria-label={`Complete ${item.title}`}
-                        >
-                          <span className="calendar-check-circle" />
-                        </button>
-
-                        <div className="calendar-task-info-block">
-                          <div className="calendar-task-title-line">
-                            <span className="calendar-task-title">{item.title}</span>
-                            {item.due_time && (
-                              <span className="calendar-time-tag">🕒 {item.due_time}</span>
-                            )}
-                            <span className={`calendar-kind-tag ${item.kind}`}>
-                              {item.kind}
-                            </span>
-                            {item.streak > 0 && (
-                              <span className="calendar-streak-tag">🔥 {item.streak}d</span>
-                            )}
-                          </div>
-                          {item.goal_title && (
-                            <div className="calendar-linked-goal">
-                              🎯 Goal: {item.goal_title}
-                            </div>
-                          )}
-                          {item.description && (
-                            <p className="calendar-task-description">{item.description}</p>
-                          )}
-                        </div>
-
-                        <div className="calendar-task-actions">
-                          <button
-                            className="btn-secondary btn--xs"
-                            onClick={() => {
-                              setSkipTarget(item);
-                              setSkipReason('');
-                            }}
-                            title="Skip this task for today"
-                          >
-                            Skip
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Completed Section */}
-              {completedItems.length > 0 && (
-                <div className="calendar-task-group">
-                  <h4 className="calendar-group-title calendar-group-title--done">
-                    Completed ({completedItems.length})
-                  </h4>
-                  <div className="calendar-task-items">
-                    {completedItems.map((item) => (
-                      <div key={item.instance_id} className="calendar-task-row completed">
-                        <button
-                          className="calendar-check-btn checked"
-                          onClick={() => handleToggleTaskStatus(item)}
-                          title="Mark as pending"
-                          aria-label={`Uncomplete ${item.title}`}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        </button>
-
-                        <div className="calendar-task-info-block">
-                          <div className="calendar-task-title-line">
-                            <span className="calendar-task-title is-done">{item.title}</span>
-                            <span className="status-badge completed">Done</span>
-                            {item.streak > 0 && (
-                              <span className="calendar-streak-tag">🔥 {item.streak}d</span>
-                            )}
-                          </div>
-                          {item.goal_title && (
-                            <div className="calendar-linked-goal">
-                              🎯 Goal: {item.goal_title}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Skipped / Missed Section */}
-              {otherItems.length > 0 && (
-                <div className="calendar-task-group">
-                  <h4 className="calendar-group-title">
-                    Other / Missed ({otherItems.length})
-                  </h4>
-                  <div className="calendar-task-items">
-                    {otherItems.map((item) => (
-                      <div key={item.instance_id} className="calendar-task-row other">
-                        <span className={`status-badge ${item.status}`}>
-                          {item.status}
-                        </span>
-                        <div className="calendar-task-info-block">
-                          <span className="calendar-task-title">{item.title}</span>
-                          {item.skip_reason && (
-                            <span className="calendar-skip-reason">Reason: {item.skip_reason}</span>
-                          )}
-                        </div>
-                        <button
-                          className="btn-secondary btn--xs"
-                          onClick={() => handleToggleTaskStatus(item)}
-                        >
-                          Restore
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </>
-      ) : (
-        /* ── Scheduled Check-ins Tab ── */
-        <div className="calendar-scheduled-section">
-          <div className="calendar-header-section">
-            <h3 className="calendar-section-title">Upcoming AI Mentor Reminders</h3>
-            <p className="calendar-subtitle">
-              Proactive check-ins automatically scheduled by your AI mentor during conversations.
-            </p>
-          </div>
-
-          {scheduledTasks.length === 0 ? (
-            <div className="no-tasks-card">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="no-tasks-icon">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-              <h4 className="no-tasks-heading">No proactive check-ins scheduled</h4>
-              <p className="no-tasks no-tasks-desc">
-                Ask your AI Mentor in chat to set reminders (e.g. "Remind me to review my goals at 8 PM") to schedule proactive notifications.
-              </p>
-            </div>
-          ) : (
-            <div className="calendar-scheduled-list">
-              {scheduledTasks.map((t) => (
-                <div key={t.id} className={`task-card ${t.is_completed ? 'completed' : ''}`}>
-                  <div className="task-card-header">
-                    <span className="task-time">
-                      {new Date(t.schedule_time.replace(' ', 'T')).toLocaleString(undefined, {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    {t.is_completed === 1 ? (
-                      <span className="status-badge completed">Completed</span>
-                    ) : (
-                      <span className="status-badge pending">Scheduled</span>
-                    )}
-                  </div>
-                  <div className="task-title">{t.title}</div>
-                  {t.description && <div className="task-desc">{t.description}</div>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── Skip Friction Modal ── */}
-      {skipTarget && (
-        <div className="memory-panel-overlay" onClick={() => setSkipTarget(null)}>
-          <div className="modal-dialog-box" onClick={(e) => e.stopPropagation()}>
-            <h3 className="modal-dialog-title">Skip "{skipTarget.title}"?</h3>
-            <p className="text-secondary text-xs mb-3">
-              Consistency is key to forming lasting habits. If you need to skip today, please record a quick reason.
-            </p>
-            <input
-              type="text"
-              className="settings-input"
-              placeholder="e.g. Traveling / Unwell / Prioritized client delivery"
-              value={skipReason}
-              onChange={(e) => setSkipReason(e.target.value)}
-              autoFocus
-            />
-            <div className="modal-actions-row">
-              <button className="btn-secondary" onClick={() => setSkipTarget(null)}>
-                Keep Active
-              </button>
-              <button className="btn-primary" onClick={handleConfirmSkip}>
-                Confirm Skip
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
 
-export const CalendarDialog: React.FC<CalendarDialogProps> = ({
-  isOpen,
-  onClose,
-  userId,
-  onNotify,
-}) => {
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} size="lg" ariaLabel="Calendar and Daily Task Tracker">
-      <CalendarView userId={userId} onNotify={onNotify} />
-    </Modal>
-  );
-};
+export const CalendarDialog: React.FC<CalendarDialogProps> = ({ isOpen, onClose, userId, onNotify }) => (
+  <Modal isOpen={isOpen} onClose={onClose} size="md" ariaLabel="Calendar and daily list">
+    <CalendarView userId={userId} onNotify={onNotify} onClose={onClose} />
+  </Modal>
+);
 
 export default CalendarDialog;

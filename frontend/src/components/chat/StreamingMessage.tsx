@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
+import { useSmoothText } from '../../hooks/useSmoothText';
 import { useStream } from '../../context/StreamContext';
 import { useStreamSubscription } from '../../hooks/useStreamSubscription';
 import { Markdown } from './Markdown';
@@ -24,8 +25,7 @@ export const StreamingMessage: React.FC<StreamingMessageProps> = ({
   const streamApi = useStream();
   const stream = useStreamSubscription(sessionHash);
 
-  const displayedContent = stream?.rawContent || '';
-  const [isThoughtOpen, setIsThoughtOpen] = useState<boolean>(true);
+  const displayedContent = useSmoothText(stream?.rawContent || '', !!stream?.isNetworkDone);
 
   useEffect(() => {
     // Clearing the store before the callback also prevents duplicate completion
@@ -37,7 +37,6 @@ export const StreamingMessage: React.FC<StreamingMessageProps> = ({
       turn_id: stream.turn_id,
       role: 'ai',
       content: stream.rawContent,
-      thought: stream.thought || undefined,
     };
     if (stream.task_proposal) {
       finalMessage.task_proposal = stream.task_proposal;
@@ -108,47 +107,15 @@ export const StreamingMessage: React.FC<StreamingMessageProps> = ({
 
         {!stream.research_plan && (
           <>
-            {stream.phase === 'thinking' && !stream.thought && (
+            {!displayedContent && (
               <div className="thinking-indicator">
-                <svg className="thinking-brain" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96-.44 2.5 2.5 0 0 1 0-3.12 3 3 0 0 1 0-3.88 2.5 2.5 0 0 1 0-3.12A2.5 2.5 0 0 1 9.5 2Z" />
-                  <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96-.44 2.5 2.5 0 0 0 0-3.12 3 3 0 0 0 0-3.88 2.5 2.5 0 0 0 0-3.12A2.5 2.5 0 0 0 14.5 2Z" />
-                </svg>
-                <span className="thinking-text">Thinking</span>
+                <span className="thinking-orb" aria-hidden="true" />
+                <span className="thinking-text">{stream.thought || 'Thinking'}</span>
                 <span className="thinking-dots">
                   <span>.</span>
                   <span>.</span>
                   <span>.</span>
                 </span>
-              </div>
-            )}
-
-            {stream.thought && (
-              <div className="thought-disclosure-container">
-                <button
-                  className="thought-toggle-btn"
-                  onClick={() => setIsThoughtOpen(!isThoughtOpen)}
-                  aria-expanded={isThoughtOpen}
-                >
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    className={`thought-toggle-chevron ${isThoughtOpen ? 'is-open' : ''}`}
-                  >
-                    <polyline points="9 18 15 12 9 6" />
-                  </svg>
-                  <span>Thought for a moment</span>
-                </button>
-
-                <div className={`thought-animated-wrapper ${isThoughtOpen ? 'is-open' : ''}`}>
-                  <div className="thought-animated-inner">
-                    <div className="thought-body-box">{stream.thought}</div>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -182,7 +149,7 @@ export const StreamingMessage: React.FC<StreamingMessageProps> = ({
                   className={`message-action-btn ${isSpeaking ? 'is-active' : ''}`}
                   onClick={() => onSpeakToggle?.(stream.rawContent)}
                   aria-label={isSpeaking ? 'Stop reading aloud' : 'Read aloud'}
-                  title={isSpeaking ? 'Stop reading' : 'Read aloud'}
+                  data-tip={isSpeaking ? 'Stop reading' : 'Read aloud'}
                 >
                   {isSpeaking ? (
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

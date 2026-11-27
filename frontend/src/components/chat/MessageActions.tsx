@@ -49,10 +49,10 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
     <div className="message-action-row" role="toolbar" aria-label="Message actions">
       {/* Copy Button */}
       <button
-        className="message-action-btn"
+        className={`message-action-btn ${copied ? 'is-copied' : ''}`}
         onClick={handleCopy}
         aria-label={copied ? 'Copied to clipboard' : 'Copy message'}
-        title={copied ? 'Copied!' : 'Copy'}
+        data-tip={copied ? 'Copied!' : 'Copy'}
       >
         {copied ? (
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="code-copy-check">
@@ -72,7 +72,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
           className={`message-action-btn ${isSpeaking ? 'is-active' : ''}`}
           onClick={() => onSpeakToggle(content)}
           aria-label={isSpeaking ? 'Stop reading aloud' : 'Read message aloud'}
-          title={isSpeaking ? 'Stop reading' : 'Read aloud'}
+          data-tip={isSpeaking ? 'Stop reading' : 'Read aloud'}
         >
           {isSpeaking ? (
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -94,7 +94,8 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
           className={`message-action-btn ${rating === 'thumbs_up' ? 'is-active is-positive' : ''}`}
           onClick={() => onFeedback(index, 'thumbs_up')}
           aria-label="Good response"
-          title="Good response"
+          aria-pressed={rating === 'thumbs_up'}
+          data-tip="Good response"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
@@ -108,7 +109,8 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
           className={`message-action-btn ${rating === 'thumbs_down' ? 'is-active is-negative' : ''}`}
           onClick={() => onFeedback(index, 'thumbs_down')}
           aria-label="Bad response"
-          title="Bad response"
+          aria-pressed={rating === 'thumbs_down'}
+          data-tip="Bad response"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
@@ -123,7 +125,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
           onClick={() => onRegenerate(index)}
           disabled={isStreaming}
           aria-label="Regenerate response"
-          title={isStreaming ? 'Streaming...' : 'Regenerate response'}
+          data-tip={isStreaming ? 'Streaming...' : 'Try again'}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M21.5 2v6h-6M2.5 22v-6h6" />

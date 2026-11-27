@@ -14,13 +14,13 @@ describe('Phase F10 — Welcome Screen & Starter Chips', () => {
     );
 
     expect(screen.getByText(/What's on your mind, Hari\?/i)).toBeInTheDocument();
-    expect(screen.getByText(/Structure today's focus/i)).toBeInTheDocument();
-    expect(screen.getByText(/Review focus goals/i)).toBeInTheDocument();
+    expect(screen.getByText(/Talk it through/i)).toBeInTheDocument();
+    expect(screen.getByText(/Who I want to be/i)).toBeInTheDocument();
 
-    const chip = screen.getByText(/Structure today's focus/i);
+    const chip = screen.getByText(/Talk it through/i);
     fireEvent.click(chip);
 
-    expect(onSelectChip).toHaveBeenCalledWith("Help me structure my main focus goals for today.");
+    expect(onSelectChip).toHaveBeenCalledWith("Something is on my mind and I want to talk it through.");
   });
 
   it('renders temporary chat message when isTemporary is true', () => {
@@ -35,6 +35,6 @@ describe('Phase F10 — Welcome Screen & Starter Chips', () => {
 
     expect(screen.getByText(/Temporary AI Mentoring/i)).toBeInTheDocument();
     expect(screen.getByText(/Nothing you say here will be saved/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Structure today's focus/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Talk it through/i)).not.toBeInTheDocument();
   });
 });

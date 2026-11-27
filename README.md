@@ -12,11 +12,22 @@ Full transcript history is browsable; the AI receives coherent recent turns, rel
 
 Ordinary chat allows 30 seconds to start answer text, then shows Retry. Started replies and research have separate timeouts. Failed partial replies remain available to copy but are not saved as completed answers. Research Retry reuses the approved plan. Stop removes the whole conversation turn; separately saved goals/reminders remain independently manageable.
 
-Proactive notifications allow at most one useful check-in per day, with default quiet hours 22:00–08:00 India time. Pause stops proactive check-ins while scheduled reminders remain enabled. Scheduled reminders respect quiet hours and notification opt-out.
+The mentor never messages first: scheduled check-ins and proactive nudges are off (`ACC_PROACTIVE_ENABLED=false`). It may offer a reminder during a chat; one tap downloads a calendar event for your phone, or "Approve" keeps it in the app.
 
-Login is enforced by the server with a generated password and 30-day sessions. All 130 old active goals are preserved. The next login offers review and optional mentor suggestions; archiving requires confirmation.
+No password by default (`LOGIN_REQUIRED=false`). The app only answers on this laptop, a `.ts.net` (Tailscale) address, or `PUBLIC_ORIGIN`. **Anyone who can reach it can read everything, so never expose it through a public tunnel or Tailscale Funnel** without setting `LOGIN_REQUIRED=true` and running `python scripts/setup_owner_login.py`.
 
-See [implementation notes](docs/mentor-ai-iteration-7.md), [agreed plan](docs/mentor-ai-fix-plan.md), and the [original audit](docs/mentor-ai-audit-2026-10-05.md).
+## Voice
+
+Speech-to-text (Whisper large-v3-turbo, on the GPU when available) and the spoken voice (Kokoro-82M) run on this laptop. Install once:
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-voice.txt
+.venv\Scripts\python scripts/setup_voice.py
+```
+
+The wave button next to the message box starts a hands-free conversation: speak, pause, and it replies aloud; talk over it or tap the circle to interrupt. Turn on "Wait until I’m done" to speak through long pauses and press "I’m done, reply" when finished. Short sounds mark whose turn it is. Until the laptop voice is installed, the browser voice speaks and transcription uses Groq.
+
+The calendar holds your daily tick list and goals. The mentor sees them and may ask about one when a conversation touches it; only you tick items. The reply text still comes from the configured cloud model.
 
 ## Local setup
 
@@ -28,7 +39,7 @@ This checkout already has private configuration. **Keep its existing .env; do no
 python scripts/setup_owner_login.py
 ```
 
-The generated password is in .private/owner-login.txt; only its salted hash is in .env. Keep both private. To intentionally replace it, run the setup script with --rotate and restart the backend. Old sessions become invalid.
+The password script is only needed with `LOGIN_REQUIRED=true`; it writes the password to .private/owner-login.txt and its salted hash to .env.
 
 From the project root, using your Python environment:
 
@@ -46,7 +57,7 @@ npm ci
 npm run dev -- --host 127.0.0.1
 ```
 
-Open the address Vite prints, usually http://127.0.0.1:5173. Its API proxy keeps requests on one origin. Sign in with the saved password. Starting the backend runs migrations and schedulers; make a full backup first. Private API documentation endpoints are disabled.
+Open the address Vite prints, usually http://127.0.0.1:5173. Its API proxy keeps requests on one origin. Starting the backend runs migrations and schedulers; make a full backup first. Private API documentation endpoints are disabled.
 
 Leave MAX_TOKENS unset for ordinary replies. ANALYZER_MAX_TOKENS=1000 limits structured analysis, not answer length. Provider limits still apply. Context fitting preserves the latest message and removes older complete turns when a known model window requires it.
 

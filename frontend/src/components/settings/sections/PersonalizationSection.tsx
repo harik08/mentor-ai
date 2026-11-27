@@ -2,9 +2,12 @@ import { privateFetch } from '../../../utils/apiClient';
 import { fetchJsonWithRetry, getErrorMessage } from '../../../utils/apiClient';
 import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../../../config';
+import { SectionHeader } from '../SectionHeader';
 import { Field } from '../../ui/Field';
 import { MemoryList } from '../MemoryList';
 import { PortraitEditor } from '../PortraitEditor';
+import { formatDisplayDate } from '../formatDisplayDate';
+import { GameVoiceSetting } from '../../game/GameVoiceSetting';
 import type { MemoryState, MemoryItem } from '../../../types';
 
 export interface PersonalizationSectionProps {
@@ -144,11 +147,15 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
 
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">Personalization & Memory</h3>
-      <p className="settings-section-subtitle">What the mentor knows about you and how it speaks.</p>
+      <SectionHeader title="Personalization &amp; Memory" description="What the mentor knows about you and how it speaks." />
 
       <PortraitEditor onNotify={onNotify} />
 
+      <GameVoiceSetting onNotify={onNotify} />
+
+      <details className="settings-fold">
+        <summary><span>Custom instructions and older notes</span></summary>
+        <div className="settings-fold-body">
       {/* Focus Profile Card */}
       <div className="settings-profile-card">
         <div className="profile-card-header">
@@ -204,22 +211,22 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
       <div className="settings-memories-group">
         <h4 className="settings-subheading">Structured Long-term Memory</h4>
         <button className="btn-secondary" onClick={loadSnapshots}>Browse saved memory versions</button>
-        {snapshots && <div>
-          <label>Saved version <select value={selectedSnapshot} onChange={event => setSelectedSnapshot(event.target.value)}>
+        {snapshots && <div className="memory-snapshots">
+          <label className="memory-snapshot-label">Saved version <select className="settings-select" value={selectedSnapshot} onChange={event => setSelectedSnapshot(event.target.value)}>
             <option value="">Choose a version to preview</option>
-            {snapshots.snapshots.map(item => <option key={item.id} value={item.id}>{item.created_at} · version {item.id}</option>)}
+            {snapshots.snapshots.map(item => <option key={item.id} value={item.id}>{formatDisplayDate(item.created_at)} · version {item.id}</option>)}
           </select></label>
           {!snapshots.snapshots.length && <p>No earlier versions saved yet.</p>}
-          {snapshot && <div>
+          {snapshot && <div className="memory-snapshot-preview">
             <p>This replaces the current structured memories with the preview below. Your chat history is preserved.</p>
-            <ul>{Object.entries(snapshot.memories).flatMap(([category, items]) => items.map((item: MemoryItem) => <li key={`${category}:${item.id}`}>{category}: {item.content}</li>))}</ul>
+            <ul className="memory-snapshot-list">{Object.entries(snapshot.memories).flatMap(([category, items]) => items.map((item: MemoryItem) => <li key={`${category}:${item.id}`}>{category}: {item.content}</li>))}</ul>
             {!Object.values(snapshot.memories).some(items => items.length) && <p>This version contains no structured memories.</p>}
             <button className="btn-primary" disabled={restoring} onClick={restoreSnapshot}>{restoring ? 'Restoring…' : 'Restore this preview'}</button>
           </div>}
         </div>}
 
         {loadingMemories ? (
-          <p className="text-muted text-xs">Loading memories...</p>
+          <p className="settings-loading"><span className="settings-spinner" aria-hidden="true" />Loading memories...</p>
         ) : (
           <>
             <MemoryList
@@ -251,6 +258,8 @@ export const PersonalizationSection: React.FC<PersonalizationSectionProps> = ({
           </>
         )}
       </div>
+        </div>
+      </details>
     </div>
   );
 };

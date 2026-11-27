@@ -306,3 +306,18 @@
   border-radius: 6px;
   margin-bottom: 8px;
 }
+
+/* Older automatic messages keep a quiet label rather than a banner. */
+.ai-message-container > .proactive-intervention-badge {
+  align-self: flex-start;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  opacity: 0.55;
+}
+
+.ai-message-container > .proactive-intervention-badge .proactive-badge-text {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

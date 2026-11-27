@@ -278,3 +278,92 @@
   --accent-color: var(--accent);
   --accent-gradient: var(--accent);
 }
+
+/* Names used across the component styles, mapped onto the theme above. */
+:root,
+[data-theme] {
+  --bg-canvas: var(--bg-app);
+  --bg-secondary: var(--bg-surface);
+  --bg-tertiary: var(--bg-surface-hover);
+  --bg-hover: var(--bg-surface-hover);
+  --bg-modifier-hover: var(--bg-surface-hover);
+  --bg-surface-subtle: var(--bg-card);
+  --bg-overlay: rgba(0, 0, 0, 0.6);
+  --bg-scrim: rgba(0, 0, 0, 0.6);
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --primary-fg: #ffffff;
+  --primary-glow: var(--accent-subtle);
+  --brand-primary: var(--accent);
+  --accent-bg: var(--accent-subtle);
+  --border: var(--border-subtle);
+  --border-default: var(--border-medium);
+  --text-h: var(--text-primary);
+  --social-bg: var(--bg-surface);
+  --shadow: var(--shadow-md);
+  --dur-normal: 200ms;
+  --z-header: 100;
+  --chrome-h: 52px;
+  --control-h: 36px;
+  --control-h-sm: 32px;
+  --green-ok: var(--green-400);
+  --bg-popover: var(--bg-elevated);
+  --red-400: #f87171;
+  --indigo-500: #6366f1;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   LEVELING SYSTEM
+   The System window and level-up overlay are ALWAYS dark (their own palette,
+   scoped to .game-window / .game-levelup). The chat-header HUD follows the app
+   theme, so it gets a light variant below.
+   ════════════════════════════════════════════════════════════════════════ */
+
+:root,
+[data-theme='dark'],
+.game-window,
+.game-levelup {
+  --game-cyan: #3fd8f5;
+  --game-blue: #5b8cff;
+  --game-gold: #f5c451;
+  --game-hp: #3ee08f;
+  --game-gain: #3ee08f;
+  --game-hp-low: #ff5c7a;
+  --game-text: #e6f1ff;
+  --game-muted: #8ea3c4;
+  --game-track: rgba(142, 163, 196, 0.16);
+  --game-panel-bg: rgba(14, 22, 44, 0.62);
+  --game-panel-border: rgba(63, 216, 245, 0.22);
+  --game-chip-bg: rgba(63, 216, 245, 0.1);
+  --game-warn-bg: rgba(255, 92, 122, 0.1);
+  --game-glow: 0 0 18px rgba(63, 216, 245, 0.25);
+  --game-overlay-bg: rgba(3, 6, 16, 0.88);
+  --game-hud-bg: rgba(14, 22, 44, 0.6);
+  --game-hud-border: rgba(63, 216, 245, 0.32);
+  --game-stat-str: #ff8a5c;
+  --game-stat-vit: #3ee08f;
+  --game-stat-int: #5b8cff;
+  --game-stat-wil: #b18cff;
+  --game-stat-wlt: #f5c451;
+  --game-stat-cha: #ff6fb5;
+}
+
+[data-theme='light'] {
+  --game-cyan: #0e7490;
+  --game-blue: #1d4ed8;
+  --game-gold: #a16207;
+  --game-hp: #047857;
+  --game-gain: #047857;
+  --game-hp-low: #be123c;
+  --game-text: #0f172a;
+  --game-muted: #475569;
+  --game-track: rgba(15, 23, 42, 0.12);
+  --game-panel-bg: rgba(240, 248, 252, 0.8);
+  --game-panel-border: rgba(14, 116, 144, 0.35);
+  --game-chip-bg: rgba(14, 116, 144, 0.1);
+  --game-warn-bg: rgba(190, 18, 60, 0.08);
+  --game-glow: 0 0 12px rgba(14, 116, 144, 0.25);
+  --game-overlay-bg: rgba(240, 246, 252, 0.88);
+  --game-hud-bg: #ffffff;
+  --game-hud-border: rgba(14, 116, 144, 0.55);
+}

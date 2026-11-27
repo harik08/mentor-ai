@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import type { Message } from '../../types';
 import { Markdown } from './Markdown';
 import { MessageActions } from './MessageActions';
+import { formatWhen } from './formatWhen';
 
 export interface MessageItemProps {
   msg: Message;
@@ -16,6 +17,7 @@ export interface MessageItemProps {
   onSpeakToggle: (index: number, content: string) => void;
   onApproveTask: (index: number) => void;
   onDeclineTask: (index: number) => void;
+  onAddToCalendar?: (index: number) => void;
   onApproveActionBridge?: (index: number) => void;
   onDeclineActionBridge?: (index: number) => void;
   onActionClick?: (action: string, msgIndex: number, newScheduleTime?: string) => void;
@@ -36,6 +38,7 @@ const MessageItem: React.FC<MessageItemProps> = ({
   onSpeakToggle,
   onApproveTask,
   onDeclineTask,
+  onAddToCalendar,
   onApproveActionBridge,
   onDeclineActionBridge,
   onActionClick,
@@ -119,10 +122,10 @@ const MessageItem: React.FC<MessageItemProps> = ({
 
           <div className="user-action-row" role="toolbar" aria-label="User message actions">
             <button
-              className="message-action-btn"
+              className={`message-action-btn ${userCopied ? 'is-copied' : ''}`}
               onClick={handleCopyUser}
               aria-label={userCopied ? 'Copied to clipboard' : 'Copy message'}
-              title={userCopied ? 'Copied!' : 'Copy'}
+              data-tip={userCopied ? 'Copied!' : 'Copy'}
             >
               {userCopied ? (
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="code-copy-check">
@@ -141,7 +144,7 @@ const MessageItem: React.FC<MessageItemProps> = ({
                 className="message-action-btn"
                 onClick={() => onEditUserMessage(msg.content)}
                 aria-label="Edit message"
-                title="Edit message"
+                data-tip="Edit message"
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 20h9" />
@@ -221,12 +224,13 @@ const MessageItem: React.FC<MessageItemProps> = ({
               <strong>{msg.task_proposal.title}</strong>
               <div className="task-proposal-time">
                 {msg.task_proposal.cron_expression
-                  ? `Recurring Habit (${msg.task_proposal.cron_expression}) starting ${new Date(msg.task_proposal.schedule_time).toLocaleString()}`
-                  : new Date(msg.task_proposal.schedule_time).toLocaleString()}
+                  ? `Recurring Habit (${msg.task_proposal.cron_expression}) starting ${formatWhen(msg.task_proposal.schedule_time)}`
+                  : formatWhen(msg.task_proposal.schedule_time)}
               </div>
             </div>
             <div className="task-proposal-actions">
-              <button className="btn-primary" onClick={() => onApproveTask(index)}>Approve</button>
+              {onAddToCalendar && <button className="btn-primary" onClick={() => onAddToCalendar(index)}>Add to phone calendar</button>}
+              <button className={onAddToCalendar ? 'btn-secondary' : 'btn-primary'} onClick={() => onApproveTask(index)}>Approve</button>
               <button className="btn-secondary" onClick={() => onDeclineTask(index)}>Decline</button>
             </div>
             {msg.task_proposal.execution_error && <p role="alert">{msg.task_proposal.execution_error}</p>}
@@ -283,8 +287,16 @@ const MessageItem: React.FC<MessageItemProps> = ({
             <span>
               {msg.task_proposal?.cron_expression
                 ? `Recurring Habit Active (${msg.task_proposal.cron_expression})`
-                : `Reminder Scheduled for ${msg.task_proposal?.schedule_time ? new Date(msg.task_proposal.schedule_time).toLocaleString() : ''}`}
+                : `Reminder Scheduled for ${msg.task_proposal?.schedule_time ? formatWhen(msg.task_proposal.schedule_time) : ''}`}
             </span>
+            {onAddToCalendar && msg.task_proposal?.schedule_time && <button className="btn-secondary btn--sm" onClick={() => onAddToCalendar(index)}>Add to phone calendar</button>}
+          </div>
+        )}
+
+        {msg.task_status === 'calendar' && (
+          <div className="task-proposal-card scheduled-status">
+            <span>Calendar event created for “{msg.task_proposal?.title}”. Open the downloaded file to add it.</span>
+            {onAddToCalendar && <button className="btn-secondary btn--sm" onClick={() => onAddToCalendar(index)}>Download again</button>}
           </div>
         )}
 

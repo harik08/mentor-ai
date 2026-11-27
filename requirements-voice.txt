@@ -1,0 +1,7 @@
+# Optional: only for VOICE_ENGINE=local. By default voice uses Groq and Edge TTS in the cloud and needs none of this.
+# Local speech-to-text and voice (runs on this laptop; see scripts/setup_voice.py for model files).
+faster-whisper
+kokoro-onnx
+# NVIDIA runtime libraries so speech-to-text can use the GPU on Windows.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

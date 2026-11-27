@@ -1,0 +1,289 @@
+/* @section Leveling system: HUD, System status window, level-up overlay */
+
+@import './game-window.css';
+
+/* ════════════════════════════════════════════════════════════════════════
+   Shared: stat colours, bars, level emblem, icons
+   ════════════════════════════════════════════════════════════════════════ */
+
+.game-stat--str { --stat: var(--game-stat-str); }
+.game-stat--vit { --stat: var(--game-stat-vit); }
+.game-stat--int { --stat: var(--game-stat-int); }
+.game-stat--wil { --stat: var(--game-stat-wil); }
+.game-stat--wlt { --stat: var(--game-stat-wlt); }
+.game-stat--cha { --stat: var(--game-stat-cha); }
+.game-stat--none { --stat: var(--game-muted); }
+
+.game-icon { flex-shrink: 0; vertical-align: middle; }
+
+/* ── Bars (native <progress>, no inline styles) ── */
+.game-bar {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--game-track);
+  --game-fill: linear-gradient(90deg, var(--game-cyan), var(--game-blue));
+  --game-fill-glow: rgba(63, 216, 245, 0.55);
+}
+
+.game-bar::-webkit-progress-bar { background: var(--game-track); border-radius: var(--radius-full); }
+.game-bar::-webkit-progress-value {
+  background: var(--game-fill);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 8px var(--game-fill-glow);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+.game-bar::-moz-progress-bar {
+  background: var(--game-fill);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 8px var(--game-fill-glow);
+}
+
+.game-bar--hp { --game-fill: var(--game-hp); --game-fill-glow: rgba(62, 224, 143, 0.5); }
+.game-bar--boss { --game-fill: linear-gradient(90deg, #ff5c7a, #ff8a5c); --game-fill-glow: rgba(255, 92, 122, 0.55); }
+.game-bar--stat { --game-fill: var(--stat, var(--game-cyan)); --game-fill-glow: transparent; height: 6px; }
+.game-bar.is-low { --game-fill: var(--game-hp-low); --game-fill-glow: rgba(255, 92, 122, 0.5); }
+.game-bar.is-slim { height: 5px; }
+.game-bar.is-pulsing { animation: game-pulse 1.4s ease-in-out infinite; }
+
+.game-bar--str { --game-fill: var(--game-stat-str); }
+.game-bar--vit { --game-fill: var(--game-stat-vit); }
+.game-bar--int { --game-fill: var(--game-stat-int); }
+.game-bar--wil { --game-fill: var(--game-stat-wil); }
+.game-bar--wlt { --game-fill: var(--game-stat-wlt); }
+.game-bar--cha { --game-fill: var(--game-stat-cha); }
+
+/* Tick marks every 10% live on the wrapper so the <progress> stays native. */
+.game-bar-wrap { position: relative; display: block; min-width: 0; }
+.game-gauge > .game-bar-wrap { flex: 1; }
+.game-bar-wrap > .game-bar { height: 12px; }
+.game-bar-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-full);
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(10% - 1px),
+    rgba(6, 10, 23, 0.6) calc(10% - 1px),
+    rgba(6, 10, 23, 0.6) 10%
+  );
+}
+
+@keyframes game-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* ── Level emblem: a hexagon with a gradient border (two nested clip-path layers) ── */
+.game-emblem {
+  --emb: 76px;
+  --emb-hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  height: var(--emb);
+  aspect-ratio: 0.866;
+  clip-path: var(--emb-hex);
+  background: linear-gradient(160deg, var(--game-cyan), var(--game-blue));
+}
+.game-emblem-inner {
+  position: absolute;
+  inset: 2px;
+  clip-path: var(--emb-hex);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--game-emblem-bg, #0a1124);
+  color: var(--game-text);
+  line-height: 1;
+}
+.game-emblem-lv {
+  font-family: var(--font-display);
+  font-size: calc(var(--emb) * 0.13);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--game-cyan);
+}
+.game-emblem-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: calc(var(--emb) * 0.34);
+}
+.game-emblem--hero { --emb: 84px; }
+.game-emblem--burst { --emb: 132px; }
+.game-emblem--hud { --emb: 30px; }
+.game-emblem--hud .game-emblem-lv { display: none; }
+.game-emblem--hud .game-emblem-num { font-size: 0.8rem; }
+.game-emblem--hud .game-emblem-inner { inset: 1.5px; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   HUD in the chat header (follows the app theme)
+   ════════════════════════════════════════════════════════════════════════ */
+
+.game-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 12px 3px 6px;
+  background: var(--game-hud-bg);
+  border: 1px solid var(--game-hud-border);
+  border-radius: var(--radius-full);
+  color: var(--game-text);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  transition: box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
+  --game-emblem-bg: var(--game-hud-bg);
+}
+.game-hud:hover { box-shadow: var(--game-glow); border-color: var(--game-cyan); }
+.game-hud:focus-visible { outline: 2px solid var(--game-cyan); outline-offset: 2px; }
+.game-hud.is-penalty {
+  border-color: var(--game-hp-low);
+  animation: game-hud-pulse 2.8s ease-in-out infinite;
+}
+.game-hud-bars { display: flex; flex-direction: column; gap: 4px; width: 64px; }
+
+@keyframes game-hud-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 92, 122, 0); }
+  50% { box-shadow: 0 0 10px 1px rgba(255, 92, 122, 0.45); }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Level-up overlay (always dark)
+   ════════════════════════════════════════════════════════════════════════ */
+
+.game-levelup {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--game-text);
+  background: radial-gradient(circle at center, #0a1530 0%, #03060f 75%);
+  --game-emblem-bg: #0a1124;
+  animation: game-fade-in 240ms var(--ease-out);
+}
+.game-levelup-beam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 180px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, rgba(63, 216, 245, 0.2), rgba(91, 140, 255, 0.28), rgba(63, 216, 245, 0.2), transparent);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+  animation: game-beam 900ms var(--ease-out) both;
+}
+.game-levelup-rings { position: absolute; top: 50%; left: 50%; width: 0; height: 0; }
+.game-levelup-rings span {
+  position: absolute;
+  width: 180px;
+  height: 180px;
+  margin: -90px 0 0 -90px;
+  border: 2px solid var(--game-cyan);
+  border-radius: 50%;
+  opacity: 0;
+  animation: game-ring 2.4s ease-out infinite;
+}
+.game-levelup-rings span:nth-child(2) { animation-delay: 0.8s; }
+.game-levelup-rings span:nth-child(3) { animation-delay: 1.6s; }
+
+.game-levelup-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 44px;
+  max-width: calc(100vw - 32px);
+  background: linear-gradient(160deg, rgba(6, 10, 23, 0.94), rgba(10, 17, 36, 0.94));
+  border: 1px solid rgba(63, 216, 245, 0.45);
+  border-radius: 6px;
+  box-shadow: 0 0 36px rgba(63, 216, 245, 0.28);
+  animation: game-card-in 360ms var(--ease-out) both;
+}
+.game-levelup-card .game-emblem { animation: game-emblem-pop 620ms 120ms cubic-bezier(0.34, 1.56, 0.64, 1) both; filter: drop-shadow(0 0 14px rgba(63, 216, 245, 0.6)); }
+.game-levelup-kicker {
+  font-family: var(--font-display);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.45em;
+  padding-left: 0.45em;
+  text-transform: uppercase;
+  color: var(--game-cyan);
+  text-shadow: 0 0 12px rgba(63, 216, 245, 0.6);
+}
+.game-levelup-rank {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  padding-left: 0.2em;
+  text-transform: uppercase;
+  color: var(--game-text);
+  text-align: center;
+}
+.game-levelup-btn { margin-top: 8px; min-width: 160px; }
+
+@keyframes game-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes game-card-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes game-emblem-pop { 0% { transform: scale(0.4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes game-beam { from { opacity: 0; transform: translateX(-50%) scaleX(0.2); } to { opacity: 1; transform: translateX(-50%) scaleX(1); } }
+@keyframes game-ring { 0% { opacity: 0.8; transform: scale(0.4); } 100% { opacity: 0; transform: scale(3); } }
+
+/* ════════════════════════════════════════════════════════════════════════
+   Reduced motion: no entrance, pulse, ring or shimmer animations
+   ════════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .game-window,
+  .game-window-header::after,
+  .game-levelup,
+  .game-levelup-beam,
+  .game-levelup-card,
+  .game-levelup-card .game-emblem,
+  .game-hud.is-penalty,
+  .game-banner,
+  .game-bar.is-pulsing { animation: none; }
+  .game-window-header::after { display: none; }
+  .game-levelup-rings { display: none; }
+  .game-bar::-webkit-progress-value { transition: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Phone: compact HUD, status window as a full-height sheet
+   ════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 640px) {
+  .game-hud { padding: 3px 8px 3px 5px; gap: 6px; }
+  .game-hud-bars { width: 40px; }
+  .game-window { border-radius: 0; border: 0; box-shadow: none; }
+  .game-window::before { top: max(5px, env(safe-area-inset-top, 0px)); }
+  .game-window-corners::before { top: max(5px, env(safe-area-inset-top, 0px)); }
+  .game-window-header { padding: max(16px, env(safe-area-inset-top, 0px)) 16px 8px; }
+  .game-tabs { padding: 0 12px; }
+  .game-tab { flex: 1; padding: 8px 6px; }
+  .game-window-body { padding: 12px 14px max(16px, env(safe-area-inset-bottom, 0px)); }
+  .game-stats { grid-template-columns: 1fr; }
+  .game-radar { max-width: 240px; }
+  .game-hero { gap: 12px; }
+  .game-hero-rank { font-size: 1.125rem; }
+  .game-card:has(> .game-row-actions), .game-card--notice { flex-wrap: wrap; }
+  .game-row-actions { width: 100%; }
+  .game-row-actions .game-btn { flex: 1; }
+  .game-gauge-read { min-width: 70px; }
+  .game-levelup-card { padding: 24px 28px; }
+  .game-levelup-beam { width: 120px; }
+}

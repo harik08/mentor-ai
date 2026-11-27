@@ -2,6 +2,7 @@ import { privateFetch } from '../utils/apiClient';
 import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../config';
 import type { ChatSession } from '../types';
+import { formatClock12 } from '../utils/istDate';
 
 interface Routine {
   id: number;
@@ -66,7 +67,7 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
     }
   };
 
-  if (loading && routines.length === 0) return <div className="routines-launcher-loading">...</div>;
+  if (loading && routines.length === 0) return <div className="routines-launcher-loading" role="status" aria-label="Loading routines">…</div>;
   if (routines.length === 0) return null;
 
   return (
@@ -82,7 +83,7 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
             onClick={() => handleLaunch(routine.id)}
             title={routine.description || `Launch ${routine.name}`}
           >
-            <div className="routine-launcher-icon">
+            <div className="routine-launcher-icon" aria-hidden="true">
               {routine.name.toLowerCase().includes('morning') ? (
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
@@ -107,7 +108,7 @@ export const RoutineLauncher: React.FC<RoutineLauncherProps> = ({ userId, onTrig
             <div className="routine-launcher-name">
               <span>{routine.name}</span>
               {routine.trigger_type === 'schedule' && (
-                <span className="routine-launcher-time">{routine.schedule_time}</span>
+                <span className="routine-launcher-time">{formatClock12(routine.schedule_time)}</span>
               )}
             </div>
           </button>

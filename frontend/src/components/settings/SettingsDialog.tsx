@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Modal } from '../ui/Modal';
+import { useBackClose } from '../../hooks/useBackClose';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { SettingsNav, type SettingsSectionId } from './SettingsNav';
 import { GeneralSection } from './sections/GeneralSection';
 import { NotificationsSection } from './sections/NotificationsSection';
@@ -16,6 +18,7 @@ export interface SettingsDialogProps {
   initialSection?: SettingsSectionId;
   onOpenLifeAudit: () => void;
   onLockNow: () => void;
+  loginRequired?: boolean;
   onClearAllChats?: () => void;
   onRoutinesUpdated?: () => void;
   onNotify?: (msg: { title: string; desc: string; type: 'success' | 'error' | 'info' }) => void;
@@ -28,6 +31,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   initialSection = 'general',
   onOpenLifeAudit,
   onLockNow,
+  loginRequired = true,
   onClearAllChats,
   onRoutinesUpdated,
   onNotify,
@@ -45,6 +49,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   }
 
   const activeSection = selectedSection;
+  // On a phone, Back goes from a section to the settings menu first.
+  const isPhone = useMediaQuery('(max-width: 640px)');
+  useBackClose(isOpen && isPhone && mobileViewingSection, () => setMobileViewingSection(false));
 
   const handleSelectSection = (id: SettingsSectionId) => {
     setSelectedSection(id);
@@ -121,7 +128,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           <div className="settings-sidebar-header">
             <h2 className="settings-sidebar-title">Settings</h2>
           </div>
-          <SettingsNav activeSection={activeSection} onSelectSection={handleSelectSection} />
+          <SettingsNav
+            hideSecurity={!loginRequired}
+            activeSection={activeSection} onSelectSection={handleSelectSection} />
         </div>
 
         {/* Desktop Content Pane / Mobile Section View */}

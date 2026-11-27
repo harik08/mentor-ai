@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useScrollLock } from '../../hooks/useScrollLock';
+import { useBackClose } from '../../hooks/useBackClose';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ export const Modal: React.FC<ModalProps> = ({
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   useScrollLock(isOpen);
+  useBackClose(isOpen, onClose);
 
   useEffect(() => {
     if (!isOpen) return;

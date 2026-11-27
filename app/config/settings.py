@@ -43,12 +43,17 @@ class Settings(BaseSettings):
     CHAT_STARTUP_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
     EXTRA_CORS_ORIGINS: str = ""
     OWNER_PASSWORD_HASH: str = ""
+    # Off: the app opens without a password. Only safe on this laptop or a private network such as Tailscale.
+    LOGIN_REQUIRED: bool = False
     PUBLIC_ORIGIN: str = ""
     SESSION_COOKIE_SECURE: bool = False  # Set true for HTTPS hosting; HTTP is for loopback development.
     ACTIVE_SESSION_SUMMARIZATION_THRESHOLD: int = 30
     MIN_COOLDOWN_MESSAGES: int = 5
     GROQ_API_KEY: str = ""
     GROQ_AUDIO_MODEL: str = "whisper-large-v3-turbo"
+    # "cloud": Groq transcribes and Edge TTS speaks (free, nothing runs on this laptop's GPU).
+    # "local": Whisper and Kokoro run on this laptop (needs requirements-voice.txt and scripts/setup_voice.py).
+    VOICE_ENGINE: str = "cloud"
     VAPID_PUBLIC_KEY: str = ""
     VAPID_PRIVATE_KEY: str = ""
     VAPID_SUBJECT: str = "mailto:example@example.com"
@@ -71,7 +76,7 @@ class Settings(BaseSettings):
     SEMANTIC_MEMORY_TOKEN_BUDGET: int = 800
     SEMANTIC_L2_DISTANCE_MAX: float = 1.18  # Calibrated on a copy; squared L2, not cosine distance.
     ACC_ENABLED: bool = True
-    ACC_PROACTIVE_ENABLED: bool = True
+    ACC_PROACTIVE_ENABLED: bool = False  # No unsolicited nudges; the mentor talks when you do.
     # Off: replies focus on the person, not tracker/goal status. Set true to bring tracker state back.
     ACC_PACKET_IN_PROMPT: bool = False
     ACC_LEGACY_CONTEXT_FALLBACK: bool = False

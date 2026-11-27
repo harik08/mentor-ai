@@ -19,6 +19,7 @@ export interface ComposerProps {
   onStopAndTranscribe: () => void;
   onToggleWebSearch: () => void;
   onToggleDeepSearch: () => void;
+  onStartVoiceMode?: () => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
   sendOnEnter?: boolean;
 }
@@ -47,6 +48,7 @@ export const Composer: React.FC<ComposerProps> = ({
   onStopAndTranscribe,
   onToggleWebSearch,
   onToggleDeepSearch,
+  onStartVoiceMode,
   textareaRef: externalTextareaRef,
   sendOnEnter,
 }) => {
@@ -57,7 +59,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const plusBtnRef = useRef<HTMLButtonElement>(null);
 
   // Autosize hook
-  useAutosizeTextarea(activeRef, inputValue, 200, 24);
+  useAutosizeTextarea(activeRef, inputValue, 200, 36);
 
   // Close tools popover on click outside or Escape
   useEffect(() => {
@@ -302,7 +304,6 @@ export const Composer: React.FC<ComposerProps> = ({
               value={inputValue}
               onChange={onInputChange}
               onKeyDown={handleKeyDown}
-              disabled={isStreaming}
               aria-label="Prompt input"
             />
 
@@ -323,6 +324,20 @@ export const Composer: React.FC<ComposerProps> = ({
                 </svg>
               </button>
 
+              {onStartVoiceMode && !isStreaming && (
+                <button
+                  className="composer-action-btn composer-voice-btn"
+                  onClick={onStartVoiceMode}
+                  disabled={!currentSessionHash}
+                  title="Talk with your mentor"
+                  aria-label="Start voice conversation"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4" />
+                  </svg>
+                </button>
+              )}
+
               {/* Morphing Send / Stop button */}
               {isStreaming ? (
                 <button
@@ -337,7 +352,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 </button>
               ) : (
                 <button
-                  className="composer-send-btn"
+                  className={`composer-send-btn ${inputValue.trim() && currentSessionHash ? 'is-ready' : ''}`}
                   onClick={onSend}
                   disabled={!inputValue.trim() || !currentSessionHash}
                   title="Send message"

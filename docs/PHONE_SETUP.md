@@ -14,11 +14,10 @@ Your laptop runs the app; your phone reaches it privately through **Tailscale**,
    ```
 
    It prints your address, like `https://your-laptop.tail1234.ts.net`. Copy it.
-5. **Laptop:** add these two lines to the `.env` file in the project folder (use your address):
+5. **Laptop:** add this line to the `.env` file in the project folder (use your address):
 
    ```
    PUBLIC_ORIGIN=https://your-laptop.tail1234.ts.net
-   SESSION_COOKIE_SECURE=true
    ```
 
 6. Restart the app: close both Mentor AI windows and double-click `start-mentor.bat`.
@@ -27,7 +26,7 @@ Your laptop runs the app; your phone reaches it privately through **Tailscale**,
 
 1. On the laptop, double-click **`start-mentor.bat`** (or leave it running).
 2. On the phone, make sure Tailscale is on, then open your `https://…ts.net` address.
-3. Sign in once with your password (from `.private/owner-login.txt`); it stays signed in for 30 days.
+3. For voice conversations, allow the microphone when asked, then tap the wave button.
 4. Optional: browser menu → **Add to Home Screen**, so it opens like an app.
 
 ## Keep the laptop reachable
@@ -40,6 +39,7 @@ Your laptop runs the app; your phone reaches it privately through **Tailscale**,
 | Problem | Fix |
 |---|---|
 | Phone can't open the address | Tailscale on? Laptop awake? `start-mentor.bat` windows open? |
-| "Cross-site requests are not allowed" or sign-in loops | `PUBLIC_ORIGIN` must exactly match the address (https, no trailing slash); restart the app |
+| "Cross-site requests are not allowed" | `PUBLIC_ORIGIN` must exactly match the address (https, no trailing slash); restart the app |
 | "Blocked request. This host is not allowed" | The address must end in `.ts.net` (already allowed in `frontend/vite.config.ts`) |
-| Locked out after wrong passwords | Wait 15 minutes |
+
+**Privacy:** there is no password, so keep this on Tailscale only. Never use `tailscale funnel` or a public tunnel.

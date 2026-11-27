@@ -51,8 +51,9 @@ it('saves reminder completion directly and keeps the card retryable on failure',
   displayedProposal.task_proposal = { ...displayedProposal.task_proposal!, task_id: 7, actions: ['Yes, completed', 'Not yet'] };
   responseCode = 400;
   renderWithProviders(<App />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Yes, completed' }));
-  await screen.findByText('Your response could not be saved');
+  // First App render in this file is slow under a parallel full run; same allowance as the action-plan test.
+  fireEvent.click(await screen.findByRole('button', { name: 'Yes, completed' }, { timeout: 3000 }));
+  await screen.findByText('Your response could not be saved', {}, { timeout: 3000 });
   expect(screen.getByRole('button', { name: 'Yes, completed' })).toBeInTheDocument();
   expect(updates).toHaveLength(0);
   responseCode = 200;

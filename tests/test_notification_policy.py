@@ -14,6 +14,8 @@ from app.utils.tz import IST
 def setup_push(mm, monkeypatch):
     now = datetime(2026, 10, 8, 10, 0, tzinfo=IST)
     monkeypatch.setattr(notifications, 'now_ist', lambda: now)
+    # Proactive sending is off by default; these tests exercise its limits when enabled.
+    monkeypatch.setattr(notifications.settings, 'ACC_PROACTIVE_ENABLED', True)
     svc = TaskService(mm.db_path)
     svc.add_push_subscription(12345, {'endpoint': 'https://push.invalid/device', 'keys': {'p256dh': 'fake', 'auth': 'fake'}})
     return svc

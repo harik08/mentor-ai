@@ -3,7 +3,6 @@ import { privateFetch } from './apiClient';
  * Device-side speech synthesis (Web Speech API) — the primary TTS path.
  * The iOS Safari behaviours this works around are listed in the Workstream B table.
  */
-import { AudioQueuePlayer } from './audioPlayer';
 
 export interface DeviceVoice {
   voiceURI: string;
@@ -295,59 +294,129 @@ export class DeviceSpeechEngine implements SpeechSink {
   }
 }
 
-/** Fallback path: server-rendered MP3 via /api/audio/tts (edge-tts). */
+/**
+ * The natural voice that runs on the laptop (/api/audio/tts). Sentences are synthesised
+ * one after another and played strictly in the order they were spoken.
+ */
 export class ServerSpeechEngine implements SpeechSink {
-  private player: AudioQueuePlayer;
-  private failed = false;
   private apiBase: string;
   private voice: string;
+  private speed: number;
+  private onEnded?: () => void;
   private onError?: (message: string) => void;
+  private onStart?: () => void;
+  private audio: HTMLAudioElement | null = null;
+  private generation = 0;
+  private pending = 0;
+  private failed = false;
+  private unlocked = false;
+  private playing: Promise<void> = Promise.resolve();
+  private release: (() => void) | null = null;
 
   constructor(
     apiBase: string,
     voice: string,
     onEnded?: () => void,
     onError?: (message: string) => void,
+    options: { speed?: number; onStart?: () => void } = {},
   ) {
     this.apiBase = apiBase;
     this.voice = voice;
+    this.onEnded = onEnded;
     this.onError = onError;
-    this.player = new AudioQueuePlayer(onEnded, onError);
+    this.speed = options.speed ?? 1;
+    this.onStart = options.onStart;
   }
 
   public setVoice(voice: string) {
     this.voice = voice;
   }
 
+  /** True while anything is queued, loading or playing. */
+  public get isBusy() {
+    return this.pending > 0;
+  }
+
+  private element(): HTMLAudioElement {
+    if (!this.audio) this.audio = new Audio();
+    return this.audio;
+  }
+
+  /** Call from a user gesture so phones allow later playback. */
   public primeOnce(): void {
-    this.player.unlock();
+    if (this.unlocked || this.pending > 0) return;
+    const element = this.element();
+    // A tiny silent WAV.
+    element.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+    Promise.resolve(element.play?.()).then(() => { this.unlocked = true; }).catch(() => { /* next gesture retries */ });
   }
 
   public stop(): void {
-    this.player.stop();
+    const wasBusy = this.pending > 0;
+    this.generation += 1;
+    this.pending = 0;
+    this.playing = Promise.resolve();
+    if (wasBusy) this.audio?.pause();
+    this.release?.();
+    this.release = null;
+    if (wasBusy) this.onEnded?.();
   }
 
   public speak(text: string): void {
-    void this.fetchAndQueue(text);
+    const generation = this.generation;
+    this.pending += 1;
+    // Fetch every sentence straight away (the cloud voice takes ~3 s each); playback below stays in order.
+    const clip = generation === this.generation ? this.fetchClip(text) : Promise.resolve(null);
+    this.playing = this.playing.then(async () => {
+      const blob = await clip.catch(() => null);
+      if (blob && generation === this.generation) await this.play(blob);
+      if (generation !== this.generation) return;
+      this.pending -= 1;
+      if (this.pending === 0) this.onEnded?.();
+    });
   }
 
-  private async fetchAndQueue(text: string): Promise<void> {
+  private async fetchClip(text: string): Promise<Blob | null> {
     try {
-      const url =
-        `${this.apiBase}/api/audio/tts?text=${encodeURIComponent(text)}` +
-        `&voice=${encodeURIComponent(this.voice)}`;
-      const res = await privateFetch(url);
+      const res = await privateFetch(`${this.apiBase}/api/audio/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice: this.voice, speed: this.speed }),
+      });
+      if (res.status === 204) return null;
       if (!res.ok) {
-        if (!this.failed) {
-          this.failed = true;
-          this.onError?.('Server voice failed. Settings → Speech → Engine → Device voice.');
-        }
-        return;
+        if (!this.failed) this.onError?.('The voice failed. You can switch voices in Settings → Speech.');
+        this.failed = true;
+        return null;
       }
       this.failed = false;
-      this.player.queueAudioBlob(await res.blob());
+      return await res.blob();
     } catch {
       this.onError?.('Could not reach the voice service.');
+      return null;
     }
+  }
+
+  private play(blob: Blob): Promise<void> {
+    return new Promise((resolve) => {
+      const element = this.element();
+      const url = URL.createObjectURL(blob);
+      const finish = () => {
+        element.onended = null;
+        element.onerror = null;
+        URL.revokeObjectURL(url);
+        this.release = null;
+        resolve();
+      };
+      this.release = finish;
+      element.onended = finish;
+      element.onerror = finish;
+      element.src = url;
+      this.onStart?.();
+      Promise.resolve(element.play()).catch((error) => {
+        if (error?.name === 'NotAllowedError') this.onError?.('Tap anywhere to enable spoken replies.');
+        finish();
+      });
+    });
   }
 }

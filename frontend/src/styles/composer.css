@@ -68,11 +68,11 @@
   gap: 8px;
   width: 100%;
   min-height: 52px;
-  background: var(--bg-surface);
+  background: var(--bg-surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 26px;
   box-shadow: var(--shadow-md);
-  padding: 8px 10px 8px 12px;
+  padding: 7px 10px 7px 12px;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
   position: relative;
 }
@@ -88,7 +88,7 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  margin-bottom: 2px;
+  height: 36px;
 }
 
 .composer-plus-btn {
@@ -181,13 +181,16 @@
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: 24px;
   resize: none;
   outline: none;
+  box-sizing: border-box;
   padding: 6px 4px;
-  min-height: 24px;
+  min-width: 0;
+  min-height: 36px;
   max-height: 200px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .composer-textarea::placeholder {
@@ -200,7 +203,7 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  margin-bottom: 2px;
+  height: 36px;
 }
 
 .composer-action-btn {
@@ -356,3 +359,17 @@
 }
 
 
+
+/* Voice conversation button */
+.composer-voice-btn {
+  color: var(--text-primary);
+}
+
+@media (max-width: 768px) {
+  .composer-pill { gap: 4px; padding-inline: 8px; }
+  .composer-textarea { font-size: 16px; }
+  .composer-actions-right { gap: 2px; }
+  .composer-action-btn,
+  .composer-send-btn,
+  .composer-plus-btn { width: 36px; height: 36px; }
+}

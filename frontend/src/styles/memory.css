@@ -1,5 +1,7 @@
 /* @section Memory Panel, Memory Items & Confidence Scores */
 /* @section Settings Pages, Memory & Voice Panel, Push Status */
+@import './settings-polish.css';
+@import './settings-memory-polish.css';
 
 .memory-meta-textarea {
   width: 100%;

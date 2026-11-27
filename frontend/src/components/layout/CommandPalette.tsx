@@ -73,7 +73,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'settings-notifications',
         category: 'Settings',
         label: 'Settings: Notifications',
-        sublabel: 'Push subscriptions, check-in schedule',
+        sublabel: 'Reminders and quiet hours',
         perform: () => {
           onOpenSettings('notifications');
           onClose();
@@ -193,7 +193,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command palette">
+    <div className="modal-overlay command-palette-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command palette">
       <div className="command-palette-dialog" onClick={(e) => e.stopPropagation()} onKeyDown={handleKeyDown}>
         <div className="command-palette-header">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -204,7 +204,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ref={inputRef}
             type="text"
             className="command-palette-input"
-            placeholder="Search commands, sessions, or settings... (↑↓ to navigate, Enter to select, Esc to close)"
+            placeholder="Search commands, sessions, or settings..."
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -213,11 +213,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             onKeyDown={handleKeyDown}
             aria-label="Search command palette"
           />
+          <kbd className="command-palette-esc" aria-hidden="true">Esc</kbd>
         </div>
 
         <div className="command-palette-list" ref={listRef} role="listbox">
           {filteredCommands.length === 0 ? (
-            <div className="command-palette-empty">No matching commands found.</div>
+            <div className="command-palette-empty">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <span>No matching commands found.</span>
+            </div>
           ) : (
             filteredCommands.map((cmd, index) => {
               const isSelected = index === activeIndex;
@@ -239,6 +246,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               );
             })
           )}
+        </div>
+
+        <div className="command-palette-footer" aria-hidden="true">
+          <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+          <span><kbd>Enter</kbd> select</span>
+          <span><kbd>Esc</kbd> close</span>
         </div>
       </div>
     </div>

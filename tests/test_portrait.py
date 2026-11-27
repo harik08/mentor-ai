@@ -145,3 +145,13 @@ async def test_unusable_import_changes_nothing(temp_db, monkeypatch):
     with pytest.raises(ValueError):
         await portrait.import_document(temp_db.db_path, OWNER, "text")
     assert portrait.get_portrait(temp_db.db_path, OWNER)["portrait"]["likes"] == ["Chess"]
+
+
+def test_mentor_sees_todays_list_and_goals_as_conversation_material(temp_db):
+    from app.accountability import store
+    assert "TODAY'S LIST" not in generate_dynamic_prompt(user_id=OWNER, memory_manager=temp_db)
+    store.create_commitment(user_id=OWNER, title="Gym", kind="habit", schedule_json='{"freq":"daily"}', db_path=temp_db.db_path)
+    temp_db.add_user_goal(OWNER, "Sleep before 1 AM", "Health")
+    prompt = generate_dynamic_prompt(user_id=OWNER, memory_manager=temp_db)
+    assert "Gym: not ticked yet" in prompt and "Sleep before 1 AM" in prompt
+    assert "never open with it" in prompt

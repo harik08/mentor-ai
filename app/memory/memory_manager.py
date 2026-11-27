@@ -402,6 +402,69 @@ class MemoryManager:
                 )
             ''')
 
+            # Leveling system (docs/GAME_DESIGN.md)
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS game_profile (
+                    user_id           INTEGER PRIMARY KEY,
+                    awakened_on       TEXT NOT NULL,
+                    last_seen_level   INTEGER DEFAULT 1,
+                    peak_level        INTEGER DEFAULT 1,
+                    mentor_game_voice INTEGER DEFAULT 1,
+                    created_at        TEXT
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS game_ledger (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id     INTEGER NOT NULL,
+                    game_day    TEXT NOT NULL,
+                    dedupe_key  TEXT NOT NULL,
+                    source_type TEXT NOT NULL,
+                    source_id   INTEGER,
+                    stat        TEXT,
+                    xp_delta    INTEGER NOT NULL DEFAULT 0,
+                    hp_delta    INTEGER NOT NULL DEFAULT 0,
+                    reason      TEXT DEFAULT '',
+                    meta_json   TEXT DEFAULT '{}',
+                    created_at  TEXT,
+                    UNIQUE(user_id, dedupe_key)
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_game_ledger_day ON game_ledger(user_id, game_day)')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS game_breakdowns (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id    INTEGER NOT NULL,
+                    game_day   TEXT NOT NULL,
+                    source     TEXT NOT NULL DEFAULT 'user',
+                    intensity  INTEGER NOT NULL DEFAULT 2,
+                    note       TEXT DEFAULT '',
+                    status     TEXT NOT NULL DEFAULT 'active',
+                    created_at TEXT
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS game_titles (
+                    user_id   INTEGER NOT NULL,
+                    title_key TEXT NOT NULL,
+                    earned_at TEXT,
+                    acked     INTEGER DEFAULT 0,
+                    PRIMARY KEY (user_id, title_key)
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS game_side_quests (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id       INTEGER NOT NULL,
+                    game_day      TEXT NOT NULL,
+                    title         TEXT NOT NULL,
+                    stat          TEXT NOT NULL DEFAULT 'wil',
+                    status        TEXT NOT NULL DEFAULT 'pending',
+                    confirmed_day TEXT,
+                    created_at    TEXT
+                )
+            ''')
+
             # ─────────────────────────────────────────────────────────────
             # Daily Accountability & Life Ticker Tables (Workstream E)
             # ─────────────────────────────────────────────────────────────
@@ -483,6 +546,10 @@ class MemoryManager:
             self._safe_add_column(conn, "user_goals", "progress_pct", "INTEGER DEFAULT 0")
             self._safe_add_column(conn, "user_goals", "last_activity_at", "TIMESTAMP")
             self._safe_add_column(conn, "user_goals", "archived", "INTEGER DEFAULT 0")
+            self._safe_add_column(conn, "user_goals", "why", "TEXT DEFAULT ''")
+            self._safe_add_column(conn, "user_goals", "source", "TEXT DEFAULT 'user'")
+            self._safe_add_column(conn, "user_goals", "paused_at", "TIMESTAMP")
+            self._safe_add_column(conn, "commitments", "paused_by_goal", "INTEGER DEFAULT 0")
 
             self._safe_add_column(conn, "scheduled_tasks", "postpone_count", "INTEGER DEFAULT 0")
             self._safe_add_column(conn, "scheduled_tasks", "blockers", "TEXT DEFAULT ''")
@@ -1655,7 +1722,7 @@ class MemoryManager:
             )
             return [dict(row) for row in cursor.fetchall()]
 
-    def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]", timeline: str = "short-term") -> int:
+    def add_user_goal(self, user_id: int, title: str, category: str, due_date: str = "", progress: float = 0.0, checklist_json: str = "[]", timeline: str = "short-term", why: str = "", source: str = "user") -> int:
         """Adds a new goal and returns its auto-incremented ID, checking for duplicates first."""
         if not isinstance(title, str) or not title.strip():
             raise ValueError("A goal needs a title.")
@@ -1675,13 +1742,59 @@ class MemoryManager:
                 category = "Long-Term Aspiration"
 
             cursor = conn.execute('''
-                INSERT INTO user_goals (user_id, title, category, status, due_date, progress, checklist)
-                VALUES (?, ?, ?, 'active', ?, ?, ?)
-            ''', (user_id, title, category, due_date, progress, checklist_json))
+                INSERT INTO user_goals (user_id, title, category, status, due_date, progress, checklist, why, source)
+                VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)
+            ''', (user_id, title, category, due_date, progress, checklist_json, (why or "").strip()[:500], source or "user"))
             conn.commit()
             return cursor.lastrowid
 
-    def update_user_goal(self, goal_id: int, title: str = None, status: str = None, progress: float = None, checklist_json: str = None, postpone_count: int = None, blockers: str = None):
+    def get_user_goal(self, goal_id: int, user_id: Optional[int] = None) -> Optional[dict]:
+        """One goal as a dict, or None when it does not exist (for that user)."""
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT * FROM user_goals WHERE id = ?", (goal_id,)).fetchone()
+        if not row or (user_id is not None and row["user_id"] != user_id):
+            return None
+        return dict(row)
+
+    def get_goal_habits(self, user_id: int) -> dict:
+        """{goal_id: [{id, title, kind, is_active}]} for commitments linked to a goal (any is_active)."""
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT id, goal_id, title, kind, is_active FROM commitments WHERE user_id = ? AND goal_id IS NOT NULL ORDER BY id",
+                (user_id,)).fetchall()
+        habits: dict = {}
+        for row in rows:
+            habits.setdefault(row["goal_id"], []).append(
+                {"id": row["id"], "title": row["title"], "kind": row["kind"], "is_active": int(row["is_active"] or 0)})
+        return habits
+
+    def _apply_goal_status_to_commitments(self, goal_id: int, status: str) -> None:
+        """Pausing/archiving a goal stops its habits from counting (and from penalising); resuming restores them."""
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            if status in ("paused", "archived"):
+                keep_flag = 1 if status == "paused" else 0
+                ids = [r[0] for r in conn.execute(
+                    "SELECT id FROM commitments WHERE goal_id = ? AND is_active = 1", (goal_id,))]
+                for cid in ids:
+                    conn.execute("UPDATE commitments SET is_active = 0, paused_by_goal = ? WHERE id = ?", (keep_flag, cid))
+                    # An unanswered instance of a stopped habit must not turn into a missed one later.
+                    conn.execute("DELETE FROM commitment_instances WHERE commitment_id = ? AND status = 'pending'", (cid,))
+                if status == "archived":
+                    conn.execute("UPDATE commitments SET paused_by_goal = 0 WHERE goal_id = ?", (goal_id,))
+            elif status == "active":
+                conn.execute("UPDATE commitments SET is_active = 1, paused_by_goal = 0 WHERE goal_id = ? AND paused_by_goal = 1", (goal_id,))
+        if status == "active":
+            try:
+                from app.accountability import tracker
+                user = self.get_user_goal(goal_id)
+                if user:
+                    tracker.materialize_day(user["user_id"], db_path=self.db_path)
+            except Exception as error:
+                logger.warning(f"materialize after resume failed: {error}")
+
+    def update_user_goal(self, goal_id: int, title: str = None, status: str = None, progress: float = None, checklist_json: str = None, postpone_count: int = None, blockers: str = None, due_date: str = None, category: str = None, why: str = None):
         """Updates fields of a specific goal."""
         with sqlite3.connect(self.db_path) as conn:
             # Build dynamic update statement based on parameters passed
@@ -1705,7 +1818,20 @@ class MemoryManager:
             if blockers is not None:
                 updates.append("blockers = ?")
                 params.append(blockers)
-            
+            if due_date is not None:
+                updates.append("due_date = ?")
+                params.append(due_date)
+            if category is not None:
+                updates.append("category = ?")
+                params.append(category)
+            if why is not None:
+                updates.append("why = ?")
+                params.append(why.strip()[:500])
+            if status == "paused":
+                updates.append("paused_at = CURRENT_TIMESTAMP")
+            elif status is not None:
+                updates.append("paused_at = NULL")
+
             if not updates:
                 return
                 
@@ -1715,10 +1841,21 @@ class MemoryManager:
             query = f"UPDATE user_goals SET {', '.join(updates)} WHERE id = ?"
             conn.execute(query, tuple(params))
             conn.commit()
+        if status in ("paused", "active", "archived"):
+            try:
+                self._apply_goal_status_to_commitments(goal_id, status)
+            except Exception as side_error:
+                logger.warning(f"goal status side effects failed: {side_error}")
+        try:  # leveling system: never allowed to break goal updates
+            from app.game.sync import safe_sync_goal
+            safe_sync_goal(goal_id, self.db_path)
+        except Exception as game_err:
+            logger.warning(f"game goal hook failed: {game_err}")
 
     def delete_user_goal(self, goal_id: int):
         """Deletes a goal from the user's list."""
         with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE commitments SET goal_id = NULL WHERE goal_id = ?", (goal_id,))
             conn.execute("DELETE FROM user_goals WHERE id = ?", (goal_id,))
             conn.commit()
 

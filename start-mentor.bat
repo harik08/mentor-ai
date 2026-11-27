@@ -8,6 +8,8 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 start "Mentor AI backend" cmd /k ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1"
-start "Mentor AI app" cmd /k "npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort"
+rem Serve the built, bundled app: the dev server sends hundreds of separate files and is very slow on the phone.
+rem (For editing the app with live reload, run: npm --prefix frontend run dev)
+start "Mentor AI app" cmd /k "npm --prefix frontend run build && npm --prefix frontend run preview -- --host 127.0.0.1 --port 5173 --strictPort"
 timeout /t 8 /nobreak >nul
 start "" http://127.0.0.1:5173

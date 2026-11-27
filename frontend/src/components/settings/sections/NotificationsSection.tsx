@@ -3,6 +3,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../../../config';
 import { subscribeUserToPush, getNotificationPermissionStatus } from '../../../utils/push';
 import { isIOS, isStandalone } from '../../../utils/platform';
+import { SectionHeader, EmptyState } from '../SectionHeader';
+import { formatDisplayDate } from '../formatDisplayDate';
 import { Field } from '../../ui/Field';
 import { Switch } from '../../ui/Switch';
 
@@ -18,6 +20,20 @@ interface ScheduledTask {
   cron_expression?: string;
   status: string;
 }
+
+const PERMISSION_HINTS: Record<string, string> = {
+  granted: 'Allowed on this device. Reminders can reach you.',
+  denied: 'Blocked in your browser. Allow notifications for this site in browser settings, then tap Re-sync Push.',
+  default: 'Not asked yet. Turn on web push above and your browser will ask.',
+  unsupported: 'This browser cannot receive web push.',
+};
+
+const taskStatusTone = (status: string) => {
+  const value = (status || 'scheduled').toLowerCase();
+  if (['completed', 'sent', 'done', 'delivered'].includes(value)) return 'granted';
+  if (['failed', 'error', 'missed', 'cancelled', 'canceled'].includes(value)) return 'denied';
+  return 'scheduled';
+};
 
 export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
   userId,
@@ -113,6 +129,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
   }, [userId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads server data when the view opens
     void fetchNotificationSettings();
     void fetchScheduledTasks();
   }, [fetchNotificationSettings, fetchScheduledTasks]);
@@ -144,13 +161,12 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
 
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">Notifications & Reminders</h3>
-      <p className="settings-section-subtitle">Scheduled reminders and occasional, useful mentor check-ins.</p>
+      <SectionHeader title="Notifications &amp; Reminders" description="Reminders you asked for. Your mentor never messages you on its own." />
 
       {/* Push Switch */}
       <Field
         label="Web Push Notifications"
-        description="Receive scheduled reminders and proactive mentor check-ins."
+        description="Receive the reminders you saved in the app."
       >
         <div className="push-switch-wrapper">
           <Switch
@@ -163,25 +179,30 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
       </Field>
 
       {/* Permission Chip & Test Push */}
-      <div className="notification-status-row">
-        <span className="text-muted text-xs">Permission status:</span>
-        <span className={`permission-badge permission-badge--${permissionStatus}`}>
-          {permissionStatus}
-        </span>
-        <button
-          className="btn-secondary btn--sm"
-          onClick={() => handleTogglePush(true)}
-          disabled={loading}
-        >
-          Re-sync Push
-        </button>
-        <button
-          className="btn-secondary btn--sm"
-          onClick={handleSendTestPush}
-          disabled={testingPush}
-        >
-          {testingPush ? 'Sending...' : 'Send Test Notification'}
-        </button>
+      <div className="notification-status-card">
+        <div className="notification-status-row">
+          <span className="notification-status-label">Permission status:</span>
+          <span className={`permission-badge permission-badge--${permissionStatus}`}>
+            {permissionStatus}
+          </span>
+        </div>
+        <p className="notification-status-hint">{PERMISSION_HINTS[permissionStatus] ?? PERMISSION_HINTS.default}</p>
+        <div className="notification-actions">
+          <button
+            className="btn-secondary btn--sm"
+            onClick={() => handleTogglePush(true)}
+            disabled={loading}
+          >
+            Re-sync Push
+          </button>
+          <button
+            className="btn-secondary btn--sm"
+            onClick={handleSendTestPush}
+            disabled={testingPush}
+          >
+            {testingPush ? 'Sending...' : 'Send Test Notification'}
+          </button>
+        </div>
       </div>
 
       {/* Quiet Hours Controls */}
@@ -190,7 +211,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
           <label className="settings-field-label">Quiet Hours</label>
           <span className="settings-field-desc">Quiet hours use India time. Due one-time reminders wait until quiet hours end.</span>
         </div>
-        <div className="settings-field-control" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div className="settings-field-control settings-time-range">
           <input
             type="time"
             value={quietStart}
@@ -201,7 +222,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
             className="settings-input"
             aria-label="Quiet hours start"
           />
-          <span className="text-muted text-xs">to</span>
+          <span className="settings-time-sep">to</span>
           <input
             type="time"
             value={quietEnd}
@@ -214,20 +235,6 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
           />
         </div>
       </div>
-
-      <Field
-        label="Pause Proactive Check-ins"
-        description="Stops unsolicited mentor notifications. Reminders you scheduled continue. At most one useful proactive check-in per day."
-      >
-        <Switch
-          checked={proactivePaused}
-          onChange={async (paused) => {
-            setProactivePaused(paused);
-            await saveNotificationSettings({ proactive_paused: paused });
-          }}
-          aria-label="Pause proactive check-ins"
-        />
-      </Field>
 
       {/* iOS Callout */}
       {isIOS() && !isStandalone() && (
@@ -253,16 +260,16 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
       {/* Scheduled Tasks List */}
       <div className="scheduled-checkins-block">
         <div className="memory-category-header">
-          <h4 className="memory-category-title">Active Scheduled Check-ins</h4>
+          <h4 className="memory-category-title">Reminders saved in the app</h4>
           <button className="btn-secondary btn--sm" onClick={fetchScheduledTasks} disabled={loadingTasks}>
             Refresh
           </button>
         </div>
 
         {loadingTasks ? (
-          <p className="text-muted text-xs">Loading scheduled tasks...</p>
+          <p className="settings-loading"><span className="settings-spinner" aria-hidden="true" />Loading scheduled tasks...</p>
         ) : scheduledTasks.length === 0 ? (
-          <p className="memory-empty-text">No active scheduled check-ins or habits.</p>
+          <EmptyState>No reminders saved in the app.</EmptyState>
         ) : (
           <div className="scheduled-tasks-list">
             {scheduledTasks.map((task) => (
@@ -270,10 +277,10 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({
                 <div className="scheduled-task-info">
                   <span className="scheduled-task-title">{task.title}</span>
                   <span className="scheduled-task-time">
-                    {task.cron_expression ? `Habit (${task.cron_expression})` : new Date(task.schedule_time).toLocaleString()}
+                    {task.cron_expression ? `Habit (${task.cron_expression})` : formatDisplayDate(task.schedule_time)}
                   </span>
                 </div>
-                <span className="permission-badge permission-badge--granted">
+                <span className={`permission-badge permission-badge--${taskStatusTone(task.status)}`}>
                   {task.status || 'scheduled'}
                 </span>
               </div>

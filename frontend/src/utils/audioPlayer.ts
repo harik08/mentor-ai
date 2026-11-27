@@ -1,81 +1,4 @@
-// Audio queue player and TTS utilities extracted from App.tsx
-
-export class AudioQueuePlayer {
-  private queue: string[] = [];
-  private activeAudio: HTMLAudioElement | null = null;
-  private isPlaying = false;
-  private onEndedCallback: (() => void) | null = null;
-  private unlocked = false;
-  private onErrorCallback: ((message: string) => void) | null = null;
-
-  constructor(onEnded?: () => void, onError?: (message: string) => void) {
-    this.onEndedCallback = onEnded || null;
-    this.onErrorCallback = onError || null;
-  }
-
-  /** Call from any real user gesture to satisfy the autoplay policy. */
-  public unlock() {
-    if (this.unlocked) return;
-    const silent = new Audio(
-      'data:audio/mp3;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCA'
-    );
-    silent.volume = 0;
-    silent.play().then(() => { this.unlocked = true; }).catch(() => { /* next gesture retries */ });
-  }
-
-  public queueAudioBlob(blob: Blob) {
-    const url = URL.createObjectURL(blob);
-    this.queue.push(url);
-    if (!this.isPlaying) {
-      this.playNext();
-    }
-  }
-
-  private playNext() {
-    if (this.queue.length === 0) {
-      this.isPlaying = false;
-      if (this.onEndedCallback) {
-        this.onEndedCallback();
-      }
-      return;
-    }
-    this.isPlaying = true;
-    const url = this.queue.shift()!;
-    this.activeAudio = new Audio(url);
-    
-    this.activeAudio.onended = () => {
-      URL.revokeObjectURL(url);
-      this.playNext();
-    };
-    
-    this.activeAudio.onerror = () => {
-      URL.revokeObjectURL(url);
-      this.playNext();
-    };
-    
-    this.activeAudio.play().catch((err) => {
-      console.error("Audio playback error:", err);
-      if (err && err.name === 'NotAllowedError') {
-        this.onErrorCallback?.('Tap anywhere to enable spoken responses.');
-      }
-      URL.revokeObjectURL(url);
-      this.playNext();
-    });
-  }
-
-  public stop() {
-    if (this.activeAudio) {
-      this.activeAudio.pause();
-      this.activeAudio = null;
-    }
-    this.queue.forEach((url) => URL.revokeObjectURL(url));
-    this.queue = [];
-    this.isPlaying = false;
-    if (this.onEndedCallback) {
-      this.onEndedCallback();
-    }
-  }
-}
+// Text helpers for read-aloud.
 
 export const filterTextForTTS = (text: string): string => {
   if (!text) return '';
@@ -93,24 +16,21 @@ export const filterTextForTTS = (text: string): string => {
 export const detectSentences = (text: string, isDone: boolean) => {
   const sentences: string[] = [];
   let remaining = text;
-  
-  const sentenceRegex = /^.*?[.!?](?=\s|$)/;
-  
+  // A sentence ends at punctuation followed by space, or at a line break. While text is
+  // still streaming, punctuation at the very end may be incomplete ("3." of "3.5").
+  const sentenceRegex = isDone ? /^[\s\S]*?(?:[.!?]+(?=\s|$)|\n)/ : /^[\s\S]*?(?:[.!?]+(?=\s)|\n)/;
+
   while (remaining) {
     const match = remaining.match(sentenceRegex);
-    if (match) {
-      const sentence = match[0];
-      sentences.push(sentence.trim());
-      remaining = remaining.substring(sentence.length);
-    } else {
-      break;
-    }
+    if (!match) break;
+    if (match[0].trim()) sentences.push(match[0].trim());
+    remaining = remaining.substring(match[0].length);
   }
-  
+
   if (isDone && remaining.trim()) {
     sentences.push(remaining.trim());
-    remaining = "";
+    remaining = '';
   }
-  
+
   return { sentences, remaining };
 };

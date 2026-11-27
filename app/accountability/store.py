@@ -49,7 +49,9 @@ def create_commitment(
 ) -> int:
     """Creates a new commitment and returns its auto-incremented ID."""
     if not start_date:
-        start_date = date.today().isoformat()
+        # The accountability day (IST, rolls over at 02:00), so a commitment made at 01:00 shows up today.
+        from app.accountability.tracker import accountability_day
+        start_date = accountability_day()
     try:
         with _get_conn(db_path) as conn:
             conn.execute('BEGIN IMMEDIATE')

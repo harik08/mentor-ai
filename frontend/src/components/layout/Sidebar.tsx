@@ -109,15 +109,15 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* ── Sidebar Top Bar: Brand & Calendar ── */}
       <div className="sidebar-header">
         <div className="sidebar-brand">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon sidebar-brand-icon">
             <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
             <path d="M12 16v-4" /><path d="M12 8h.01" />
           </svg>
           <span>Mentor AI</span>
         </div>
         <div className="sidebar-header-actions">
-          <button className="chat-header-icon-btn" onClick={onToggleCalendar} title="Scheduled Check-ins" aria-label="Scheduled Check-ins">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
+          <button className="chat-header-icon-btn" onClick={onToggleCalendar} title="Calendar" aria-label="Calendar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
               <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
               <line x1="16" y1="2" x2="16" y2="6" />
               <line x1="8" y1="2" x2="8" y2="6" />
@@ -126,7 +126,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           </button>
           {onCloseSidebar && (
             <button className="chat-header-icon-btn sidebar-close-mobile-btn" onClick={onCloseSidebar} title="Close sidebar" aria-label="Close sidebar">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="icon">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
@@ -190,8 +190,10 @@ const Sidebar: React.FC<SidebarProps> = ({
           <div className="sidebar-date-group">
             <div className="sidebar-date-label">Home Base</div>
             <div
-              className={`session-item ${currentSessionHash === homeBaseSession.session_hash ? 'active' : ''}`}
+              className={`session-item session-item--home ${currentSessionHash === homeBaseSession.session_hash ? 'active' : ''}`}
               onClick={() => onSwitchSession(homeBaseSession.session_hash)}
+              title={homeBaseSession.title}
+              aria-current={currentSessionHash === homeBaseSession.session_hash ? 'page' : undefined}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => { if (e.key === 'Enter') onSwitchSession(homeBaseSession.session_hash); }}
@@ -203,7 +205,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 </svg>
               </div>
               <div className="session-item-title-wrapper">
-                <span className="session-item-title">{homeBaseSession.title}</span>
+                <span className="session-item-title" title={homeBaseSession.title}>{homeBaseSession.title}</span>
               </div>
             </div>
             <hr className="sidebar-divider" />
@@ -243,6 +245,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                   key={s.session_hash}
                   className={`session-item ${currentSessionHash === s.session_hash ? 'active' : ''}`}
                   onClick={() => onSwitchSession(s.session_hash)}
+                  title={s.title}
+                  aria-current={currentSessionHash === s.session_hash ? 'page' : undefined}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => { if (e.key === 'Enter') onSwitchSession(s.session_hash); }}
@@ -253,7 +257,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     </svg>
                   </div>
                   <div className="session-item-title-wrapper">
-                    <span className="session-item-title">{s.title}</span>
+                    <span className="session-item-title" title={s.title}>{s.title}</span>
                   </div>
 
                   {/* Row Action Menu Button (⋯) */}
@@ -402,7 +406,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 <line x1="8" y1="2" x2="8" y2="6" />
                 <line x1="3" y1="10" x2="21" y2="10" />
               </svg>
-              Scheduled Check-ins
+              Calendar
             </button>
 
             {onOpenPasscodeModal && (

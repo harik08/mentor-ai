@@ -219,6 +219,15 @@ def _recompute_streak(conn, comm, preserve_imported=False):
                  (current,longest,last_completed,comm['id']))
 
 
+def _game_sync(instance_ids, db_path):
+    """Leveling hook, called after commit; failures never break tracking."""
+    try:
+        from app.game.sync import safe_sync_instances
+        safe_sync_instances(instance_ids, db_path)
+    except Exception as e:
+        logger.warning(f"game sync hook failed: {e}")
+
+
 def record_status(
     instance_id: int,
     status: str,
@@ -266,7 +275,9 @@ def record_status(
                      (status,note,recorded_by,completed_at,skip_reason,instance_id))
         # Preserve an imported streak if its historical occurrences are unavailable.
         _recompute_streak(conn, comm, preserve_imported=inst['status'] != 'done')
-        return dict(conn.execute('SELECT * FROM commitment_instances WHERE id=?', (instance_id,)).fetchone())
+        updated = dict(conn.execute('SELECT * FROM commitment_instances WHERE id=?', (instance_id,)).fetchone())
+    _game_sync([instance_id], db_path)
+    return updated
 
 
 def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db_path: Optional[str] = None) -> int:
@@ -280,6 +291,7 @@ def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db
         db_path = store.DB_PATH
     active_day = accountability_day(now_ist)
     closed_count = 0
+    closed_ids = []
     
     try:
         with sqlite3.connect(db_path) as conn:
@@ -300,11 +312,15 @@ def close_expired_instances(user_id: int, now_ist: Optional[datetime] = None, db
                     # Unknown -> freeze streak
                     conn.execute("UPDATE commitment_instances SET status = 'unknown' WHERE id = ?", (inst_id,))
                 closed_count += 1
+                closed_ids.append(inst_id)
             for comm_id in {row['commitment_id'] for row in rows}:
                 comm = conn.execute('SELECT * FROM commitments WHERE id=?', (comm_id,)).fetchone()
                 _recompute_streak(conn, comm, preserve_imported=True)
             conn.commit()
     except Exception as e:
         logger.error(f"Error closing expired instances for user {user_id}: {e}")
+        closed_ids = []
         
+    if closed_ids:
+        _game_sync(closed_ids, db_path)
     return closed_count

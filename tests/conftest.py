@@ -11,6 +11,10 @@ from datetime import datetime
 from unittest.mock import MagicMock, AsyncMock
 import pytest
 
+# litellm loads the nearest .env on import; with the venv inside the project that is the
+# owner's real .env (API keys, feature switches). Tests must never see it.
+os.environ["LITELLM_MODE"] = "PRODUCTION"
+
 # Ensure the project root is always on the Python path
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -75,6 +79,12 @@ def block_unmocked_model_calls(monkeypatch):
     monkeypatch.setattr("litellm.acompletion", blocked)
     yield
     assert blocked.await_count == 0, "An unmocked model call escaped the test's mock"
+
+
+@pytest.fixture(autouse=True)
+def no_background_suggestions(monkeypatch):
+    """Chat tests do not mock the suggestion detector's model call; tests of it start it themselves."""
+    monkeypatch.setattr("app.memory.suggestions.start_for_turn", lambda *args, **kwargs: None)
 
 
 @pytest.fixture

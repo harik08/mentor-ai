@@ -35,3 +35,6 @@ app/db/chroma/
 docs/
 implementationplan.md
 README.md
+
+# Local voice models
+app/models/voice/

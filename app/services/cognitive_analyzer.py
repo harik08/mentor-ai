@@ -50,6 +50,17 @@ _ACTION_HINT = re.compile(
     r"\b(?:remind(?:er|ers)?|alarm|schedule|goals?|commitments?|rules?|directives?)\b", re.IGNORECASE)
 
 
+_AGREEMENT = re.compile(
+    r"^\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|sounds good|that works|set it)\b", re.IGNORECASE)
+
+
+def accepts_reminder_offer(user_text: str, chat_history: list) -> bool:
+    """True when the owner says yes to a reminder the mentor just offered."""
+    last = next((m for m in reversed(chat_history or []) if m.get("role") in ("ai", "assistant")), None)
+    return bool(last and re.search(r"\bremind", last.get("content", ""), re.IGNORECASE)
+                and _AGREEMENT.match((user_text or "").strip()))
+
+
 def needs_action_analysis(user_text: str) -> bool:
     """Only messages that mention a reminder, goal or rule need the extra analysis call.
 
@@ -59,7 +70,7 @@ def needs_action_analysis(user_text: str) -> bool:
     return bool(_ACTION_HINT.search(user_text or ""))
 
 
-def prepare_actions(state: dict, user_text: str) -> None:
+def prepare_actions(state: dict, user_text: str, accepted_offer: str = "") -> None:
     """Treat model output as proposals; only grounded creation requests may execute."""
     # ponytail: conservative English request gate; ambiguous wording uses approval cards.
     prefix = r"^(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)*"
@@ -89,7 +100,8 @@ def prepare_actions(state: dict, user_text: str) -> None:
         if key == "extracted_task":
             # A bare "remind me to stretch" cannot authorize an invented schedule.
             has_time = re.search(r"\b(?:tomorrow|tonight|today|next|every|daily|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(?:at|in|on)\s+(?:\d|an?\s+(?:hour|minute|day))|\b\d+(?::\d+)?\s*(?:am|pm|minutes?|hours?|days?)\b|\b\d{4}-\d{2}-\d{2}\b", text, re.IGNORECASE)
-            if not has_time or not action.get("schedule_time"):
+            # A time named in an offer the owner just accepted counts; it still needs their tap to save.
+            if not (has_time or accepted_offer) or not action.get("schedule_time"):
                 state[key] = None
                 continue
         if key == "extracted_directive" and not action["auto_execute"]:

@@ -1,0 +1,84 @@
+/* @section Calendar hub: goals, empty states, loading skeleton, phone tweaks */
+
+.hub-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.hub-ghost:hover { color: var(--accent); border-color: var(--accent-border); background: var(--accent-subtle); }
+.hub-ghost:active { transform: scale(0.97); }
+
+.hub-goal-dot { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-subtle); color: var(--accent); }
+
+.hub-goal-progress { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+.hub-goal-progress progress {
+  flex: 1;
+  height: 4px;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--border-medium);
+  overflow: hidden;
+}
+
+.hub-goal-progress progress::-webkit-progress-bar { background: var(--border-medium); }
+.hub-goal-progress progress::-webkit-progress-value { background: var(--accent); border-radius: var(--radius-full); }
+.hub-goal-progress progress::-moz-progress-bar { background: var(--accent); border-radius: var(--radius-full); }
+
+/* Empty states */
+.hub-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  padding: 22px 16px;
+  border: 1px dashed var(--border-medium);
+  border-radius: var(--radius-lg);
+}
+
+.hub-empty-card svg { color: var(--text-muted); }
+
+/* Loading skeleton */
+.hub-skeleton { display: flex; flex-direction: column; gap: 8px; }
+
+.hub-skeleton span {
+  height: 60px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--bg-card) 0%, var(--bg-surface-hover) 50%, var(--bg-card) 100%);
+  background-size: 200% 100%;
+  animation: hub-shimmer 1.4s linear infinite;
+}
+
+@keyframes hub-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.hub-body { animation: hub-fade var(--dur-base) var(--ease-out); }
+@keyframes hub-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 640px) {
+  .hub-check { width: 40px; height: 40px; }
+  .hub-icon,
+  .hub-arrow { min-width: 36px; min-height: 36px; }
+  .hub-ghost { min-height: 36px; }
+  .hub-month { gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-skeleton span,
+  .hub-body { animation: none; }
+}

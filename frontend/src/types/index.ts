@@ -46,7 +46,7 @@ export interface Message {
   content: string;
   thought?: string;
   task_proposal?: TaskProposal;
-  task_status?: 'pending' | 'scheduled' | 'declined' | 'pending_checkin' | 'responded';
+  task_status?: 'pending' | 'scheduled' | 'declined' | 'pending_checkin' | 'responded' | 'calendar';
   action_bridge?: ActionBridgeProposal;
   research_plan?: ResearchPlan;
   research_query?: string;
@@ -104,15 +104,60 @@ export interface ReflectionData {
   created_at: string;
 }
 
+export type GoalStatus = 'active' | 'paused' | 'completed' | 'archived';
+
+export interface GoalHabit {
+  id: number;
+  title: string;
+  kind: string;
+  is_active: boolean | number;
+}
+
 export interface GoalData {
   id: number;
   title: string;
   category: string;
-  status: 'active' | 'completed' | 'archived';
+  status: GoalStatus;
   due_date: string;
   progress: number;
   checklist: { text: string; done: boolean }[];
   created_at: string;
+  why?: string;
+  source?: 'user' | 'mentor' | string;
+  paused_at?: string | null;
+  habits?: GoalHabit[];
+}
+
+export type Goal = GoalData;
+
+export type SuggestionKind = 'goal' | 'habit' | 'task';
+export type SuggestionStatus = 'pending' | 'accepted' | 'dismissed' | 'snoozed';
+
+export interface Suggestion {
+  id: number;
+  kind: SuggestionKind;
+  title: string;
+  why: string;
+  category: string;
+  due_date: string;
+  time_of_day: string;
+  goal_id: number | null;
+  goal_title: string;
+  status: SuggestionStatus;
+  source_quote: string;
+  created_at: string;
+  result_id: number | null;
+  result_type: 'goal' | 'commitment' | null;
+}
+
+export interface SuggestionEdits {
+  title?: string;
+  kind?: SuggestionKind;
+  category?: string;
+  due_date?: string;
+  time_of_day?: string;
+  goal_id?: number | null;
+  why?: string;
 }
 
 export interface VoiceInfo {

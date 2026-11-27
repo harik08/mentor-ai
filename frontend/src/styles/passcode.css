@@ -10,15 +10,15 @@
   position: fixed;
   inset: 0;
   z-index: 99999;
-  background: #030712;
+  background: var(--bg-app);
   background-image:
-    radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.12) 0px, transparent 50%),
-    radial-gradient(at 100% 100%, rgba(139, 92, 246, 0.12) 0px, transparent 50%);
+    radial-gradient(60% 50% at 50% 0%, var(--accent-subtle) 0px, transparent 100%),
+    radial-gradient(50% 40% at 100% 100%, var(--accent-subtle) 0px, transparent 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  user-select: none;
+  overflow-y: auto;
   outline: none;
 }
 
@@ -32,19 +32,45 @@
 
 .passcode-card {
   width: 100%;
-  max-width: 360px;
-  background: rgba(17, 24, 39, 0.7);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 24px;
-  padding: 32px 24px;
+  max-width: 380px;
+  margin: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-8) var(--space-6) var(--space-6);
   display: flex;
   flex-direction: column;
   align-items: center;
-  box-shadow:
-    0 20px 40px -15px rgba(0, 0, 0, 0.7),
-    0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-shadow: var(--shadow-xl);
+  animation: passcode-in var(--dur-slow) var(--ease-out);
+}
+
+@keyframes passcode-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+.passcode-orb {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-4);
+  border-radius: 50%;
+  border: 1px solid var(--accent-border);
+  background: radial-gradient(circle at 30% 30%, var(--accent-subtle), transparent 70%), var(--bg-surface);
+  color: var(--accent);
+  box-shadow: 0 0 0 6px var(--accent-subtle), var(--shadow-md);
+}
+
+.passcode-field { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; margin-top: var(--space-6); }
+.passcode-field label { font-size: var(--text-xs); font-weight: 600; color: var(--text-secondary); }
+.passcode-input { width: 100%; min-height: 44px; font-size: 16px; }
+.passcode-input.is-invalid { border-color: var(--red-400); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red-400) 18%, transparent); }
+.passcode-submit { width: 100%; min-height: 44px; margin-top: var(--space-4); }
+.passcode-submit:disabled { opacity: 0.6; cursor: wait; }
+.passcode-note { margin: var(--space-4) 0 0; text-align: center; line-height: 1.5; }
+.passcode-card :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .passcode-card { animation: none; }
 }
 
 .passcode-header {
@@ -73,14 +99,14 @@
   font-family: var(--font-display);
   font-size: 1.5rem;
   font-weight: 700;
-  color: #f9fafb;
+  color: var(--text-primary);
   margin: 0 0 6px 0;
   letter-spacing: -0.02em;
 }
 
 .passcode-subtitle {
-  font-size: 0.875rem;
-  color: #9ca3af;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
   margin: 0;
 }
 
@@ -113,12 +139,22 @@
 }
 
 .passcode-error-msg {
-  color: #f87171;
-  font-size: 0.8125rem;
-  margin: -8px 0 16px 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  color: var(--red-400);
+  font-size: var(--text-sm);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--red-400) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--red-400) 10%, transparent);
   font-weight: 500;
-  animation: fadeIn 0.2s ease-in;
+  animation: passcode-in var(--dur-base) var(--ease-out);
 }
+
+.passcode-error-msg svg { flex-shrink: 0; }
 
 .passcode-keypad {
   display: grid;

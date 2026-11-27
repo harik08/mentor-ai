@@ -2,6 +2,7 @@ import { privateFetch } from '../../../utils/apiClient';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE } from '../../../config';
 import { useSettings } from '../../../hooks/useSettings';
+import { SectionHeader } from '../SectionHeader';
 import { Field } from '../../ui/Field';
 import { Switch } from '../../ui/Switch';
 import {
@@ -9,11 +10,12 @@ import {
   getDeviceVoices,
   isDeviceSpeechSupported,
   pickDefaultVoice,
+  ServerSpeechEngine,
   type DeviceVoice,
 } from '../../../utils/speech';
 import type { VoiceInfo } from '../../../types';
 
-const PREVIEW_TEXT = 'Hello. I am your mentor. Let us get today closed out properly.';
+const PREVIEW_TEXT = 'Hey, it is good to hear from you. How has your day been, really?';
 
 export interface SpeechSectionProps {
   onNotify?: (msg: { title: string; desc: string; type: 'success' | 'error' | 'info' }) => void;
@@ -22,14 +24,12 @@ export interface SpeechSectionProps {
 export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
   const {
     autoSpeak,
-    autoSpeakProactiveOnly,
     selectedVoice,
     speechEngine,
     deviceVoiceURI,
     speechRate,
     speechPitch,
     setAutoSpeak,
-    setAutoSpeakProactiveOnly,
     setSelectedVoice,
     setSpeechEngine,
     setDeviceVoiceURI,
@@ -62,6 +62,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
 
   useEffect(() => {
     if (activeEngine === 'device') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- loads server data when the view opens
       void loadDeviceVoices();
       return;
     }
@@ -89,14 +90,11 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
       previewRef.current = engine;
       return;
     }
-    const url = `${API_BASE}/api/audio/tts?text=${encodeURIComponent(PREVIEW_TEXT)}&voice=${encodeURIComponent(selectedVoice)}`;
-    privateFetch(url)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        const audio = new Audio(URL.createObjectURL(await res.blob()));
-        await audio.play();
-      })
-      .catch(() => onNotify?.({ title: 'Voice preview', desc: 'Could not play the server voice.', type: 'error' }));
+    const engine = new ServerSpeechEngine(API_BASE, selectedVoice, undefined, (message) =>
+      onNotify?.({ title: 'Voice preview', desc: message, type: 'error' }),
+    { speed: speechRate });
+    engine.primeOnce();
+    engine.speak(PREVIEW_TEXT);
   };
 
   const qualityLabel = (v: DeviceVoice) =>
@@ -104,22 +102,22 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
 
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">Speech &amp; Voice</h3>
-      <p className="settings-section-subtitle">Voice engine, persona, and automatic read-aloud.</p>
+      <SectionHeader title="Speech &amp; Voice" description="How your mentor sounds, in read-aloud and voice conversations." />
 
       <Field
-        label="Speech engine"
-        description="Device voice uses your phone's own neural voices — instant, offline, and the best quality available. Server voice is a fallback that streams audio from the backend."
+        label="Read-aloud voice"
+        description="The natural voice comes from a free cloud voice service (Microsoft Edge voices). The device voice uses your browser's built-in voices. Voice conversations always use the natural voice."
       >
         <select
           className="settings-select"
+          aria-label="Read-aloud voice"
           value={speechEngine}
           onChange={(e) => setSpeechEngine(e.target.value as 'device' | 'server')}
         >
+          <option value="server">Natural voice</option>
           <option value="device" disabled={!deviceSupported}>
-            Device voice{deviceSupported ? ' (recommended)' : ' (not supported here)'}
+            Device voice{deviceSupported ? '' : ' (not supported here)'}
           </option>
-          <option value="server">Server voice (fallback)</option>
         </select>
       </Field>
 
@@ -154,7 +152,7 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
           </div>
         </Field>
       ) : (
-        <Field label="Voice" description="Neural voice used by the backend synthesiser.">
+        <Field label="Voice" description="Pick the one that feels right; Preview plays a sample.">
           <div className="voice-select-row">
             <select
               className="settings-select"
@@ -179,58 +177,45 @@ export const SpeechSection: React.FC<SpeechSectionProps> = ({ onNotify }) => {
         </Field>
       )}
 
-      {activeEngine === 'device' && (
-        <>
-          <Field label="Speaking rate" description="1.0 is normal. Most people prefer 1.05–1.15 for a mentor.">
-            <div className="settings-range-row">
-              <input
-                className="settings-range"
-                type="range"
-                min="0.7"
-                max="1.6"
-                step="0.05"
-                value={speechRate}
-                onChange={(e) => setSpeechRate(Number(e.target.value))}
-                aria-label="Speaking rate"
-              />
-              <span className="settings-range-value">{speechRate.toFixed(2)}x</span>
-            </div>
-          </Field>
+      <Field label="Speaking rate" description="1.0 is normal.">
+        <div className="settings-range-row">
+          <input
+            className="settings-range"
+            type="range"
+            min="0.7"
+            max="1.6"
+            step="0.05"
+            value={speechRate}
+            onChange={(e) => setSpeechRate(Number(e.target.value))}
+            aria-label="Speaking rate"
+          />
+          <span className="settings-range-value">{speechRate.toFixed(2)}x</span>
+        </div>
+      </Field>
 
-          <Field label="Pitch" description="Leave at 1.0 unless the voice sounds off.">
-            <div className="settings-range-row">
-              <input
-                className="settings-range"
-                type="range"
-                min="0.8"
-                max="1.2"
-                step="0.05"
-                value={speechPitch}
-                onChange={(e) => setSpeechPitch(Number(e.target.value))}
-                aria-label="Voice pitch"
-              />
-              <span className="settings-range-value">{speechPitch.toFixed(2)}</span>
-            </div>
-          </Field>
-        </>
+      {activeEngine === 'device' && (
+        <Field label="Pitch" description="Leave at 1.0 unless the voice sounds off.">
+          <div className="settings-range-row">
+            <input
+              className="settings-range"
+              type="range"
+              min="0.8"
+              max="1.2"
+              step="0.05"
+              value={speechPitch}
+              onChange={(e) => setSpeechPitch(Number(e.target.value))}
+              aria-label="Voice pitch"
+            />
+            <span className="settings-range-value">{speechPitch.toFixed(2)}</span>
+          </div>
+        </Field>
       )}
 
       <Field
         label="Auto-speak responses"
-        description="Reads replies aloud as they stream in. Speech only plays while the app is open — reminders that arrive when it is closed come through as notifications."
+        description="Reads replies aloud as they stream in. Speech only plays while the app is open."
       >
         <Switch checked={autoSpeak} onChange={setAutoSpeak} aria-label="Auto-speak responses toggle" />
-      </Field>
-
-      <Field
-        label="Proactive messages only"
-        description="Limit automatic speech to briefings and check-in intercepts, not your normal replies."
-      >
-        <Switch
-          checked={autoSpeakProactiveOnly}
-          onChange={setAutoSpeakProactiveOnly}
-          aria-label="Proactive briefings only toggle"
-        />
       </Field>
     </div>
   );

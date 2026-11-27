@@ -10,12 +10,16 @@ import {
   type SpeechSink,
 } from './utils/speech';
 import type {
-  ChatSession, Message, ResearchPlan
+  ChatSession, Message, ResearchPlan, Suggestion
 } from './types';
 import MessageItem from './components/chat/MessageItem';
 import StreamingMessage from './components/chat/StreamingMessage';
 import { Composer } from './components/chat/Composer';
 import { ToastStack, type ToastMessage } from './components/Toast';
+import { GameProvider } from './components/game/GameProvider';
+import { requestGameRefresh, gameStreamToast } from './utils/gameApi';
+import { getOpener, getSuggestions, mergeSuggestions } from './utils/suggestionsApi';
+import { SuggestionPrompt } from './components/suggestions/SuggestionPrompt';
 import Sidebar from './components/layout/Sidebar';
 import { MentorDirectivesBanner } from './components/MentorDirectivesBanner';
 import { LifeAuditWizard } from './components/LifeAuditWizard';
@@ -35,25 +39,38 @@ import { CommandPalette } from './components/layout/CommandPalette';
 import { ShortcutsDialog } from './components/layout/ShortcutsDialog';
 import CalendarDialog from './components/Calendar';
 import { GoalReview } from './components/GoalReview';
+import { VoiceMode } from './components/voice/VoiceMode';
+import { downloadReminder } from './utils/ics';
+import { unlockCues } from './utils/cues';
+import { useBackClose } from './hooks/useBackClose';
 
 const messageKey = (hash: string, msg: Message | undefined, index: number) => `${hash}:${msg?.id ?? (msg?.turn_id ? `${msg.turn_id}:${msg.role}` : index)}`;
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [authError, setAuthError] = useState('');
+  const [loginRequired, setLoginRequired] = useState(false);
   const checkSession = useCallback(async () => {
     setAuthError('');
     try {
-      const status = await fetchJsonWithRetry<{ authenticated: boolean }>(`${API_BASE}/api/auth/session`);
+      const status = await fetchJsonWithRetry<{ authenticated: boolean; login_required?: boolean }>(`${API_BASE}/api/auth/session`);
+      setLoginRequired(status.login_required === true);
       setAuthenticated(status.authenticated === true);
     } catch { setAuthError('Could not reach your mentor. Check that the server is running.'); }
   }, []);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads server data when the view opens
     void checkSession();
     const expired = () => setAuthenticated(false);
     window.addEventListener('mentor-session-expired', expired);
     return () => window.removeEventListener('mentor-session-expired', expired);
   }, [checkSession]);
+  // The server takes a few seconds to start; keep trying instead of waiting for a click.
+  useEffect(() => {
+    if (authenticated !== null || !authError) return;
+    const timer = setTimeout(() => void checkSession(), 3000);
+    return () => clearTimeout(timer);
+  }, [authenticated, authError, checkSession]);
   const logout = async () => {
     try {
       await fetchJsonWithRetry(`${API_BASE}/api/auth/logout`, { method: 'POST' }, { retries: 0 });
@@ -61,16 +78,15 @@ export default function App() {
       setAuthenticated(false);
     } catch (error) { setAuthError(getErrorMessage(error, 'Could not log out. Please retry.')); }
   };
-  if (authenticated === null) return <div role="status">{authError || 'Opening your private mentor…'}{authError && <button onClick={() => void checkSession()}>Retry</button>}</div>;
+  if (authenticated === null) return <div role="status" className="app-opening">{authError || 'Opening your private mentor…'}{authError && <button className="btn-secondary" onClick={() => void checkSession()}>Retry</button>}</div>;
   if (!authenticated) return <PasscodeGate onSuccess={() => setAuthenticated(true)} />;
-  return <>{authError && <div role="alert">{authError}<button onClick={() => void logout()}>Retry logout</button></div>}<GoalReview /><MentorApp onLogout={() => void logout()} /></>;
+  return <>{authError && <div role="alert">{authError}<button onClick={() => void logout()}>Retry logout</button></div>}<GoalReview /><MentorApp onLogout={() => void logout()} loginRequired={loginRequired} /></>;
 }
 
-function MentorApp({ onLogout }: { onLogout: () => void }) {
+function MentorApp({ onLogout, loginRequired }: { onLogout: () => void; loginRequired: boolean }) {
   const streamApi = useStream();
   const {
     autoSpeak: autoSpeakEnabled,
-    autoSpeakProactiveOnly,
     selectedVoice,
     speechEngine,
     deviceVoiceURI,
@@ -144,6 +160,14 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [recordingTime, setRecordingTime] = useState<number>(0);
 
+  // ── Voice conversation ───────────────────────────────────────
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [mentorSpeaking, setMentorSpeaking] = useState(false);
+  const [voiceCaption, setVoiceCaption] = useState('');
+  const [queuedSpeech, setQueuedSpeech] = useState('');
+  const voiceModeRef = useRef(false);
+  const voiceSilencedRef = useRef(false);
+
   // ── TTS State ────────────────────────────────────────────────
   const [currentlySpeakingIndex, setCurrentlySpeakingIndex] = useState<number | null>(null);
 
@@ -167,7 +191,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   const undoneTurnsRef = useRef(new Set<string>());
   const actionApprovalsRef = useRef(new Set<string>());
   const speechRef = useRef<SpeechSink | null>(null);
-  const spokenProactiveRef = useRef<Set<string>>(new Set());
   const processedLengthRef = useRef<number>(0);
   const toastTimeoutsRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -189,6 +212,44 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     }, 5000);
     toastTimeoutsRef.current.set(id, timeoutId);
   }, []);
+
+  // -- Mentor suggestions (goal / habit / to-do proposals awaiting approval) --
+  const [pendingSuggestions, setPendingSuggestions] = useState<Suggestion[]>([]);
+  const suggestionTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const resolvedSuggestionsRef = useRef<Set<number>>(new Set());
+  const [opener, setOpener] = useState<{ hash: string; text: string } | null>(null);
+  const openerRef = useRef<{ hash: string; text: string } | null>(null);
+  const openerFetchedForRef = useRef('');
+
+  const addSuggestions = useCallback((incoming: Suggestion[]) => {
+    const fresh = incoming.filter((item) => item && !resolvedSuggestionsRef.current.has(item.id));
+    if (fresh.length) setPendingSuggestions((prev) => mergeSuggestions(prev, fresh));
+  }, []);
+
+  const refreshSuggestions = useCallback(() => {
+    getSuggestions('pending').then(addSuggestions).catch(() => undefined);
+  }, [addSuggestions]);
+
+  const clearSuggestionTimers = useCallback(() => {
+    suggestionTimersRef.current.forEach(clearTimeout);
+    suggestionTimersRef.current = [];
+  }, []);
+
+  /** After a reply the mentor may still be spotting goals: look again ~1 s and ~8 s later. */
+  const scheduleSuggestionRefresh = useCallback(() => {
+    clearSuggestionTimers();
+    suggestionTimersRef.current = [setTimeout(refreshSuggestions, 1000), setTimeout(refreshSuggestions, 8000)];
+  }, [clearSuggestionTimers, refreshSuggestions]);
+
+  const handleSuggestionResolved = useCallback((id: number) => {
+    resolvedSuggestionsRef.current.add(id);
+    setPendingSuggestions((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    refreshSuggestions();
+    return clearSuggestionTimers;
+  }, [refreshSuggestions, clearSuggestionTimers]);
 
   useEffect(() => {
     const timeouts = toastTimeoutsRef.current;
@@ -222,7 +283,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   }, [userId, pushToast]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     checkAuditStatus();
   }, [checkAuditStatus]);
 
@@ -230,17 +290,27 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   // Audio / TTS
   // ════════════════════════════════════════════════════════════
 
+  // If the server has no voice (laptop mode without the models), fall back to the browser's own voice.
+  const [laptopVoiceMissing, setLaptopVoiceMissing] = useState(false);
   useEffect(() => {
-    const handleEnded = () => setCurrentlySpeakingIndex(null);
+    fetchJsonWithRetry<{ server_tts?: boolean }>(`${API_BASE}/api/audio/status`)
+      .then((status) => setLaptopVoiceMissing(status.server_tts === false))
+      .catch(() => { /* keep the laptop voice; errors are reported when speaking */ });
+  }, [voiceMode]);
+  const useDeviceVoice = isDeviceSpeechSupported()
+    && (laptopVoiceMissing || (!voiceMode && speechEngine === 'device'));
+
+  useEffect(() => {
+    const handleEnded = () => { setCurrentlySpeakingIndex(null); setMentorSpeaking(false); };
     const handleError = (message: string) => pushToast(message, 'info');
 
     let engine: SpeechSink;
-    if (speechEngine === 'device' && isDeviceSpeechSupported()) {
+    if (useDeviceVoice) {
       const device = new DeviceSpeechEngine(handleEnded, handleError);
       device.setPrefs({ voiceURI: deviceVoiceURI, rate: speechRate, pitch: speechPitch, volume: 1 });
       engine = device;
     } else {
-      engine = new ServerSpeechEngine(API_BASE, selectedVoice, handleEnded, handleError);
+      engine = new ServerSpeechEngine(API_BASE, selectedVoice, handleEnded, handleError, { speed: speechRate });
     }
     speechRef.current = engine;
 
@@ -256,7 +326,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
       if (engine instanceof DeviceSpeechEngine) engine.dispose();
       speechRef.current = null;
     };
-  }, [speechEngine, deviceVoiceURI, speechRate, speechPitch, selectedVoice, pushToast]);
+  }, [useDeviceVoice, deviceVoiceURI, speechRate, speechPitch, selectedVoice, pushToast]);
 
   // Global Hotkeys (Alt + C or Cmd/Ctrl + Shift + C for Calendar Hub)
   useEffect(() => {
@@ -281,25 +351,19 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   }, [autoSpeakEnabled]);
 
   const processStreamingText = useCallback((rawContent: string, isDone: boolean) => {
-    if (!autoSpeakEnabled || autoSpeakProactiveOnly || !speechRef.current) return;
+    const talking = voiceModeRef.current;
+    if (talking) setVoiceCaption(filterTextForTTS(rawContent));
+    if ((!talking && !autoSpeakEnabled) || (talking && voiceSilencedRef.current) || !speechRef.current) return;
     const textToProcess = rawContent.substring(processedLengthRef.current);
     const { sentences, remaining } = detectSentences(textToProcess, isDone);
     if (sentences.length > 0) {
       processedLengthRef.current = rawContent.length - remaining.length;
-      sentences.forEach((sentence) => speakText(sentence));
+      sentences.forEach((sentence) => {
+        if (talking) setMentorSpeaking(true);
+        speakText(sentence);
+      });
     }
-  }, [autoSpeakEnabled, autoSpeakProactiveOnly, speakText]);
-
-  useEffect(() => {
-    if (!autoSpeakEnabled || !speechRef.current) return;
-    const last = history[history.length - 1];
-    if (!last || last.role !== 'ai' || !last.is_proactive) return;
-    const key = `${currentSessionHash}:${history.length - 1}`;
-    if (spokenProactiveRef.current.has(key)) return;
-    spokenProactiveRef.current.add(key);
-    const { sentences } = detectSentences(filterTextForTTS(last.content), true);
-    sentences.forEach((s) => { if (s.trim()) speakText(s); });
-  }, [history, autoSpeakEnabled, currentSessionHash, speakText]);
+  }, [autoSpeakEnabled, speakText]);
 
   const handleToggleSpeakMessage = useCallback((index: number, content: string) => {
     // This runs from a click, so it also satisfies the iOS gesture requirement.
@@ -442,7 +506,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   };
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchSessions(true);
   }, [fetchSessions]);
 
@@ -478,6 +541,17 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     setShowScrollButton((prev) => (prev !== !isNear ? !isNear : prev));
   }, []);
 
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const content = container?.firstElementChild;
+    if (!container || !content || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (isNearBottomRef.current) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   const handleToggleSidebar = useCallback(() => {
     if (isMobile) {
       setIsMobileDrawerOpen((prev) => !prev);
@@ -491,7 +565,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   }, [isMobile]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (currentSessionHash && currentSessionHash !== 'temporary') { void fetchHistory(currentSessionHash, true); }
     isNearBottomRef.current = true;
     setShowScrollButton(false);
@@ -566,7 +639,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     setTempHistory([]);
     setStartupFailures(prev => { const next = { ...prev }; delete next.temporary; return next; });
     setIsMobileDrawerOpen(false);
-  }, [cleanupCurrentIfEmpty]);
+  }, [cleanupCurrentIfEmpty, currentSessionHash]);
 
   const handleTriggerRoutine = useCallback((hash: string, session: ChatSession) => {
     cleanupCurrentIfEmpty();
@@ -636,12 +709,24 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
 
     speechRef.current?.stop();
     processedLengthRef.current = 0;
+    voiceSilencedRef.current = false;
+    setVoiceCaption('');
     if (autoSpeakEnabled) { setCurrentlySpeakingIndex(999999); }
+    clearSuggestionTimers();
+
+    // The day opener rides along with the FIRST message of an empty chat only.
+    const openerText = !retry && !isTemp && openerRef.current?.hash === capturedHash ? openerRef.current.text : undefined;
+    if (openerText) openerRef.current = null;
 
     setStartupFailures(prev => { const next = { ...prev }; delete next[capturedHash]; return next; });
     if (!retry) {
       if (isTemp) { setTempHistory((prev) => [...prev, { role: 'user', content: text, turn_id: request.turnId }]); }
-      else { setHistory((prev) => [...prev, { role: 'user', content: text, turn_id: request.turnId }]); }
+      else {
+        setHistory((prev) => {
+          const userMessage: Message = { role: 'user', content: text, turn_id: request.turnId };
+          return openerText && prev.length === 0 ? [{ role: 'ai', content: openerText }, userMessage] : [...prev, userMessage];
+        });
+      }
       setInputValue('');
     }
     if (textareaRef.current) { textareaRef.current.style.height = 'auto'; }
@@ -666,7 +751,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
       const historyContext = isTemp ? tempHistory.filter(m => !retry || m.turn_id !== retry.turnId).map((m) => ({ role: m.role, content: m.content })) : [];
       const response = await fetchWithRetry(`${API_BASE}/api/chat/stream`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_stream: true, turn_id: request.turnId, retry: !!retry, user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: retry?.webSearch ?? webSearchEnabled, deep_search: retry ? false : deepSearchEnabled }),
+        body: JSON.stringify({ event_stream: true, turn_id: request.turnId, retry: !!retry, user_id: userId, session_hash: capturedHash, message: text, chat_history: isTemp ? historyContext : undefined, web_search: retry?.webSearch ?? webSearchEnabled, deep_search: retry ? false : deepSearchEnabled, ...(openerText ? { opener: openerText } : {}) }),
         signal: request.controller.signal,
       }, { retries: 0 });
       if (request.controller.signal.aborted || requestsRef.current.get(capturedHash) !== request) return;
@@ -685,6 +770,11 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
           } else if (event.kind === 'thought') stream.thought = event.data as string;
           else if (event.kind === 'task') stream.task_proposal = event.data as Message['task_proposal'];
           else if (event.kind === 'action') stream.action_bridge = event.data as Message['action_bridge'];
+          else if (event.kind === 'game') { const note = gameStreamToast(event.data); if (note) pushToast(note, 'info'); }
+          else if (event.kind === 'suggestions') {
+            const list = (event.data as { suggestions?: Suggestion[] } | null)?.suggestions;
+            if (Array.isArray(list) && !isTemp) addSuggestions(list);
+          }
           else if (event.kind === 'plan') {
             stream.research_plan = event.data as ResearchPlan;
             stream.research_query = text;
@@ -694,6 +784,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
           } else if (event.kind === 'done') {
             stream.isNetworkDone = true;
             processStreamingText(stream.rawContent, true);
+            if (!isTemp) scheduleSuggestionRefresh();
           }
           streamApi.set(capturedHash, { ...stream });
         }
@@ -843,11 +934,12 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
       streamApi.clear(capturedHash);
     } finally {
       clearTimeout(startupTimer);
+      requestGameRefresh();
       if (requestsRef.current.get(capturedHash) === request && !request.controller.signal.aborted && !streamApi.get(capturedHash)?.research_plan) {
         requestsRef.current.delete(capturedHash);
       }
     }
-  }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, deepSearchEnabled, autoSpeakEnabled, processStreamingText, pushToast, streamApi]);
+  }, [inputValue, currentSessionHash, tempHistory, userId, scrollToBottom, webSearchEnabled, deepSearchEnabled, autoSpeakEnabled, processStreamingText, pushToast, streamApi, clearSuggestionTimers, addSuggestions, scheduleSuggestionRefresh]);
 
   // ════════════════════════════════════════════════════════════
   // Deep Research Execution
@@ -989,6 +1081,51 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
 
   const handleCancelResearch = handleStopMessage;
 
+  // ── Voice conversation ───────────────────────────────────────
+  const openVoiceMode = () => {
+    unlockCues();
+    speechRef.current?.primeOnce(); // inside the click, so phones allow playback
+    speechRef.current?.stop();
+    voiceModeRef.current = true;
+    voiceSilencedRef.current = true; // do not read a reply that was already on screen
+    setQueuedSpeech('');
+    setVoiceCaption('');
+    setVoiceMode(true);
+  };
+  const interruptMentor = () => {
+    voiceSilencedRef.current = true;
+    speechRef.current?.stop();
+    setMentorSpeaking(false);
+  };
+  const closeVoiceMode = useCallback(() => {
+    voiceModeRef.current = false;
+    speechRef.current?.stop();
+    setMentorSpeaking(false);
+    setVoiceMode(false);
+  }, []);
+  const handleUtterance = (text: string) => {
+    interruptMentor();
+    setQueuedSpeech((previous) => (previous ? `${previous} ${text}` : text));
+  };
+  const replyInProgress = !!(currentSessionHash && streamApi.isStreaming(currentSessionHash));
+  const sendRef = useRef(handleSendMessage);
+  useEffect(() => { sendRef.current = handleSendMessage; }, [handleSendMessage]);
+  useEffect(() => {
+    // Things said while the mentor was still writing are sent as soon as it finishes.
+    if (!queuedSpeech || replyInProgress || requestsRef.current.has(currentSessionHash)) return;
+    const timer = setTimeout(() => {
+      setQueuedSpeech('');
+      void sendRef.current(queuedSpeech);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [queuedSpeech, replyInProgress, currentSessionHash]);
+  // Anything left unsent when voice mode closes goes into the message box.
+  useEffect(() => {
+    if (voiceMode || !queuedSpeech) return;
+    setInputValue((previous) => (previous ? `${previous} ${queuedSpeech}` : queuedSpeech));
+    setQueuedSpeech('');
+  }, [voiceMode, queuedSpeech]);
+
   const handleToggleTemporary = useCallback(async () => {
     if (currentSessionHash === 'temporary') {
       if (requestsRef.current.has('temporary')) {
@@ -1011,10 +1148,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     setInputValue(e.target.value);
     if (textareaRef.current) { textareaRef.current.style.height = 'auto'; textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`; }
   }, []);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); }
-  }, [handleSendMessage]);
 
   // ════════════════════════════════════════════════════════════
   // Voice Recording
@@ -1138,6 +1271,24 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
   const currentMessages = currentSessionHash === 'temporary' ? tempHistory : history;
   const isCurrentSessionStreaming = !!(currentSessionHash && streamApi.isStreaming(currentSessionHash));
 
+  // Day opener: one short question about their day, fetched once per empty chat.
+  const chatIsEmpty = currentMessages.length === 0;
+  useEffect(() => {
+    if (!currentSessionHash || currentSessionHash === 'temporary') return;
+    if (!chatIsEmpty) { openerRef.current = null; return; }
+    if (openerFetchedForRef.current === currentSessionHash) return;
+    openerFetchedForRef.current = currentSessionHash;
+    const hash = currentSessionHash;
+    getOpener().then((data) => {
+      const text = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!text || openerFetchedForRef.current !== hash) return;
+      openerRef.current = { hash, text };
+      setOpener({ hash, text });
+    }).catch(() => undefined);
+  }, [currentSessionHash, chatIsEmpty]);
+  const showOpener = opener && opener.hash === currentSessionHash && chatIsEmpty && currentSessionHash !== 'temporary' ? opener.text : undefined;
+  const showSuggestions = pendingSuggestions.length > 0 && currentSessionHash !== 'temporary' && !isCurrentSessionStreaming;
+
   const updateMessageStatusOnServer = async (index: number, task_status?: string, action_bridge_status?: string, sessionHash = currentSessionHash, msg = currentMessages[index]) => {
     if (!sessionHash || sessionHash === 'temporary') return;
     try {
@@ -1220,6 +1371,22 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     }
   };
 
+  const handleAddToCalendar = async (index: number) => {
+    const msg = currentMessages[index];
+    const sessionHash = currentSessionHash;
+    if (!msg?.task_proposal) return;
+    try {
+      downloadReminder(msg.task_proposal);
+    } catch (error) {
+      pushToast(getErrorMessage(error, 'Could not create the calendar event.'));
+      return;
+    }
+    if (msg.task_status !== 'pending') return;
+    const updateFn = sessionHash === 'temporary' ? setTempHistory : setHistory;
+    updateFn(prev => prev.map((m, i) => (i === index ? { ...m, task_status: 'calendar' } : m)));
+    await updateMessageStatusOnServer(index, 'calendar', undefined, sessionHash, msg);
+  };
+
   const handleDeclineTask = (index: number) => {
     const updateFn = currentSessionHash === 'temporary' ? setTempHistory : setHistory;
     updateFn(prev => { const newArr = [...prev]; newArr[index] = { ...newArr[index], task_status: 'declined' }; return newArr; });
@@ -1258,6 +1425,12 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
     }
   }, [isCurrentSessionStreaming, currentSessionHash, tempHistory, history, handleSendMessage]);
 
+  // The phone's back gesture closes the sidebar rather than leaving the app.
+  useBackClose(isMobile && isMobileDrawerOpen, () => setIsMobileDrawerOpen(false));
+  useBackClose(commandPaletteOpen, () => setCommandPaletteOpen(false));
+  useBackClose(shortcutsOpen, () => setShortcutsOpen(false));
+  useBackClose(showAuditWizard, () => setShowAuditWizard(false));
+
   // ── Keyboard Shortcuts (ChatGPT Parity) ──────────────────────
   useHotkeys({
     'mod+k': () => setCommandPaletteOpen((prev) => !prev),
@@ -1280,7 +1453,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
 
 
   return (
-    <>
+    <GameProvider notify={pushToast}>
       <ToastStack items={toasts} onDismiss={dismissToast} />
 
       <AppShell
@@ -1333,10 +1506,10 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
               setCalendarOpen(true);
               if (isMobile) setIsMobileDrawerOpen(false);
             }}
-            onOpenPasscodeModal={() => {
+            onOpenPasscodeModal={loginRequired ? () => {
               openSettings('security');
               if (isMobile) setIsMobileDrawerOpen(false);
-            }}
+            } : undefined}
             onTriggerRoutine={(hash, session) => {
               handleTriggerRoutine(hash, session);
               if (isMobile) setIsMobileDrawerOpen(false);
@@ -1391,6 +1564,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
               <WelcomeScreen
                 userName={userName}
                 isTemporary={currentSessionHash === 'temporary'}
+                opener={showOpener}
                 onSelectChip={(prompt) => {
                   setInputValue(prompt);
                   if (textareaRef.current) {
@@ -1415,6 +1589,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
                     onSpeakToggle={handleToggleSpeakMessage}
                     onApproveTask={handleApproveTask}
                     onDeclineTask={handleDeclineTask}
+                    onAddToCalendar={handleAddToCalendar}
                     onApproveActionBridge={handleApproveActionBridge}
                     onDeclineActionBridge={handleDeclineActionBridge}
                     onRegenerate={handleRegenerateMessage}
@@ -1462,6 +1637,12 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
           </button>
         )}
 
+        {showSuggestions && (
+          <div className="suggestion-dock">
+            <SuggestionPrompt suggestions={pendingSuggestions} onResolved={handleSuggestionResolved} onNotify={pushToast} />
+          </div>
+        )}
+
         <Composer
           inputValue={inputValue}
           isRecording={isRecording}
@@ -1472,7 +1653,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
           webSearchEnabled={webSearchEnabled}
           deepSearchEnabled={deepSearchEnabled}
           onInputChange={handleInputChange}
-          onKeyDown={handleKeyDown}
           onSend={handleSendMessage}
           onStop={handleStopMessage}
           onStartRecording={startRecording}
@@ -1480,9 +1660,21 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
           onStopAndTranscribe={stopAndTranscribe}
           onToggleWebSearch={() => { setWebSearchEnabled(!webSearchEnabled); setDeepSearchEnabled(false); }}
           onToggleDeepSearch={() => { setDeepSearchEnabled(!deepSearchEnabled); setWebSearchEnabled(false); }}
+          onStartVoiceMode={openVoiceMode}
           textareaRef={textareaRef}
         />
       </AppShell>
+
+      {voiceMode && (
+        <VoiceMode
+          isThinking={isCurrentSessionStreaming || !!queuedSpeech}
+          isSpeaking={mentorSpeaking}
+          caption={voiceCaption}
+          onUtterance={handleUtterance}
+          onInterrupt={interruptMentor}
+          onClose={closeVoiceMode}
+        />
+      )}
 
       {/* ── Unified Settings Dialog ── */}
       <SettingsDialog
@@ -1492,6 +1684,7 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
         userId={String(userId)}
         onOpenLifeAudit={() => setShowAuditWizard(true)}
         onLockNow={onLogout}
+        loginRequired={loginRequired}
         onClearAllChats={handleClearAllChats}
         onRoutinesUpdated={() => setRoutinesUpdateTick((t) => t + 1)}
         onNotify={(msg) => pushToast(`${msg.title}: ${msg.desc}`, msg.type === 'error' ? 'error' : 'info')}
@@ -1570,6 +1763,6 @@ function MentorApp({ onLogout }: { onLogout: () => void }) {
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
-    </>
+    </GameProvider>
   );
 }

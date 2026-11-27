@@ -76,6 +76,7 @@ def test_stream_reports_persistence_failure(client, temp_db):
 def test_confirm_done_is_stripped_from_saved_reply(client, temp_db):
     """[CONFIRM_DONE] tags are parsed into action_bridge and stripped from clean_reply in the DB."""
     with patch("app.main.llm_router.get_response_stream", side_effect=fake_confirm_done_stream), \
+         patch("app.game.chat_detector.llm_router.get_response", new=AsyncMock(return_value="{}")), \
          patch("app.services.cognitive_analyzer.CognitiveAnalyzer.analyze_state", new=AsyncMock(return_value={"internal_thought": "ok"})):
         
         response = client.post("/api/chat/stream", json={

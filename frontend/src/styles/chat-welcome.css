@@ -1,0 +1,194 @@
+/* @section Chat flow, welcome screen and turn spacing (polish layer) */
+
+@keyframes chat-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes welcome-breathe {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 36px color-mix(in srgb, var(--accent) 30%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  50% {
+    transform: scale(1.045);
+    box-shadow:
+      0 0 64px color-mix(in srgb, var(--accent) 46%, transparent),
+      0 0 0 12px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+/* The message list is a column so the welcome group can centre in the free space. */
+.messages-container {
+  padding: var(--space-6) 0 var(--space-4);
+  gap: 0;
+}
+
+.messages-container > .content-column {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.content-column > .btn-secondary {
+  align-self: center;
+  margin-bottom: var(--space-2);
+}
+
+/* ── Welcome screen ── */
+.content-column > .welcome-screen {
+  flex: 1 1 auto;
+  min-height: min(62dvh, 540px);
+  padding: var(--space-8) var(--space-4) clamp(var(--space-8), 9vh, 5.5rem);
+  gap: 0;
+}
+
+.welcome-screen .welcome-orb {
+  width: 76px;
+  height: 76px;
+  margin-bottom: var(--space-6);
+  border-radius: 50%;
+  animation: welcome-breathe 5.5s ease-in-out infinite;
+}
+
+.welcome-screen .welcome-title {
+  margin: 0 0 var(--space-2);
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.welcome-screen .welcome-desc {
+  margin: 0;
+  max-width: 26rem;
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--text-secondary);
+  text-wrap: balance;
+}
+
+.welcome-screen .welcome-starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  max-width: 34rem;
+}
+
+.welcome-screen .welcome-chip {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  gap: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  box-shadow: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.welcome-screen .welcome-chip svg {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.welcome-screen .welcome-chip:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.welcome-screen .welcome-chip:active {
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+.welcome-screen .welcome-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  color: var(--text-primary);
+}
+
+/* ── Turn spacing: tight inside a turn, roomier between turns ── */
+.content-column > .message-row {
+  padding: 0;
+}
+
+.content-column > .message-row.user + .message-row.ai {
+  margin-top: var(--space-1);
+}
+
+.content-column > .message-row.ai + .message-row.user,
+.content-column > .message-row.ai + .message-row.ai {
+  margin-top: var(--space-4);
+}
+
+.content-column > .message-row.ai + .message-row.user {
+  margin-top: var(--space-5);
+}
+
+@media (max-width: 480px) {
+  .content-column > .welcome-screen {
+    min-height: min(58dvh, 460px);
+    padding: var(--space-6) var(--space-3) var(--space-12);
+  }
+
+  .welcome-screen .welcome-orb {
+    width: 64px;
+    height: 64px;
+    margin-bottom: var(--space-5);
+  }
+
+  .welcome-screen .welcome-starter-chips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    margin-top: var(--space-5);
+  }
+
+  .welcome-screen .welcome-chip {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    justify-content: center;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .content-column > .welcome-screen {
+    min-height: 0;
+    padding: var(--space-3);
+  }
+
+  .welcome-screen .welcome-orb {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-screen .welcome-orb {
+    animation: none;
+  }
+
+  .welcome-screen .welcome-chip,
+  .welcome-screen .welcome-chip:hover {
+    transition: none;
+    transform: none;
+  }
+}

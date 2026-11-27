@@ -182,6 +182,13 @@ async def process_accountability_tick(
     
     # Step 2: Close expired instances (past 02:00 rollover)
     tracker.close_expired_instances(user_id, now, db_path=db_path)
+
+    # Step 2b: Leveling system daily tick (idempotent; never breaks the accountability cycle)
+    try:
+        from app.game.sync import safe_daily_tick
+        safe_daily_tick(user_id, active_day, db_path=db_path)
+    except Exception as e:
+        logger.warning(f"game daily tick failed: {e}")
     
     # Step 3: Compute state
     state = engine.compute_state(user_id, now_ist=now, db_path=db_path)
@@ -190,8 +197,9 @@ async def process_accountability_tick(
     detected = events.detect_events(user_id, state)
     events.persist_events(user_id, detected, db_path=db_path)
     
-    # Step 5: Dispatch notifications
-    await dispatch_events(user_id, detected, state, memory_manager, task_service, db_path=db_path)
+    # Step 5: Dispatch notifications (off by default: no unsolicited mentor messages)
+    if settings.ACC_PROACTIVE_ENABLED:
+        await dispatch_events(user_id, detected, state, memory_manager, task_service, db_path=db_path)
 
 
 async def run_accountability_scheduler(memory_manager: Optional[MemoryManager] = None):

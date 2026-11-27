@@ -12,6 +12,7 @@ export type SettingsSectionId =
 export interface SettingsNavProps {
   activeSection: SettingsSectionId;
   onSelectSection: (id: SettingsSectionId) => void;
+  hideSecurity?: boolean;
 }
 
 const NAV_ITEMS: { id: SettingsSectionId; label: string; icon: React.ReactNode }[] = [
@@ -90,10 +91,11 @@ const NAV_ITEMS: { id: SettingsSectionId; label: string; icon: React.ReactNode }
 export const SettingsNav: React.FC<SettingsNavProps> = ({
   activeSection,
   onSelectSection,
+  hideSecurity = false,
 }) => {
   return (
     <nav className="settings-nav-rail" aria-label="Settings sections">
-      {NAV_ITEMS.map((item) => {
+      {NAV_ITEMS.filter((item) => !(hideSecurity && item.id === 'security')).map((item) => {
         const isActive = activeSection === item.id;
         return (
           <button

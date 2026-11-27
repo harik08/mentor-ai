@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../../config';
 import { fetchJsonWithRetry, getErrorMessage } from '../../utils/apiClient';
+import { formatDisplayDate } from './formatDisplayDate';
 
 type Notify = (msg: { title: string; desc: string; type: 'success' | 'error' | 'info' }) => void;
 
@@ -9,6 +10,14 @@ interface PortraitResponse {
   sections: Record<string, string>;
   updated_at: string | null;
 }
+
+/** The learner writes about "them"; the owner reads about "you". */
+const TITLES: Record<string, string> = {
+  who_you_are: 'Who you are', values: 'What matters to you', likes: 'What you like', dislikes: 'What you dislike',
+  how_you_talk: 'How you talk', how_to_talk_to_you: 'How to talk to you', who_you_want_to_become: 'Who you want to become',
+  growth_edges: 'Strengths and patterns', whats_going_on: 'What is going on now', important_people: 'Important people',
+  what_works: 'What works with you', what_doesnt_work: 'What does not work',
+};
 
 const toText = (portrait: Record<string, string[]>) =>
   Object.fromEntries(Object.entries(portrait).map(([key, items]) => [key, items.join('\n')]));
@@ -74,35 +83,45 @@ export const PortraitEditor: React.FC<{ onNotify?: Notify }> = ({ onNotify }) =>
     }
   };
 
-  if (loadError) return <p className="text-muted text-xs">Could not load what Mentor knows about you: {loadError}</p>;
-  if (!data) return <p className="text-muted text-xs">Loading what Mentor knows about you…</p>;
+  if (loadError) return <p className="settings-loading is-error">Could not load what Mentor knows about you: {loadError}</p>;
+  if (!data) return <p className="settings-loading"><span className="settings-spinner" aria-hidden="true" />Loading what Mentor knows about you…</p>;
 
   return (
-    <div className="settings-memories-group">
+    <div className="portrait-editor">
       <h4 className="settings-subheading">What Mentor knows about you</h4>
-      <p className="text-muted text-xs">
-        Learned after every conversation and from your 👍/👎. Mentor reads this before every reply.
-        Edit anything that is wrong, one item per line.
-        {data.updated_at ? ` Last updated ${data.updated_at}.` : ' Nothing learned yet.'}
+      <p className="settings-field-desc">
+        Learned from your conversations and 👍/👎. Open a section to correct it, one item per line.
+        {data.updated_at ? ` Updated ${formatDisplayDate(data.updated_at)}.` : ' Nothing learned yet.'}
       </p>
-      {Object.entries(data.sections).map(([key, label]) => (
-        <label key={key} className="settings-field-block">
-          <span className="settings-subheading">{label}</span>
-          <textarea
-            className="settings-textarea"
-            rows={3}
-            aria-label={label}
-            value={draft[key] ?? ''}
-            onChange={event => setDraft(current => ({ ...current, [key]: event.target.value }))}
-          />
-        </label>
-      ))}
-      <div className="settings-btn-row">
-        <button className="btn-secondary btn--sm" onClick={learnNow} disabled={learning || saving}>
-          {learning ? 'Learning…' : 'Learn from recent chats now'}
-        </button>
+      {Object.entries(data.sections).map(([key, label]) => {
+        const hint = label.split(': ')[1];
+        const title = TITLES[key] ?? label.split(': ')[0];
+        const count = (draft[key] ?? '').split('\n').filter(line => line.trim()).length;
+        return (
+          <details key={key} className="settings-fold">
+            <summary>
+              <span>{title}</span>
+              <span className={`settings-fold-count${count ? ' has-items' : ''}`}>{count}</span>
+            </summary>
+            <div className="settings-fold-body">
+              {hint && <span className="settings-field-desc">{hint}</span>}
+              <textarea
+                className="settings-textarea"
+                rows={6}
+                aria-label={label}
+                value={draft[key] ?? ''}
+                onChange={event => setDraft(current => ({ ...current, [key]: event.target.value }))}
+              />
+            </div>
+          </details>
+        );
+      })}
+      <div className="portrait-save">
         <button className="btn-primary btn--sm" onClick={save} disabled={saving || learning}>
           {saving ? 'Saving…' : 'Save changes'}
+        </button>
+        <button className="btn-secondary btn--sm" onClick={learnNow} disabled={learning || saving}>
+          {learning ? 'Learning…' : 'Learn now'}
         </button>
       </div>
     </div>

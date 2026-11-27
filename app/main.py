@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, status, UploadFile, File, Query, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from contextlib import asynccontextmanager
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict, Any, Literal
@@ -15,29 +15,31 @@ from app.utils.logger import get_logger
 from app.memory.memory_manager import MemoryManager
 from app.memory.memory_retriever import format_memories_for_prompt
 from app.memory.vector_store import VectorMemoryManager
-from app.memory import portrait
+from app.memory import portrait, suggestions
 from app.scheduler.summarization_scheduler import start_summarization_scheduler
 from app.scheduler.memory_consolidator import start_consolidation_scheduler
 from app.scheduler.task_scheduler import start_task_scheduler
 from app.scheduler.routine_scheduler import start_routine_scheduler
-from app.scheduler.proactive_intervention_scheduler import start_proactive_intervention_scheduler
 from app.scheduler.accountability_scheduler import start_accountability_scheduler
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
-from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions, needs_action_analysis
+from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions, needs_action_analysis, accepts_reminder_offer
 from app.services.groq_service import groq_service
+from app.services import voice_service
 from app.config.settings import settings
 from app.routers.task_router import task_router
 from app.routers.routine_router import routine_router
 from app.routers.mentor_authority_router import router as mentor_authority_router
 from app.routers.life_audit_router import router as life_audit_router
 from app.routers.tracker_router import router as tracker_router
-from app.routers.checkin_router import router as checkin_router
-from app.scheduler.checkin_scheduler import start_checkin_scheduler
+from app.routers.game_router import router as game_router
+from app.routers.suggestion_router import router as suggestion_router
+from app.routers.conversation_router import router as conversation_router
 from app.scheduler.vector_index_scheduler import start_vector_index_scheduler
 from app.utils.stream_events import stream_event
-from app.services.auth_service import require_owner, router as auth_router
+from app.game import chat_detector
+from app.services.auth_service import require_owner, router as auth_router, OWNER_ID
 from app.routers.goal_review_router import router as goal_review_router
 
 logger = get_logger(__name__)
@@ -67,19 +69,13 @@ async def lifespan(app: FastAPI):
     routine_scheduler_task = start_routine_scheduler()
     logger.info("Background routine scheduler started.")
     
-    # Start proactive intervention scheduler
-    proactive_intervention_task = start_proactive_intervention_scheduler()
-    logger.info("Background proactive intervention scheduler started.")
-    
     # Start accountability scheduler (P9)
     accountability_task = start_accountability_scheduler(memory_manager)
     logger.info("Background accountability scheduler started.")
 
-    # Start daily check-in scheduler (Workstream E)
-    checkin_task = start_checkin_scheduler(memory_manager)
-    logger.info("Background daily check-in scheduler started.")
-    
     vector_index_task = start_vector_index_scheduler(memory_manager, vector_memory)
+    if voice_service.local_voice_enabled():
+        voice_service.warm_in_background()
 
     yield  # The app is running
     
@@ -91,12 +87,10 @@ async def lifespan(app: FastAPI):
     consolidation_task.cancel()
     task_scheduler_task.cancel()
     routine_scheduler_task.cancel()
-    proactive_intervention_task.cancel()
     accountability_task.cancel()
-    checkin_task.cancel()
     vector_index_task.cancel()
     await asyncio.gather(summarization_task, consolidation_task, task_scheduler_task, routine_scheduler_task,
-                         proactive_intervention_task, accountability_task, checkin_task, vector_index_task,
+                         accountability_task, vector_index_task,
                          return_exceptions=True)
     logger.info("Background schedulers stopped.")
 
@@ -142,7 +136,9 @@ app.include_router(routine_router)
 app.include_router(mentor_authority_router)
 app.include_router(life_audit_router)
 app.include_router(tracker_router)
-app.include_router(checkin_router)
+app.include_router(game_router)
+app.include_router(suggestion_router)
+app.include_router(conversation_router)
 app.include_router(auth_router)
 app.include_router(goal_review_router)
 
@@ -170,6 +166,7 @@ class ChatStreamRequest(BaseModel):
     chat_history: Optional[List[Dict[str, str]]] = None # For temporary/client-side history context
     web_search: Optional[bool] = False
     deep_search: Optional[bool] = False
+    opener: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator('chat_history')
     @classmethod
@@ -217,12 +214,18 @@ class GoalCreateRequest(BaseModel):
     due_date: Optional[str] = ""
     checklist: Optional[List[Dict[str, Any]]] = None
     timeline: str = "short-term"
+    why: Optional[str] = ""
+
+GOAL_STATUSES = ("active", "paused", "completed", "archived")
 
 class GoalUpdateRequest(BaseModel):
-    title: Optional[str] = None
-    status: Optional[str] = None
+    title: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    status: Optional[Literal["active", "paused", "completed", "archived"]] = None
     progress: Optional[float] = None
     checklist: Optional[List[Dict[str, Any]]] = None
+    due_date: Optional[str] = Field(default=None, max_length=10)
+    category: Optional[str] = Field(default=None, max_length=80)
+    why: Optional[str] = Field(default=None, max_length=500)
 
 # --- REST Endpoints ---
 
@@ -421,6 +424,8 @@ async def undo_turn(session_hash: str, req: UndoTurnRequest):
         active[1].cancel()
         _release_stream(session_hash, req.turn_id)
     await asyncio.to_thread(vector_memory.delete_turn_interactions, req.turn_id)
+    await asyncio.to_thread(chat_detector.undo_turn, req.turn_id, memory_manager.db_path)
+    await asyncio.to_thread(suggestions.undo_turn, req.turn_id, memory_manager.db_path)
     return {"status": "undone", "turn_id": req.turn_id}
 
 
@@ -447,6 +452,10 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
 
         # 1. Save user message to database (if not temporary)
         if not is_temporary:
+            opener_text = (req.opener or "").strip()
+            if opener_text and not req.retry and not await asyncio.to_thread(memory_manager.get_chat_message_count, req.session_hash):
+                # The day opener the owner is answering becomes the mentor's first message in this chat.
+                await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "ai", opener_text)
             await asyncio.to_thread(memory_manager.add_chat_message, req.session_hash, "user", req.message, turn_id=req.turn_id)
             if not req.retry:
                 await asyncio.to_thread(memory_manager.increment_interaction, req.user_id)
@@ -532,8 +541,18 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
 
         # The analysis call only runs when the message mentions a reminder/goal/rule;
         # ordinary conversation goes straight to the reply to cut first-word latency.
+        offer_accepted = accepts_reminder_offer(req.message, chat_history)
+
+        # Game: look for a breakdown / side quest while the reply is generated (user turns only;
+        # not temporary chats or retries, which would double count).
+        game_task = None if (is_temporary or req.retry) else chat_detector.start_for_turn(
+            req.user_id, req.turn_id, req.message, memory_manager.db_path)
+
+        suggestion_task = None if (is_temporary or req.retry) else suggestions.start_for_turn(
+            req.user_id, req.turn_id, req.session_hash, req.message, chat_history, memory_manager.db_path)
+
         async def load_analysis():
-            if not needs_action_analysis(req.message):
+            if not (needs_action_analysis(req.message) or offer_accepted):
                 return CognitiveAnalyzer.conversation_state()
             return await CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary)
 
@@ -543,7 +562,7 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
         logger.info("Analysis and related context prepared")
 
         # Validate proposals independently of the analyzer's self-reported intent/results.
-        prepare_actions(cognitive_state, req.message)
+        prepare_actions(cognitive_state, req.message, accepted_offer=req.message if offer_accepted else "")
         extracted_task = cognitive_state.get("extracted_task")
         extracted_directive = cognitive_state.get("extracted_directive")
         suggested_bridge = cognitive_state.get("suggested_action_bridge")
@@ -738,6 +757,16 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                         return
                 elif not await asyncio.to_thread(memory_manager.finish_chat_turn, req.session_hash, req.turn_id):
                     return
+                if game_task is not None and req.event_stream:
+                    found = await chat_detector.collect(game_task)
+                    if found and (found["breakdown_id"] or found["side_quest_id"]):
+                        yield stream_event(True, 'game', {"breakdown_logged": bool(found["breakdown_id"]),
+                                                          "side_quest_id": found["side_quest_id"],
+                                                          "side_quest_title": found["side_quest_title"]})
+                if suggestion_task is not None and req.event_stream:
+                    proposed = await suggestions.collect(suggestion_task)
+                    if proposed:
+                        yield stream_event(True, 'suggestions', {"suggestions": proposed})
                 yield stream_event(req.event_stream, 'done')
                 if full_reply and not is_temporary:
                     from app.scheduler.summarization_scheduler import check_and_summarize_active_session
@@ -1048,12 +1077,16 @@ async def get_goals(user_id: int = 12345):
     try:
         import json
         goals = memory_manager.get_user_goals(user_id)
+        habits = memory_manager.get_goal_habits(user_id)
         # Parse checklist JSON safely for each goal
         for goal in goals:
             try:
                 goal["checklist"] = json.loads(goal.get("checklist", "[]"))
             except Exception:
                 goal["checklist"] = []
+            goal["why"] = goal.get("why") or ""
+            goal["source"] = goal.get("source") or "user"
+            goal["habits"] = habits.get(goal["id"], [])
         return {"goals": goals}
     except Exception as e:
         logger.error(f"Error fetching goals: {e}")
@@ -1072,7 +1105,8 @@ async def add_goal(req: GoalCreateRequest):
             due_date=req.due_date,
             progress=0.0,
             checklist_json=checklist_json,
-            timeline=req.timeline
+            timeline=req.timeline,
+            why=req.why or ""
         )
         return {"status": "ok", "goal_id": goal_id}
     except Exception as e:
@@ -1081,28 +1115,40 @@ async def add_goal(req: GoalCreateRequest):
 
 @app.put("/api/goals/{goal_id}")
 async def update_goal(goal_id: int, req: GoalUpdateRequest):
-    """Updates a goal progress, status, checklist items, or title."""
+    """Updates a goal's title, status, progress, checklist, due date, category or why."""
     try:
         import json
+        if not await asyncio.to_thread(memory_manager.get_user_goal, goal_id, OWNER_ID):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found.")
         checklist_json = json.dumps(req.checklist) if req.checklist is not None else None
-        memory_manager.update_user_goal(
+        await asyncio.to_thread(
+            memory_manager.update_user_goal,
             goal_id=goal_id,
             title=req.title,
             status=req.status,
             progress=req.progress,
-            checklist_json=checklist_json
+            checklist_json=checklist_json,
+            due_date=req.due_date,
+            category=req.category,
+            why=req.why,
         )
         return {"status": "ok"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating goal {goal_id}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
 @app.delete("/api/goals/{goal_id}")
 async def delete_goal(goal_id: int):
-    """Deletes a specific goal."""
+    """Deletes a specific goal; the habits and tasks linked to it are kept, unlinked."""
     try:
+        if not await asyncio.to_thread(memory_manager.get_user_goal, goal_id, OWNER_ID):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Goal not found.")
         memory_manager.delete_user_goal(goal_id)
         return {"status": "ok"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error deleting goal {goal_id}: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
@@ -1134,144 +1180,126 @@ async def generate_today_briefing(user_id: int = 12345):
         logger.error(f"Error generating daily briefing: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
 
-# --- Audio Transcription ---
+# --- Local voice: speech-to-text and text-to-speech ---
 
-@app.post("/api/audio/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)):
-    """Receives an audio file and returns transcription text via Groq Whisper API."""
-    try:
-        # Validate file size (25 MB limit for Groq free tier)
-        max_size = 25 * 1024 * 1024  # 25 MB
-        audio_bytes = await file.read(max_size + 1)
-
-        if len(audio_bytes) > max_size:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Audio file is too large ({len(audio_bytes) / (1024*1024):.1f} MB). Maximum allowed is 25 MB."
-            )
-
-        if len(audio_bytes) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Audio file is empty."
-            )
-
-        result = await groq_service.transcribe_audio(
-            audio_bytes=audio_bytes,
-            filename=file.filename or "recording.webm",
-        )
-
-        if "error" in result:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=result["error"]
-            )
-
-        return {"text": result["text"]}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error in audio transcription: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
-
-
-# --- Text to Speech (TTS) ---
-
-_TTS_VOICE_CACHE: dict[str, set] = {}
-DEFAULT_TTS_VOICE = "en-US-AvaMultilingualNeural"
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_TTS_CHARS = 1200
 
 
-async def _valid_edge_voices() -> set:
+CLOUD_TTS_VOICE = "en-US-AvaMultilingualNeural"
+_edge_voice_names: set = set()
+
+
+def _use_local_stt() -> bool:
+    return voice_service.local_voice_enabled() and voice_service.stt_available()
+
+
+def _use_local_tts() -> bool:
+    return voice_service.local_voice_enabled() and voice_service.tts_available()
+
+
+async def _edge_voices() -> list:
     import edge_tts
-    if "names" not in _TTS_VOICE_CACHE:
+    voices = [v for v in await edge_tts.list_voices() if v.get("Locale", "").startswith("en-")]
+    _edge_voice_names.update(v["ShortName"] for v in voices if v.get("ShortName"))
+    return voices
+
+
+async def _cloud_speech(text: str, voice: str, speed: float) -> bytes:
+    """Edge TTS (Microsoft's free cloud voices), as an MP3."""
+    import edge_tts
+    if not _edge_voice_names:
         try:
-            voices = await edge_tts.list_voices()
-            _TTS_VOICE_CACHE["names"] = {v.get("ShortName") for v in voices if v.get("ShortName")}
-        except Exception as e:
-            logger.error(f"Could not list edge-tts voices: {e}")
-            return set()
-    return _TTS_VOICE_CACHE["names"]
+            await _edge_voices()
+        except Exception:
+            logger.warning("Could not list Edge TTS voices; using the default voice")
+    if voice not in _edge_voice_names:
+        voice = CLOUD_TTS_VOICE  # e.g. a laptop voice id such as af_heart
+    rate = f"{round((speed - 1) * 100):+d}%"
+    chunks = []
+    async for chunk in edge_tts.Communicate(text, voice, rate=rate).stream():
+        if chunk["type"] == "audio":
+            chunks.append(chunk["data"])
+    return b"".join(chunks)
+
+
+@app.get("/api/audio/status")
+async def audio_status():
+    local = voice_service.local_voice_enabled()
+    return {"engine": "local" if local else "cloud", "server_tts": _use_local_tts() or not local,
+            "local_stt": _use_local_stt(), "local_tts": _use_local_tts()}
+
+
+@app.post("/api/audio/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)):
+    """Groq's free cloud Whisper by default; on this laptop only when VOICE_ENGINE=local."""
+    audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file is too large. Maximum allowed is 25 MB.")
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty.")
+    if _use_local_stt():
+        try:
+            return {"text": await voice_service.transcribe(audio_bytes)}
+        except Exception:
+            logger.exception("Local transcription failed")
+            raise HTTPException(status_code=500, detail="Could not transcribe that recording. Please retry.")
+    result = await groq_service.transcribe_audio(audio_bytes=audio_bytes, filename=file.filename or "recording.webm")
+    if "error" in result:
+        raise HTTPException(status_code=502, detail=result["error"])
+    return {"text": result["text"]}
 
 
 @app.get("/api/audio/voices")
 async def get_voices():
-    """Lists all available English voices using edge-tts."""
+    """English voices: Edge TTS in the cloud, or the laptop's Kokoro voices when VOICE_ENGINE=local."""
+    if _use_local_tts():
+        return {"voices": await asyncio.to_thread(voice_service.list_voices), "provider": "local"}
+    if voice_service.local_voice_enabled():
+        return {"voices": [], "provider": "none"}
     try:
-        import edge_tts
-        voices = await edge_tts.list_voices()
-
-        english_voices = []
-        for voice in voices:
-            if voice.get("Locale", "").startswith("en-"):
-                english_voices.append({
-                    "ShortName": voice.get("ShortName"),
-                    "FriendlyName": voice.get("FriendlyName", "").replace("Neural", "") or voice.get("ShortName", "").split("-")[-1].replace("Neural", ""),
-                    "Locale": voice.get("Locale"),
-                    "Gender": voice.get("Gender")
-                })
-
-        def sort_key(v):
-            locale = v["Locale"]
-            if locale == "en-US":
-                priority = 0
-            elif locale == "en-GB":
-                priority = 1
-            else:
-                priority = 2
-            return (priority, locale, v["FriendlyName"])
-
-        english_voices.sort(key=sort_key)
-        return {"voices": english_voices, "provider": "edge"}
-    except Exception as e:
-        logger.error(f"Error listing voices: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="The action could not be completed. Please retry.")
+        voices = await _edge_voices()
+    except Exception:
+        logger.exception("Could not list Edge TTS voices")
+        return {"voices": [], "provider": "edge"}
+    rank = {"en-US": 0, "en-GB": 1}
+    listed = [{"ShortName": v["ShortName"], "Locale": v["Locale"], "Gender": v.get("Gender"),
+               "FriendlyName": v["ShortName"].split("-")[-1].replace("Neural", "") + f" ({v['Locale']})"}
+              for v in voices]
+    listed.sort(key=lambda v: (v["ShortName"] != CLOUD_TTS_VOICE, rank.get(v["Locale"], 2), v["Locale"], v["FriendlyName"]))
+    return {"voices": listed, "provider": "edge"}
 
 
-@app.get("/api/audio/tts")
-async def text_to_speech(
-    text: str,
-    voice: Optional[str] = DEFAULT_TTS_VOICE,
-    rate: Optional[str] = "+0%",
-    pitch: Optional[str] = "+0Hz",
-):
-    """
-    Fallback synthesiser for clients with no usable device voice.
-    Normal clients speak locally via the Web Speech API and never call this.
-    """
-    if not text.strip():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text cannot be empty.")
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    voice: str = Field(default=voice_service.DEFAULT_VOICE, max_length=64)
+    speed: float = Field(default=1.0, ge=0.5, le=1.8)
 
-    clipped = text.strip()[:MAX_TTS_CHARS]
-    chosen = voice or DEFAULT_TTS_VOICE
 
-    known = await _valid_edge_voices()
-    if known and chosen not in known:
-        logger.warning(f"Unknown TTS voice '{chosen}', falling back to {DEFAULT_TTS_VOICE}")
-        chosen = DEFAULT_TTS_VOICE
-
+@app.post("/api/audio/tts")
+async def text_to_speech(req: SpeechRequest):
+    """Speaks text: Edge TTS in the cloud (MP3), or the laptop voice (WAV) when VOICE_ENGINE=local."""
+    local = voice_service.local_voice_enabled()
+    if local and not voice_service.tts_available():
+        raise HTTPException(status_code=503, detail="The local voice is not installed. Run scripts/setup_voice.py.")
+    text = voice_service.speakable(req.text)[:MAX_TTS_CHARS]
+    if not text:
+        return Response(status_code=204)
+    if not local:
+        try:
+            audio = await _cloud_speech(text, req.voice, req.speed)
+        except Exception:
+            logger.exception("Edge TTS failed")
+            raise HTTPException(status_code=502, detail="Could not speak that reply.")
+        if not audio:
+            raise HTTPException(status_code=502, detail="Could not speak that reply.")
+        return Response(content=audio, media_type="audio/mpeg")
     try:
-        import edge_tts
-        communicate = edge_tts.Communicate(clipped, chosen, rate=rate, pitch=pitch)
-
-        async def audio_generator():
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    yield chunk["data"]
-
-        return StreamingResponse(
-            audio_generator(),
-            media_type="audio/mpeg",
-            headers={
-                "Cache-Control": "public, max-age=3600",
-                "Content-Disposition": "inline; filename=tts.mp3",
-                "X-TTS-Voice": chosen,
-            },
-        )
-    except Exception as e:
-        logger.error(f"Error in TTS synthesis (voice={chosen}): {e}")
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"TTS failed: {e}")
+        audio = await voice_service.synthesize(text, req.voice, req.speed)
+    except Exception:
+        logger.exception("Local speech synthesis failed")
+        raise HTTPException(status_code=500, detail="Could not speak that reply.")
+    return Response(content=audio, media_type="audio/wav")
 
 
 class NotificationPrefsRequest(BaseModel):

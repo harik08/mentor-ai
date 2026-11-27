@@ -19,6 +19,7 @@
 @import './styles/message.css';
 @import './styles/markdown.css';
 @import './styles/composer.css';
+@import './styles/voice.css';
 
 /* ── 4. Overlays & Dialogs ── */
 @import './styles/modal.css';
@@ -27,10 +28,11 @@
 @import './styles/memory.css';
 @import './styles/mirror.css';
 @import './styles/goals.css';
+@import './styles/suggestions.css';
 @import './styles/calendar.css';
-@import './styles/calendar-month.css';
 @import './styles/routines.css';
 @import './styles/forms.css';
+@import './styles/game.css';
 
 /* ── 5. Banners & Cards ── */
 @import './styles/banners.css';
@@ -43,3 +45,5 @@
 @import './styles/animations.css';
 @import './styles/responsive.css';
 @import './styles/utilities.css';
+@import './styles/content.css';
+@import './styles/mobile.css';

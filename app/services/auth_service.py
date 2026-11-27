@@ -6,6 +6,7 @@ import hmac
 import secrets
 import sqlite3
 import time
+from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from app.config.settings import settings
@@ -71,10 +72,22 @@ def require_same_origin(request):
         raise HTTPException(403, 'Cross-site requests are not allowed.')
 
 
+def require_known_host(request):
+    """Without a password, refuse unknown host names so a website cannot reach the app by DNS rebinding."""
+    host = (request.url.hostname or '').lower()
+    allowed = {'localhost', '127.0.0.1', '::1', 'backend'}
+    if settings.PUBLIC_ORIGIN:
+        allowed.add((urlsplit(settings.PUBLIC_ORIGIN).hostname or '').lower())
+    if host not in allowed and not host.endswith('.ts.net'):
+        raise HTTPException(403, 'Open the app from this laptop or your private Tailscale address.')
+
+
 async def require_owner(request: Request):
     if request.url.path in ('/', '/health', '/api/auth/login', '/api/auth/session'):
         return
-    if not await asyncio.to_thread(check_session, db_path(request), request.cookies.get(COOKIE)):
+    if not settings.LOGIN_REQUIRED:
+        require_known_host(request)
+    elif not await asyncio.to_thread(check_session, db_path(request), request.cookies.get(COOKIE)):
         raise HTTPException(401, 'Please sign in to your private mentor.')
     request.state.user_id = OWNER_ID
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
@@ -151,8 +164,11 @@ async def login_route(body: LoginRequest, request: Request, response: Response):
 @router.get('/session')
 async def session_route(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
+    if not settings.LOGIN_REQUIRED:
+        require_known_host(request)
+        return {'authenticated': True, 'user_id': OWNER_ID, 'login_required': False}
     valid = await asyncio.to_thread(check_session, db_path(request), request.cookies.get(COOKIE))
-    return {'authenticated': valid, 'user_id': OWNER_ID if valid else None}
+    return {'authenticated': valid, 'user_id': OWNER_ID if valid else None, 'login_required': True}
 
 
 @router.post('/logout')

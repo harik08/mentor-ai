@@ -33,7 +33,7 @@ describe('Phase F8 — Composer v2 (ChatGPT Pill, Tools Menu, Send on Enter & Au
     );
 
     const textarea = screen.getByRole('textbox', { name: /prompt input/i }) as HTMLTextAreaElement;
-    expect(textarea.style.height).toBe('24px');
+    expect(textarea.style.height).toBe('36px');
 
     // Mock scrollHeight
     Object.defineProperty(textarea, 'scrollHeight', { configurable: true, value: 120 });
@@ -43,7 +43,7 @@ describe('Phase F8 — Composer v2 (ChatGPT Pill, Tools Menu, Send on Enter & Au
 
     // Shrinks back when emptied
     rerender(<Composer {...defaultProps} inputValue="" />);
-    expect(textarea.style.height).toBe('24px');
+    expect(textarea.style.height).toBe('36px');
   });
 
   it('test_enter_sends_when_enabled: pressing Enter sends message when sendOnEnter is true', () => {

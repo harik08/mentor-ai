@@ -39,7 +39,9 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [selectedVoice, setSelectedVoiceState] = useState<string>(() => {
-    return localStorage.getItem('mentor_selected_voice') || 'en-US-AvaMultilingualNeural';
+    const stored = localStorage.getItem('mentor_selected_voice');
+    // Any id is fine: the server swaps an id it does not have for its default voice.
+    return stored || 'en-US-AvaMultilingualNeural';
   });
 
   const [autoSpeakProactiveOnly, setAutoSpeakProactiveOnlyState] = useState<boolean>(() => {
@@ -48,7 +50,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const [speechEngine, setSpeechEngineState] = useState<'device' | 'server'>(() => {
     const stored = localStorage.getItem('mentor_speech_engine');
-    return stored === 'server' ? 'server' : 'device';
+    return stored === 'device' ? 'device' : 'server';
   });
 
   const [deviceVoiceURI, setDeviceVoiceURIState] = useState<string>(() => {
@@ -140,14 +142,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const setSidebarCollapsed = useCallback((val: boolean) => {
     setSidebarCollapsedState(val);
     localStorage.setItem('mentor_sidebar_collapsed', String(val));
-  }, []);
-
-  useEffect(() => {
-    const legacy = localStorage.getItem('mentor_selected_voice');
-    if (legacy && legacy.includes('-Standard-')) {
-      localStorage.setItem('mentor_selected_voice', 'en-US-AvaMultilingualNeural');
-      setSelectedVoiceState('en-US-AvaMultilingualNeural');
-    }
   }, []);
 
   useEffect(() => {

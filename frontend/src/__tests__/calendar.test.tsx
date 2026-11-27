@@ -83,7 +83,7 @@ describe('Calendar & Daily Task Tracker', () => {
       if (urlStr.includes('/api/goals')) {
         return Promise.resolve({
           ok: true,
-          json: async () => [
+          json: async () => ({ goals: [
             {
               id: 1,
               title: 'System Mastery',
@@ -91,7 +91,7 @@ describe('Calendar & Daily Task Tracker', () => {
               status: 'active',
               progress: 40,
             },
-          ],
+          ] }),
         } as Response);
       }
 
@@ -113,8 +113,8 @@ describe('Calendar & Daily Task Tracker', () => {
 
     // Check streak and goal tags
     expect(screen.getByText('🔥 4d')).toBeInTheDocument();
-    expect(screen.getByText('🎯 Goal: System Mastery')).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 completed (50%)')).toBeInTheDocument();
+    expect(screen.getByText('🎯 System Mastery')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 completed')).toBeInTheDocument();
   });
 
   it('toggles task status to done on check click', async () => {
@@ -136,30 +136,29 @@ describe('Calendar & Daily Task Tracker', () => {
     );
   });
 
-  it('switches between Daily Tasks and Scheduled Reminders tabs', async () => {
+  it('switches to reminders', async () => {
     renderWithProviders(<CalendarView userId={12345} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reminders (1)' }));
+    expect(screen.getByText('AI Evening Check-in')).toBeInTheDocument();
+  });
 
+  it('adds a one-off task that does not repeat', async () => {
+    renderWithProviders(<CalendarView userId={12345} />);
+    await screen.findByText('Morning Deep Work');
+    fireEvent.change(screen.getByRole('textbox', { name: 'New task or habit' }), { target: { value: 'Call the bank' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'How often' }), { target: { value: 'once' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => {
-      expect(screen.getByText('Daily Tasks & Habits')).toBeInTheDocument();
-    });
-
-    // Switch to Scheduled tab
-    const scheduledTab = screen.getByRole('button', { name: /Scheduled Reminders/i });
-    fireEvent.click(scheduledTab);
-
-    await waitFor(() => {
-      expect(screen.getByText('AI Evening Check-in')).toBeInTheDocument();
-      expect(screen.getByText('Upcoming AI Mentor Reminders')).toBeInTheDocument();
+      const call = vi.mocked(global.fetch).mock.calls.find(([url, init]) => String(url).endsWith('/api/tracker/commitments') && init?.method === 'POST');
+      expect(JSON.parse(call![1]!.body as string)).toMatchObject({ title: 'Call the bank', kind: 'task', schedule_json: '{"freq":"once"}' });
     });
   });
 
-  it('opens and renders inside CalendarDialog modal', () => {
+  it('opens as a dialog with a way back to the chat', async () => {
     const handleClose = vi.fn();
-    renderWithProviders(
-      <CalendarDialog isOpen={true} onClose={handleClose} userId={12345} />
-    );
-
+    renderWithProviders(<CalendarDialog isOpen={true} onClose={handleClose} userId={12345} />);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Daily Task & Calendar Hub')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    expect(handleClose).toHaveBeenCalledOnce();
   });
 });

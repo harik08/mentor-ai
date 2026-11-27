@@ -2,6 +2,8 @@ import { privateFetch } from '../../utils/apiClient';
 import React, { useState } from 'react';
 import { API_BASE } from '../../config';
 import type { MemoryItem } from '../../types';
+import { EmptyState } from './SectionHeader';
+import { formatDisplayDate } from './formatDisplayDate';
 
 export interface MemoryListProps {
   title: string;
@@ -90,7 +92,7 @@ export const MemoryList: React.FC<MemoryListProps> = ({
   return (
     <div className="memory-category-block">
       <div className="memory-category-header">
-        <h4 className="memory-category-title">{title}</h4>
+        <h4 className="memory-category-title">{title}<span className="settings-fold-count has-items">{items.length}</span></h4>
         <button
           className="btn-secondary btn--sm"
           onClick={() => setIsAdding(!isAdding)}
@@ -118,7 +120,7 @@ export const MemoryList: React.FC<MemoryListProps> = ({
 
       <div className="memory-items-list">
         {items.length === 0 ? (
-          <p className="memory-empty-text">No items recorded in {title.toLowerCase()}.</p>
+          <EmptyState>No items recorded in {title.toLowerCase()}.</EmptyState>
         ) : (
           items.map((item) => (
             <div key={item.id} className="memory-item-row">
@@ -143,9 +145,9 @@ export const MemoryList: React.FC<MemoryListProps> = ({
                 </div>
               ) : (
                 <>
-                  <span className="memory-item-content">{item.content}<small style={{ display: 'block' }}>
+                  <span className="memory-item-content">{item.content}<small className="memory-item-meta">
                     {item.source_kind === 'owner' ? 'You supplied this' : item.source_kind === 'derived' ? 'AI interpretation' : 'Older memory · source unverified'}
-                    {item.updated_at && ` · ${item.updated_at}`}
+                    {item.updated_at && ` · ${formatDisplayDate(item.updated_at)}`}
                   </small></span>
                   <div className="memory-item-actions">
                     <button
@@ -155,8 +157,9 @@ export const MemoryList: React.FC<MemoryListProps> = ({
                         setEditContent(item.content);
                       }}
                       title="Edit memory"
+                      aria-label="Edit memory"
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M12 20h9" />
                         <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
                       </svg>
@@ -165,8 +168,9 @@ export const MemoryList: React.FC<MemoryListProps> = ({
                       className="memory-action-icon-btn is-danger"
                       onClick={() => handleDelete(item.id)}
                       title="Delete memory"
+                      aria-label="Delete memory"
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <polyline points="3 6 5 6 21 6" />
                         <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                       </svg>

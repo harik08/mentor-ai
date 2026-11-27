@@ -1,0 +1,141 @@
+/* @section Phone layout: dialogs become full screens, rows stack, controls fit the width */
+@media (max-width: 640px) {
+  /* Dialog sheets (backdrop, container, header, footer) live in dialog.css */
+
+  /* Settings: header on top, one column underneath */
+  .settings-dialog-layout {
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    border-radius: 0;
+  }
+
+  .settings-dialog-mobile-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .settings-mobile-title { font-family: var(--font-display); font-size: 1.15rem; font-weight: 700; }
+
+  .settings-back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    padding: 0 12px 0 8px;
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-full);
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+
+  .settings-dialog-mobile-header .settings-close-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+
+  .settings-dialog-desktop-header,
+  .settings-sidebar-header { display: none; }
+
+  .settings-dialog-sidebar {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    border-right: 0;
+    padding: 10px 12px;
+  }
+
+  .settings-dialog-content { flex: 1; width: 100%; min-height: 0; }
+
+  .settings-dialog-sidebar.is-mobile-hidden,
+  .settings-dialog-content.is-mobile-hidden { display: none; }
+
+  .settings-nav-rail { gap: 8px; }
+
+  .settings-nav-btn {
+    min-height: 54px;
+    padding: 0 16px;
+    gap: 14px;
+    font-size: var(--text-md);
+    background: var(--bg-surface-hover);
+    border-radius: var(--radius-lg);
+  }
+
+  .settings-nav-btn::after { content: '›'; margin-left: auto; color: var(--text-muted); font-size: 1.3rem; }
+
+  .settings-dialog-body {
+    padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+  }
+
+  /* Label above its control; switches stay beside their label */
+  .settings-field-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .settings-field-row:has(.ui-switch) {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .settings-field-control { width: 100%; min-width: 0; flex-wrap: wrap; }
+  .settings-field-row:has(.ui-switch) .settings-field-control { width: auto; }
+
+  .settings-dialog-body select,
+  .settings-dialog-body textarea,
+  .settings-dialog-body input:not([type='checkbox']):not([type='radio']):not([type='range']) {
+    max-width: 100%;
+    font-size: 16px;
+  }
+
+  .settings-dialog-body .settings-select { width: 100%; min-height: 44px; }
+  .settings-dialog-body input[type='time'] { flex: 1; min-width: 0; min-height: 44px; }
+  .settings-range-row { min-width: 0; width: 100%; }
+  .voice-select-row { width: 100%; }
+  .voice-select-row .settings-select { flex: 1 1 100%; }
+
+  .notification-status-row,
+  .settings-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .profile-card-header,
+  .profile-card-footer,
+  .settings-danger-row { flex-direction: column; align-items: stretch; gap: 10px; }
+
+  .settings-dialog-body .btn--sm { min-height: 40px; }
+  .memory-action-icon-btn { width: 40px; height: 40px; }
+  .form-row { flex-direction: column; grid-template-columns: 1fr; }
+  .routines-header { flex-direction: column; align-items: stretch; gap: 10px; }
+}
+
+/* Phone drawer + header: finger-sized rows, nothing wider than the screen */
+@media (max-width: 768px) {
+  .mobile-drawer-rail { width: min(320px, 88vw); max-width: 88vw; }
+
+  .sidebar-header-actions .chat-header-icon-btn,
+  .chat-header-icon-btn { width: 40px; height: 40px; }
+
+  .new-chat-btn { height: 44px; }
+  .sidebar-search-input { height: 40px; }
+  .session-item { height: 42px; }
+  .session-menu-trigger { width: 32px; height: 32px; }
+  .sidebar-account-row { min-height: 48px; }
+
+  .sidebar-account-dropdown .dropdown-item,
+  .session-row-dropdown .dropdown-item { min-height: 42px; }
+
+  .chat-header-title-text { font-size: var(--text-sm); }
+}

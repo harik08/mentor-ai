@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useSettings } from '../../../hooks/useSettings';
 import type { AccentColor, DensityMode, ThemeMode } from '../../../context/SettingsContext';
+import { SectionHeader } from '../SectionHeader';
 import { Field } from '../../ui/Field';
 import { Switch } from '../../ui/Switch';
 import { SegmentedControl } from '../../ui/SegmentedControl';
@@ -28,20 +29,17 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
     accent,
     density,
     sendOnEnter,
-    showThoughtsByDefault,
     setTheme,
     setAccent,
     setDensity,
     setSendOnEnter,
-    setShowThoughtsByDefault,
   } = useSettings();
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   return (
     <div className="settings-section-pane">
-      <h3 className="settings-section-title">General Preferences</h3>
-      <p className="settings-section-subtitle">Appearance, density, and chat behaviour.</p>
+      <SectionHeader title="General Preferences" description="Appearance, density, and chat behaviour." />
 
       {/* Theme */}
       <Field label="Color Theme" description="Select your preferred application appearance.">
@@ -62,12 +60,15 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
           {ACCENT_OPTIONS.map((opt) => (
             <button
               key={opt.id}
+              type="button"
               className={`accent-swatch-btn is-${opt.id} ${accent === opt.id ? 'is-selected' : ''}`}
               onClick={() => setAccent(opt.id)}
               aria-label={`Select ${opt.name} accent`}
+              aria-pressed={accent === opt.id}
               title={opt.name}
             />
           ))}
+          <span className="accent-current">{ACCENT_OPTIONS.find((opt) => opt.id === accent)?.name}</span>
         </div>
       </Field>
 
@@ -96,20 +97,17 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
       </Field>
 
       {/* Show Thoughts by Default */}
-      <Field
-        label="Show Internal Monologue"
-        description="Automatically expand mentor reasoning and thinking process on responses."
-      >
-        <Switch
-          checked={showThoughtsByDefault}
-          onChange={setShowThoughtsByDefault}
-          aria-label="Show internal monologue toggle"
-        />
-      </Field>
 
       {/* Chat History Management */}
       <div className="settings-danger-zone">
-        <h4 className="settings-subheading">Data Management</h4>
+        <h4 className="settings-danger-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          Data Management
+        </h4>
 
         <div className="settings-danger-row">
           <div>

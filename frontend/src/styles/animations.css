@@ -257,3 +257,73 @@
 .shake {
   animation: shake 0.4s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
+
+/* Shared entrance motions for popovers, dialogs and toasts */
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-item,
+  .modal-container,
+  .modal-backdrop-scrim,
+  .modal-overlay,
+  .memory-panel-overlay,
+  .modal-dialog-box,
+  .command-palette-dialog,
+  .dropdown-menu,
+  .session-row-dropdown,
+  .sidebar-account-dropdown {
+    animation: none !important;
+  }
+
+  .mobile-drawer-rail,
+  .mobile-drawer-scrim,
+  .sidebar-rail {
+    transition: none !important;
+  }
+}

@@ -1,5 +1,6 @@
 import { privateFetch } from '../utils/apiClient';
 import React, { useState, useEffect, useRef } from 'react';
+import { AlertTriangle, Clock, Rocket, Sprout, Target, X, Zap } from './AreaIcons';
 import { API_BASE } from '../config';
 
 interface LifeAuditWizardProps {
@@ -91,11 +92,11 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
   ];
 
   const stepTabs = [
-    { num: 1, label: 'Schedule', icon: '⏰' },
-    { num: 2, label: 'Distractions', icon: '🎯' },
-    { num: 3, label: 'Goals', icon: '🚀' },
-    { num: 4, label: 'Friction', icon: '⚡' },
-    { num: 5, label: 'Style', icon: '🌱' }
+    { num: 1, label: 'Schedule', Icon: Clock },
+    { num: 2, label: 'Distractions', Icon: Target },
+    { num: 3, label: 'Goals', Icon: Rocket },
+    { num: 4, label: 'Friction', Icon: Zap },
+    { num: 5, label: 'Style', Icon: Sprout }
   ];
 
   const toggleDistraction = (item: string) => {
@@ -175,7 +176,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
             </div>
             {onClose && (
               <button className="audit-close-btn" onClick={onClose} title="Close & skip setup" aria-label="Close setup">
-                ✕ Close
+                <X size={14} aria-hidden="true" />Close
               </button>
             )}
           </div>
@@ -198,7 +199,7 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
                 onClick={() => setStep(t.num)}
                 title={`Jump to ${t.label}`}
               >
-                <span>{t.icon}</span>
+                <t.Icon size={14} aria-hidden="true" />
                 <span className="tab-label">{t.label}</span>
               </button>
             ))}
@@ -219,13 +220,13 @@ export const LifeAuditWizard: React.FC<LifeAuditWizardProps> = ({ userId, onComp
         <div className="audit-wizard-body" id={`audit-step-pane-${step}`} role="tabpanel" aria-labelledby={`audit-tab-${step}`}>
           {submitError && (
             <div className="audit-error-banner" role="alert">
-              ⚠️ {submitError}
+              <AlertTriangle size={16} aria-hidden="true" />{submitError}
             </div>
           )}
 
           {loadingProfile ? (
-            <div className="audit-loading-pane">
-              Loading profile data...
+            <div className="audit-loading-pane" role="status">
+              Loading profile data…
             </div>
           ) : (
             <>
