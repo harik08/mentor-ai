@@ -160,8 +160,8 @@ class CognitiveAnalyzer:
         """State for ordinary conversation, where no separate analysis call is made."""
         state = CognitiveAnalyzer._heuristic_state("")
         state["internal_thought"] = (
-            "Read their tone yourself: if they are sharing something hard, listen and acknowledge first; "
-            "if they want help or an answer, give it directly."
+            "Read their tone yourself: if they are sharing something hard, acknowledge it first, then one gentle step; "
+            "otherwise answer, then lead with a clear recommendation and one concrete next step."
         )
         return state
 

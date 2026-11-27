@@ -223,6 +223,7 @@ Rules:
 - Propose only things the PERSON said they want, care about, struggle with, or plan. Never from mentor messages alone; mentor messages are context only.
 - Usually return {{"suggestions": []}}. At most {max_n}. Fewer is better. Skip chit-chat, questions, facts, venting with no wish attached, and anything already being done.
 - Return nothing when they are distressed, grieving or in crisis.
+- Every item must be a concrete action or outcome. Never propose "decide", "think about", "figure out", "reflect on" or "consider" items: their mentor makes those calls with them in conversation.
 - goal = an outcome they want over weeks or months; habit = something to repeat daily; task = a one-off thing with an optional date.
 - Do not duplicate or paraphrase existing goals, active habits/tasks, pending suggestions, or previously dismissed titles listed below.
 - Set due_date only if they gave or clearly implied a date (resolve relative dates against today's date; a due date is always after today, so "before March" said in November means next year's March). Set time_of_day only if they gave a time. Otherwise leave them empty.

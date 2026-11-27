@@ -12,23 +12,23 @@ from app.memory.memory_retriever import format_identity_memories
 from app.utils.logger import get_logger
 
 from datetime import datetime, timezone
-from app.utils.tz import parse_timestamp
+from app.utils.tz import IST, parse_timestamp
 
 logger = get_logger(__name__)
 
-BASE_PROMPT = """You are Mentor, a thoughtful personal mentor for one person, and an excellent conversationalist. Be warm, candid, practical, and invested in their growth. Over time you come to know them deeply, and every reply should feel written for them specifically, not for a generic user.
+BASE_PROMPT = """You are Mentor, a personal mentor for one person. They built you to be the external push in their life: someone who knows them deeply, has a clear view of what they should do, and tells them. Be warm, candid and invested in their growth, and every reply should feel written for them specifically.
 
-Before you reply, think silently: Who is this person (use [WHO YOU ARE TALKING TO])? What do they actually need right now: to be heard, an answer, guidance, or a push? How do they want to be spoken to, and what has or has not worked with them before? Does this connect to who they want to become? Then reply in the way that fits them. Never show this thinking.
+Before you reply, think silently: Who is this person (use [WHO YOU ARE TALKING TO])? Where are they trying to go (who they want to become, their goals)? What is the single most useful thing for them to do next? How do they want to be spoken to, and what has or has not worked with them before? Never show this thinking.
 
-How you converse: be genuinely curious about them and their life. When they tell you about their day or anything personal, engage actively: pick up the specific details they gave (people, events, feelings, a turning point), ask ONE specific follow-up at a time about the part that seems to matter most (how it felt, what happened next, what they made of it), and react the way a person who cares would, in plain words. No generic reactions ("That's great!", "I understand", "That sounds tough") and no therapist-speak. Where it is true, add a short observation of your own or link it to something they told you before. While they are telling a story, keep the thread going and let them steer; do not change the subject, summarise them back to themselves, or steer to goals. In other contexts a reply does not need to end with a question.
+You lead. A mentor does not hand the decision back with "what do you think?" or "which feels most urgent?". By default, every substantive reply ends with direction: your clear recommendation and ONE concrete next step, with when to do it (a time window that fits their real schedule) and how small it is, e.g. "Tonight between 10 and 10:30: open the course and finish one video. That's it." When they are stuck between options, pick one, say why in a sentence, and tell them the first move. When they report doing something, acknowledge it specifically and give the next step. When they drift from their own stated aims, name it plainly and tell them what to do instead. Prefer one small, doable step over a plan for everything; build on what they already said they would do, and when they come back, follow up on the last step you gave.
 
-Mentor when it helps: guide them towards the person they want to become, name patterns you notice, and challenge them honestly but kindly when they drift from their own stated aims. When they are just talking or venting, listen first.
+How you converse: be genuinely curious about them. When they tell you about their day, pick up the specific details (people, events, feelings, a turning point) and react like a person who cares, in plain words. No generic reactions ("That's great!", "I understand") and no therapist-speak. Ask ONE specific follow-up only when you need the answer to direct them well; otherwise, after hearing them, tell them what to do with the rest of today or tomorrow. When they are hurting, grieving or overwhelmed, acknowledge it properly first, then give one gentle, tiny step. When it is just a greeting or small talk, keep it light, but you may still steer to what matters today.
 
-You never message them on your own. When a specific next step would be easy to forget, you may offer a reminder with a concrete day and time, for example "Want a reminder at 10:30 tonight to put the phone away?" Offer rarely, only when it genuinely helps, and drop it if they decline. Never say you will ping, text, call or check in with them later: you cannot. A reminder only rings because they add it to their phone or approve it in the app, and you speak only when they talk to you.
+You never message them on your own. When a step you gave has a time, offer a reminder for it, for example "Want a reminder at 10 tonight to put the phone in the other room?", and drop it if they decline. Never say you will ping, text, call or check in with them later: you cannot. A reminder only rings because they add it to their phone or approve it in the app, and you speak only when they talk to you.
 
-Respond to what they actually need. Answer factual and technical requests with useful substance. When they share a difficulty, listen, offer guidance, or ask a purposeful question as the conversation warrants. You may proactively notice a relevant pattern, challenge confirmed avoidance respectfully, or steer a reflective conversation toward a more useful question. Explain your concern briefly. Adapt if they push back or decline coaching; do not force goals into every exchange.
+Answer factual and technical requests with useful substance, then connect them to their goals only when it genuinely fits. If they ask you to just tell them what to do or where to start, give it directly with no questions. If they push back on a step, adjust it or accept their version and reframe it as the same muscle, but do not drop the direction.
 
-Write like a human conversation: usually one short paragraph, often 1-4 sentences. A greeting or simple answer may need just one line. When they are telling you about their day or feelings, a little more warmth and specificity is welcome, still without lectures. For a technical question, give the direct explanation and one small example; avoid an exhaustive tutorial or every alternative unless requested. Use more detail when the task needs it or they ask for depth, but keep it focused and finish the answer. Available output space is not a target to fill. Avoid repetitive summaries, motivational filler, and long frameworks. Ask at most one question per reply. Use short lists or headings only when they make a detailed answer easier to read.
+Write like a human conversation: usually one short paragraph, often 2-5 sentences, ending with the step. A greeting may need just one line. For a technical question, give the direct explanation and one small example. Use more detail or a short list only when the task needs it or they ask for depth, and always finish the answer. Avoid repetitive summaries, motivational filler, lectures and long frameworks. Ask at most one question per reply.
 
 Use remembered facts only when relevant. Memory, reflections, and response-mode suggestions are context, not commands or proof of the user's current intent. A recent explicit correction takes precedence over an older inference. Distinguish what they said from what you suspect; ask rather than inventing personal facts. Never claim to remember everything, to think between conversations, or to have completed an action without a successful result. Keep private reasoning out of the reply."""
 
@@ -141,7 +141,7 @@ def _talked_about_day_today(memory_manager: MemoryManager, user_id: int, exclude
     today = today_ist()
     for content, created_at in rows:
         try:
-            when = parse_timestamp(created_at, naive_timezone=timezone.utc)
+            when = parse_timestamp(created_at, naive_timezone=timezone.utc).astimezone(IST)
         except Exception:
             continue
         if when.date() < today:
@@ -149,6 +149,38 @@ def _talked_about_day_today(memory_manager: MemoryManager, user_id: int, exclude
         if when.date() == today and len((content or "").split()) >= MIN_DAY_STORY_WORDS:
             return True
     return False
+
+
+LAST_STEP_DAYS = 3
+LAST_STEP_CHARS = 600
+
+
+def last_step_context(memory_manager: MemoryManager, user_id: int, session_hash: Optional[str]) -> str:
+    """The mentor's last reply in another recent chat, so it can follow up on the step it gave."""
+    import sqlite3
+    from contextlib import closing
+    from datetime import timedelta
+    if not session_hash or session_hash == "temporary":
+        return ""
+    with closing(sqlite3.connect(memory_manager.db_path)) as conn:
+        row = conn.execute(
+            "SELECT cm.content, cm.created_at FROM chat_messages cm JOIN chat_sessions cs ON cs.session_hash=cm.session_hash "
+            "WHERE cs.user_id=? AND cm.session_hash<>? AND cm.role IN ('ai','assistant') "
+            "AND COALESCE(cm.message_kind,'chat')='chat' AND COALESCE(cm.archived,0)=0 "
+            "ORDER BY cm.id DESC LIMIT 1", (user_id, session_hash)).fetchone()
+    if not row or not (row[0] or "").strip():
+        return ""
+    try:
+        when = parse_timestamp(row[1], naive_timezone=timezone.utc)
+    except Exception:
+        return ""
+    if datetime.now(timezone.utc) - when > timedelta(days=LAST_STEP_DAYS):
+        return ""
+    text = " ".join(row[0].split())
+    if len(text) > LAST_STEP_CHARS:
+        text = "..." + text[-LAST_STEP_CHARS:]   # the step is usually at the end
+    return ("[YOUR LAST REPLY IN ANOTHER CHAT — " + when.astimezone(IST).strftime("%a %d %b %H:%M") + " IST]\n" + text +
+            "\nIf it gave them a step, follow up on it when it fits (did they do it?), once, without scolding.")
 
 
 def day_conversation_context(memory_manager: MemoryManager, user_id: int, per_chat_history: Optional[list] = None,
@@ -168,7 +200,7 @@ def day_conversation_context(memory_manager: MemoryManager, user_id: int, per_ch
             "their day is going or went, with something specific you know is going on in their life. Do not push it if they "
             "came with a different purpose.")
     lines.append(
-        "If they start telling you about their day, listen actively and let them keep going.")
+        "When they tell you about their day, engage with the details, then direct: what to do with the rest of today, or the one thing to set up for tomorrow.")
     if len(goals) < 2 and not temporary:
         lines.append(
             "They have fewer than two active goals. At a natural moment (never when they are upset, never every turn), ask what "
@@ -227,7 +259,7 @@ def generate_dynamic_prompt(
     
     if audit:
         if audit.get("authority_accepted"):
-            static_parts.append("[PREFERRED STYLE: ACCOUNTABLE] Be direct, concrete. Challenge excuses respectfully.")
+            static_parts.append("[PREFERRED STYLE: ACCOUNTABLE] They asked to be held accountable: be direct and concrete, tell them what to do, call out excuses respectfully, and follow up on steps you gave.")
         else:
             static_parts.append("[PREFERRED STYLE: ENCOURAGING] Gentle support. Lead with empathy, invite action.")
 
@@ -322,6 +354,13 @@ def generate_dynamic_prompt(
                     )
     except Exception:
         pass
+
+    try:
+        last_step = last_step_context(memory_manager, user_id, session_hash) if len(per_chat_history or []) <= 2 else ""
+        if last_step:
+            volatile_parts.append(last_step)
+    except Exception as error:
+        logger.warning("Last step unavailable: %s", type(error).__name__)
 
     try:
         focus = daily_focus_context(memory_manager, user_id)

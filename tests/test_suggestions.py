@@ -423,6 +423,9 @@ def test_base_prompt_keeps_safety_rules_and_adds_conversation_guidance():
                  "Keep private reasoning out of the reply", "Ask at most one question"):
         assert must.lower() in BASE_PROMPT.lower()
     assert "ONE specific follow-up" in BASE_PROMPT and "therapist-speak" in BASE_PROMPT
+    # The mentor leads: a recommendation and one concrete next step, never handing the decision back.
+    assert "You lead." in BASE_PROMPT and "ONE concrete next step" in BASE_PROMPT
+    assert "pick one" in BASE_PROMPT and "follow up on the last step you gave" in BASE_PROMPT
     assert "=== VOLATILE CONTEXT" not in BASE_PROMPT
 
 
@@ -450,3 +453,31 @@ def test_model_due_date_in_the_past_moves_to_next_year_or_is_dropped():
     assert _future_date("2026-11-28", today) == "2026-11-28"
     assert _future_date("2024-05-01", today) == ""             # far past: not guessable
     assert _future_date("garbage", today) == ""
+
+
+
+def _say(db, session, role, text, created_at=None):
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(db.db_path)) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO chat_sessions (session_hash, user_id) VALUES (?, ?)", (session, USER))
+        conn.execute("INSERT INTO chat_messages (session_hash, role, content, created_at) VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))",
+                     (session, role, text, created_at))
+
+
+def test_last_step_from_another_recent_chat_is_offered_for_follow_up(db):
+    from app.prompts.dynamic_prompt import last_step_context
+    _say(db, "old", "user", "I keep scrolling at night")
+    _say(db, "old", "ai", "Tonight at 10: phone in the other room. That's it.")
+    text = last_step_context(db, USER, "new")
+    assert "phone in the other room" in text and "follow up" in text
+    assert last_step_context(db, USER, "old") == ""          # its own chat is already in history
+    assert last_step_context(db, USER, "temporary") == ""
+    prompt = generate_dynamic_prompt(user_id=USER, memory_manager=db, session_hash="new", per_chat_history=[])
+    assert "YOUR LAST REPLY IN ANOTHER CHAT" in prompt
+
+
+def test_last_step_ignores_old_chats(db):
+    from app.prompts.dynamic_prompt import last_step_context
+    _say(db, "old", "ai", "Do one video tonight.", created_at="2020-01-01 10:00:00")
+    assert last_step_context(db, USER, "new") == ""
