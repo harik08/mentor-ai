@@ -9,3 +9,4 @@ frontend/dist/
 app/db/
 *.log
 app/models/voice/
+app/models/hf-cache/

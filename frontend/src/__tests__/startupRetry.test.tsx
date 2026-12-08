@@ -19,7 +19,7 @@ beforeEach(() => {
   researchRequests = [];
   const original = globalThis.setTimeout;
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-    if (ms === 30000) startupTimers.push(() => handler(...args));
+    if (ms === 240000) startupTimers.push(() => handler(...args));
     return original(handler, ms, ...args);
   }) as typeof setTimeout);
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {

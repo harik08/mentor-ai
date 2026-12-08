@@ -4,7 +4,7 @@
  */
 
 @import './styles/tokens.css';
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Outfit:wght@400;500;600;700&display=swap');
+/* Inter and Outfit fonts are bundled locally (@fontsource, imported in main.tsx), not fetched from Google. */
 
 /* ── 1. Reset & Base ── */
 @import './styles/reset.css';

@@ -422,10 +422,11 @@ def test_base_prompt_keeps_safety_rules_and_adds_conversation_guidance():
     for must in ("never message them on your own", "Never say you will ping", "ask rather than inventing personal facts",
                  "Keep private reasoning out of the reply", "Ask at most one question"):
         assert must.lower() in BASE_PROMPT.lower()
-    assert "ONE specific follow-up" in BASE_PROMPT and "therapist-speak" in BASE_PROMPT
-    # The mentor leads: a recommendation and one concrete next step, never handing the decision back.
-    assert "You lead." in BASE_PROMPT and "ONE concrete next step" in BASE_PROMPT
-    assert "pick one" in BASE_PROMPT and "follow up on the last step you gave" in BASE_PROMPT
+    assert "therapist-speak" in BASE_PROMPT
+    # The mentor understands the whole message, answers every question, gives insight, then leads.
+    assert "ANSWER EVERYTHING THEY ASKED" in BASE_PROMPT and "GIVE INSIGHT, NOT A SUMMARY" in BASE_PROMPT
+    assert "THEN LEAD" in BASE_PROMPT and "MATCH THEIR DEPTH" in BASE_PROMPT
+    assert "pick one" in BASE_PROMPT and "follow up on the last step you gave" in BASE_PROMPT.lower()
     assert "=== VOLATILE CONTEXT" not in BASE_PROMPT
 
 

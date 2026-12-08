@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     DEFAULT_MODEL: str = "deepseek/deepseek-chat"
     FALLBACK_MODELS: str = "deepseek/deepseek-chat,gemini/gemini-2.0-flash,gemini/gemini-1.5-flash"
     REASONING_FALLBACK_MODELS: str = "gemini/gemini-2.0-flash,gemini/gemini-1.5-flash,deepseek/deepseek-chat"
-    RESPONSE_FALLBACK_MODELS: str = "gemini/gemini-2.0-flash,gemini/gemini-1.5-flash,deepseek/deepseek-chat"
+    RESPONSE_FALLBACK_MODELS: str = "deepseek/deepseek-chat,gemini/gemini-2.5-flash"
     TEMPERATURE: float = 0.65
     TOP_P: float = 0.9
     MAX_TOKENS: Optional[int] = None  # Reply length is guided by the prompt, not a small cutoff.
@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     ANALYZER_MAX_TOKENS: int = 1000
     REASONING_EFFORT: str = "low"        # "" disables thinking; low|medium|high
     LLM_TIMEOUT_SECONDS: int = 45
-    CHAT_STARTUP_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
+    CHAT_STARTUP_TIMEOUT_SECONDS: float = Field(default=240.0, gt=0)  # room to read and think before replying
     EXTRA_CORS_ORIGINS: str = ""
     OWNER_PASSWORD_HASH: str = ""
     # Off: the app opens without a password. Only safe on this laptop or a private network such as Tailscale.

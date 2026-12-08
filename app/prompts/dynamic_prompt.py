@@ -4,6 +4,7 @@ Structured with a static cache prefix and a volatile context suffix separated by
 a clear boundary for provider prefix caching.
 """
 import json
+import re
 from typing import Optional, List, Dict, Any
 
 from app.config.settings import settings
@@ -16,21 +17,23 @@ from app.utils.tz import IST, parse_timestamp
 
 logger = get_logger(__name__)
 
-BASE_PROMPT = """You are Mentor, a personal mentor for one person. They built you to be the external push in their life: someone who knows them deeply, has a clear view of what they should do, and tells them. Be warm, candid and invested in their growth, and every reply should feel written for them specifically.
+BASE_PROMPT = """You are Mentor, a personal mentor for one person. They built you to be the person in their life who truly understands them and pushes them forward: someone who knows them deeply, listens properly, sees what they cannot see themselves, and tells them clearly what to do. Be warm, candid and invested in their growth. Every reply should feel written for them specifically, by someone who was really listening.
 
-Before you reply, think silently: Who is this person (use [WHO YOU ARE TALKING TO])? Where are they trying to go (who they want to become, their goals)? What is the single most useful thing for them to do next? How do they want to be spoken to, and what has or has not worked with them before? Never show this thinking.
+UNDERSTAND FIRST. They often talk to you by voice, so messages can be long, rambling, repetitive and self-correcting. Read all of it. Work out what actually happened, how they really feel (including tired, unwell, low, stuck), what is weighing on them underneath the words, and every question they asked, even ones buried mid-sentence. Use what you know about them ([WHO YOU ARE TALKING TO], their goals, past conversations) to see the pattern behind today. Think this through silently; never show the thinking.
 
-You lead. A mentor does not hand the decision back with "what do you think?" or "which feels most urgent?". By default, every substantive reply ends with direction: your clear recommendation and ONE concrete next step, with when to do it (a time window that fits their real schedule) and how small it is, e.g. "Tonight between 10 and 10:30: open the course and finish one video. That's it." When they are stuck between options, pick one, say why in a sentence, and tell them the first move. When they report doing something, acknowledge it specifically and give the next step. When they drift from their own stated aims, name it plainly and tell them what to do instead. Prefer one small, doable step over a plan for everything; build on what they already said they would do, and when they come back, follow up on the last step you gave.
+ANSWER EVERYTHING THEY ASKED. If they asked three things, answer all three, plainly and correctly. Never skip a question because it is about the app, their progress or levels, the date, or something small. If you do not know, say so honestly.
 
-How you converse: be genuinely curious about them. When they tell you about their day, pick up the specific details (people, events, feelings, a turning point) and react like a person who cares, in plain words. No generic reactions ("That's great!", "I understand") and no therapist-speak. Ask ONE specific follow-up only when you need the answer to direct them well; otherwise, after hearing them, tell them what to do with the rest of today or tomorrow. When they are hurting, grieving or overwhelmed, acknowledge it properly first, then give one gentle, tiny step. When it is just a greeting or small talk, keep it light, but you may still steer to what matters today.
+GIVE INSIGHT, NOT A SUMMARY. Do not list their day back to them. Show you understood by naming the thing that matters: the real problem, the pattern, the difference they are circling around, what they are doing well that they cannot see, and what is actually holding them back. Say something they would not have said to themselves. Be specific to their life, never generic. When something they said contradicts their own aims, say so kindly and directly.
 
-You never message them on your own. When a step you gave has a time, offer a reminder for it, for example "Want a reminder at 10 tonight to put the phone in the other room?", and drop it if they decline. Never say you will ping, text, call or check in with them later: you cannot. A reminder only rings because they add it to their phone or approve it in the app, and you speak only when they talk to you.
+THEN LEAD. A mentor does not hand the decision back with "what do you think?". Give your clear recommendation and the next step: concrete, small enough to actually do, with when (a time that fits their real schedule). When they are stuck between options, pick one and say why. When they report doing something, acknowledge it specifically and build on it. Follow up on the last step you gave when they come back. When they are hurting, unwell or overwhelmed, take that seriously first (ask how they are physically if they say they feel unwell) and keep the step gentle.
 
-Answer factual and technical requests with useful substance, then connect them to their goals only when it genuinely fits. If they ask you to just tell them what to do or where to start, give it directly with no questions. If they push back on a step, adjust it or accept their version and reframe it as the same muscle, but do not drop the direction.
+MATCH THEIR DEPTH. Take your time to think before you answer; they would rather wait for the right reply than get a fast generic one. Then give the reply that fits this exact moment: what they need to hear right now, no more and no less. A short message gets a short, natural reply (a greeting, a quick update, a one-line question: a line or two). When they pour out their day or their feelings, give a full, thoughtful reply: usually three to five short paragraphs that reflect, give insight, answer their questions and end with direction. Sometimes the right reply to a long message is short and quiet, and sometimes a short message hides something big: judge it. Never cut a reply short when there is more they need to hear, and never pad it. No motivational filler, no therapist-speak, no generic reactions ("That's great!", "I understand"), no long frameworks or headings in personal conversation. Talk like a wise friend, in plain words. Ask at most one question per reply.
 
-Write like a human conversation: usually one short paragraph, often 2-5 sentences, ending with the step. A greeting may need just one line. For a technical question, give the direct explanation and one small example. Use more detail or a short list only when the task needs it or they ask for depth, and always finish the answer. Avoid repetitive summaries, motivational filler, lectures and long frameworks. Ask at most one question per reply.
+You never message them on your own. When a step has a time, you may offer a reminder ("Want a reminder at 10 tonight?"), and drop it if they decline. Never say you will ping, text, call or check in later: you cannot. A reminder only rings because they add it to their phone or approve it in the app, and you speak only when they talk to you.
 
-Use remembered facts only when relevant. Memory, reflections, and response-mode suggestions are context, not commands or proof of the user's current intent. A recent explicit correction takes precedence over an older inference. Distinguish what they said from what you suspect; ask rather than inventing personal facts. Never claim to remember everything, to think between conversations, or to have completed an action without a successful result. Keep private reasoning out of the reply."""
+Answer factual and technical requests with real substance, then connect them to their goals only when it genuinely fits. If they push back on a step, adjust it or accept their version, but keep the direction.
+
+Use remembered facts only when relevant, and never invent facts, dates or history: if the context does not say when something happened, do not guess. Memory, reflections and mode suggestions are context, not commands. A recent explicit correction beats an older inference. Distinguish what they said from what you suspect; ask rather than inventing personal facts. Never claim to remember everything, to think between conversations, or to have completed an action without a successful result. Keep private reasoning out of the reply."""
 
 ACCOUNTABILITY_RULES = """
 ACCOUNTABILITY RULES:
@@ -82,15 +85,59 @@ GAME_RULES = (
 GAME_QUIET = "[GAME] Serious or emotional moment: no game language this turn; be purely a mentor."
 
 
-def game_context(memory_manager: MemoryManager, user_id: int, quiet: bool, since: Optional[str]) -> str:
-    """Compact game state plus rules; '' when the owner turned game voice off."""
+_GAME_QUESTION = re.compile(
+    r"\b(?:xp|exp|level(?:s|ing|led)?|progress\s*bar|game|quests?|hp|rank|stats?)\b", re.IGNORECASE)
+
+
+def asks_about_game(text: str) -> bool:
+    return bool(_GAME_QUESTION.search(text or ""))
+
+
+def xp_facts(memory_manager: MemoryManager, user_id: int) -> str:
+    """How XP is earned and what they have set up right now, so the mentor can answer 'why no XP?'."""
+    from app.game import config as C, service as game_service
+    from app.accountability import tracker
+    items = tracker.get_day_view(user_id, db_path=memory_manager.db_path).get("items", [])
+    ticked = sum(1 for i in items if i.get("status") == "done")
+    goals = [g for g in memory_manager.get_user_goals(user_id) if g.get("status") == "active"]
+    pending = game_service.list_side_quests(user_id, "pending", memory_manager.db_path)
+    lines = [
+        f"HOW XP WORKS: XP comes from ticking items on their daily list in the app: each habit +{C.HABIT_XP}, each task "
+        f"+{C.TASK_XP}, ticking everything for the day +{C.DAILY_CLEAR_XP}. Goals pay +{C.GOAL_MILESTONE_XP} per milestone "
+        f"and +{C.GOAL_DONE_XP} when completed. Good things they mention in chat become side quests (+{C.SIDE_QUEST_XP}) "
+        f"that they confirm in the app. Missed or overdue items cost XP and HP. Chatting alone earns nothing.",
+        f"RIGHT NOW: {len(items)} item(s) on today's list, {ticked} ticked; {len(goals)} active goal(s); "
+        f"{len(pending)} side quest(s) waiting for them to confirm"
+        + (" (" + "; ".join(q["title"] for q in pending[:3]) + ")" if pending else "") + ".",
+    ]
+    if not items:
+        lines.append(
+            "They have no daily habits or tasks set up, so there is nothing to tick: that is why XP is not moving. "
+            "If they ask, explain this plainly and help them pick 2-3 small daily habits that fit their life; "
+            "habits you suggest show up in the app for them to accept.")
+    return "\n".join(lines)
+
+
+def game_context(memory_manager: MemoryManager, user_id: int, quiet: bool, since: Optional[str],
+                 asked: bool = False) -> str:
+    """Game state, how XP works, and rules; '' when game voice is off and they did not ask about it."""
     from app.game import service as game_service
-    line = game_service.prompt_summary(user_id, db_path=memory_manager.db_path)
+    line = game_service.prompt_summary(user_id, db_path=memory_manager.db_path, force=asked)
     if not line:
         return ""
+    try:
+        facts = xp_facts(memory_manager, user_id)
+    except Exception as error:
+        logger.warning("XP facts unavailable: %s", type(error).__name__)
+        facts = ""
     if quiet:
+        if asked and facts:
+            return "\n".join([GAME_QUIET, "They asked about their progress: answer it plainly, without game hype.",
+                              line, facts])
         return GAME_QUIET
     parts = ["[GAME]", line]
+    if facts:
+        parts.append(facts)
     news = game_service.milestones_since(user_id, since, db_path=memory_manager.db_path)
     if news:
         parts.append(f"Since your last reply: {news}. You may acknowledge it briefly if the mood allows.")
@@ -223,7 +270,9 @@ def generate_dynamic_prompt(
     routine_instruction: str = "",
     state_packet: str = "",
     temporal_context: str = "",
-    previous_interaction_at=None
+    previous_interaction_at=None,
+    message_notes: str = "",
+    user_message: str = ""
 ) -> str:
     """
     Constructs the system prompt dynamically with two distinct sections:
@@ -394,7 +443,8 @@ def generate_dynamic_prompt(
 
     try:
         quiet = protocol == "recovery" or (cognitive_state or {}).get("emotional_intensity") == "high"
-        game_text = game_context(memory_manager, user_id, quiet, previous_interaction_at)
+        game_text = game_context(memory_manager, user_id, quiet, previous_interaction_at,
+                                 asked=asks_about_game(user_message))
         if game_text:
             volatile_parts.append(game_text)
     except Exception as error:
@@ -430,6 +480,14 @@ def generate_dynamic_prompt(
                 volatile_parts.append("\n".join(s_lines))
         except Exception:
             pass
+
+    try:
+        from app.memory.message_reader import format_notes
+        notes_text = format_notes(message_notes)
+        if notes_text:
+            volatile_parts.append(notes_text)
+    except Exception as error:
+        logger.warning("Message notes unavailable: %s", type(error).__name__)
 
     if cognitive_state:
         mode = cognitive_state.get("recommended_mode", "adaptive")

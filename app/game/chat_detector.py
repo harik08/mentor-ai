@@ -20,7 +20,7 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 CLASSIFIER_TIMEOUT_SECONDS = 6.0
-MAX_MESSAGE_CHARS = 1500
+MAX_MESSAGE_CHARS = 5000
 
 _BREAKDOWN_CUES = re.compile(
     r"\b(?:broke\s*down|breakdown|break\s*down|panic\s+attack|relaps(?:e|ed|ing)|falling\s+apart|"

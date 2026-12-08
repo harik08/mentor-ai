@@ -10,7 +10,7 @@ Every reply is written for the owner: the mentor reads a living portrait (who th
 
 Full transcript history is browsable; the AI receives coherent recent turns, relevant older excerpts, attributed memories, and selected goals. Explicit action requests can execute; inferred proposals need approval. Completion comes from owner confirmation. Supported new recurring reminders use commitments and tracked occurrences.
 
-Ordinary chat allows 30 seconds to start answer text, then shows Retry. Started replies and research have separate timeouts. Failed partial replies remain available to copy but are not saved as completed answers. Research Retry reuses the approved plan. Stop removes the whole conversation turn; separately saved goals/reminders remain independently manageable.
+Ordinary chat allows up to 4 minutes to start answer text (longer messages are first read through and the reply planned), then shows Retry. Started replies and research have separate timeouts. Failed partial replies remain available to copy but are not saved as completed answers. Research Retry reuses the approved plan. Stop removes the whole conversation turn; separately saved goals/reminders remain independently manageable.
 
 The mentor never messages first: scheduled check-ins and proactive nudges are off (`ACC_PROACTIVE_ENABLED=false`). It may offer a reminder during a chat; one tap downloads a calendar event for your phone, or "Approve" keeps it in the app.
 

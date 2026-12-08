@@ -1,3 +1,4 @@
+from app.config import offline as _offline  # noqa: F401  (first: keeps model and library files local, no downloads)
 from fastapi import FastAPI, HTTPException, status, UploadFile, File, Query, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, Response
@@ -24,6 +25,7 @@ from app.scheduler.accountability_scheduler import start_accountability_schedule
 from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
+from app.memory import message_reader
 from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions, needs_action_analysis, accepts_reminder_offer
 from app.services.groq_service import groq_service
 from app.services import voice_service
@@ -74,6 +76,8 @@ async def lifespan(app: FastAPI):
     logger.info("Background accountability scheduler started.")
 
     vector_index_task = start_vector_index_scheduler(memory_manager, vector_memory)
+    # Load the local embedding model now, in the background, so the first message does not wait for it.
+    asyncio.get_running_loop().run_in_executor(None, vector_memory._ensure_initialized)
     if voice_service.local_voice_enabled():
         voice_service.warm_in_background()
 
@@ -436,7 +440,7 @@ async def chat_stream(req: ChatStreamRequest):
         async with asyncio.timeout(None if req.deep_search else settings.CHAT_STARTUP_TIMEOUT_SECONDS):
             return await _prepare_chat_stream(req, started)
     except TimeoutError:
-        raise HTTPException(status_code=504, detail="The mentor did not start replying within 30 seconds. Please retry.") from None
+        raise HTTPException(status_code=504, detail="The mentor did not start replying in time. Please retry.") from None
 
 
 async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
@@ -556,8 +560,21 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                 return CognitiveAnalyzer.conversation_state()
             return await CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary)
 
-        cognitive_state, semantic_history, web_search_context = await asyncio.gather(
-            load_analysis(), load_related_context(), load_web_context()
+        async def load_read():
+            # Long messages (usually voice notes) get a careful read-through before the reply.
+            if not message_reader.needs_read(req.message):
+                return ""
+            try:
+                from app.memory.portrait import format_portrait_for_prompt
+                portrait_text = await asyncio.to_thread(format_portrait_for_prompt, memory_manager.db_path, req.user_id)
+            except Exception:
+                portrait_text = ""
+            last_reply = next((m.get("content", "") for m in reversed(chat_history or [])
+                               if m.get("role") in ("ai", "assistant")), "")
+            return await message_reader.read_message(req.message, portrait_text, last_reply)
+
+        cognitive_state, semantic_history, web_search_context, message_notes = await asyncio.gather(
+            load_analysis(), load_related_context(), load_web_context(), load_read()
         )
         logger.info("Analysis and related context prepared")
 
@@ -640,7 +657,8 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
             web_search_context=web_search_context,
             routine_instruction=routine_instruction,
             state_packet=state_packet,
-            temporal_context=temporal_summary, previous_interaction_at=previous_interaction_at
+            temporal_context=temporal_summary, previous_interaction_at=previous_interaction_at,
+            message_notes=message_notes, user_message=req.message
         )
 
         # 6.5 Token Attribution Logging (§9 guardrail 3)
@@ -674,7 +692,7 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                 accumulated_response = []
                 
                 # Send a status label; the model's private analysis stays internal.
-                yield stream_event(req.event_stream, 'thought', 'Preparing your reply…')
+                yield stream_event(req.event_stream, 'thought', 'Thinking it through…')
                     
                 # Send the task proposal if exists
                 if extracted_task and not is_temporary:
@@ -717,7 +735,7 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                         yield stream_event(req.event_stream, 'error', {"code": "stream_failed", "message": "The reply was interrupted and has not been saved. Please retry."})
                         return
                     else:
-                        yield stream_event(req.event_stream, 'error', {"code": "startup_timeout", "message": "The mentor did not start replying within 30 seconds. Please retry."})
+                        yield stream_event(req.event_stream, 'error', {"code": "startup_timeout", "message": "The mentor did not start replying in time. Please retry."})
                         return
                 except Exception as stream_err:
                     logger.error("Streaming failed: %s", type(stream_err).__name__)

@@ -740,12 +740,12 @@ function MentorApp({ onLogout, loginRequired }: { onLogout: () => void; loginReq
       request.controller.abort();
       requestsRef.current.delete(capturedHash);
       streamApi.clear(capturedHash);
-      setStartupFailures(prev => ({ ...prev, [capturedHash]: { turnId: request.turnId, text, webSearch: retry?.webSearch ?? webSearchEnabled, message: 'The mentor did not start replying within 30 seconds. Please retry.' } }));
+      setStartupFailures(prev => ({ ...prev, [capturedHash]: { turnId: request.turnId, text, webSearch: retry?.webSearch ?? webSearchEnabled, message: 'The mentor did not start replying in time. Please retry.' } }));
       if (currentSessionHashRef.current === capturedHash) {
         speechRef.current?.stop();
         setCurrentlySpeakingIndex(null);
       }
-    }, 30000) : undefined;
+    }, 240000) : undefined;  // the mentor may think for a while before the first word
 
     try {
       const historyContext = isTemp ? tempHistory.filter(m => !retry || m.turn_id !== retry.turnId).map((m) => ({ role: m.role, content: m.content })) : [];

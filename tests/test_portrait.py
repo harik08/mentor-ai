@@ -33,7 +33,7 @@ def test_owner_edits_are_saved_and_shown_to_the_mentor(temp_db):
     assert portrait.get_portrait(temp_db.db_path, OWNER)["portrait"]["how_to_talk_to_you"] == ["Be blunt, no fluff"]
     prompt = generate_dynamic_prompt(user_id=OWNER, memory_manager=temp_db)
     assert "[WHO YOU ARE TALKING TO" in prompt and "Be blunt, no fluff" in prompt
-    assert "Before you reply, think silently" in prompt
+    assert "Think this through silently" in prompt
 
 
 def test_prompt_without_tracker_state_has_no_accountability_rules(temp_db):

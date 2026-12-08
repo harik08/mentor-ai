@@ -72,6 +72,27 @@ def get_elapsed_time_descriptor(last_interaction_time: Optional[Any]) -> str:
         logger.error(f"Error calculating elapsed time: {e}")
         return "Recent"
 
+
+def describe_last_chat(last_interaction_time: Optional[Any], now: Optional[datetime] = None) -> str:
+    """'Friday 28 Nov, 2:49 AM IST (2 days 20 hours ago)' for the owner's previous message, or ''."""
+    if not last_interaction_time:
+        return ""
+    try:
+        last = parse_timestamp(last_interaction_time, naive_timezone=timezone.utc).replace(tzinfo=None)
+        seconds = max(0, ((now or get_ist_now()) - last).total_seconds())
+        days, hours = int(seconds // 86400), int(seconds % 86400 // 3600)
+        plural = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
+        if days:
+            ago = f"{plural(days, 'day')} {plural(hours, 'hour')} ago"
+        else:
+            ago = f"{plural(hours, 'hour')} ago" if hours else "less than an hour ago"
+        when = last.strftime("%A %d %b, ") + last.strftime("%I:%M %p").lstrip("0") + " IST"
+        return f"{when} ({ago})"
+    except Exception as e:
+        logger.warning(f"Could not describe last chat time: {e}")
+        return ""
+
+
 def get_imminent_schedule_descriptor(user_id: int, db_path: str = DB_PATH) -> List[str]:
     """
     Retrieves pending tasks due soon or overdue for the user.
@@ -136,6 +157,9 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None, 
     summary += f"- Time of Day: {time_of_day}\n"
     summary += f"- Exact Current Timestamp (IST): {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
     summary += f"- Time Elapsed Since Last Chat Interaction: {gap_str}\n"
+    last_line = describe_last_chat(last_message_time, now)
+    if last_line:
+        summary += f"- Last Time They Talked To You: {last_line}\n"
     
     if schedules:
         summary += "- Imminent / Overdue Schedule Items:\n"
@@ -149,7 +173,8 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None, 
         "- Use this temporal context to understand the user's real-world environment naturally.\n"
         "- Do NOT cite raw timestamps, ISO strings, or system metrics to the user.\n"
         "- Adapt to the user's personal lifestyle and sleep/wake habits learned from memory, without making rigid generic assumptions.\n"
-        "- If returning after a long gap (e.g. days), welcome them back naturally as a friend would."
+        "- If returning after a long gap (e.g. days), welcome them back naturally as a friend would.\n"
+        "- When they ask when you last talked, or you mention it, use 'Last Time They Talked To You' exactly; never guess a day."
     )
     
     return summary

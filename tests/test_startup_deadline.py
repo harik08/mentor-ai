@@ -104,7 +104,7 @@ async def test_ordinary_conversation_skips_the_analysis_call(temp_db, monkeypatc
     response = await main.chat_stream(main.ChatStreamRequest(session_hash='talk', turn_id='talk', message='I felt really low today'))
     _ = [chunk async for chunk in response.body_iterator]
     analyzer.assert_not_awaited()
-    assert 'Analysis unavailable' not in prompts[0] and 'Read their tone yourself' in prompts[0]
+    assert 'Analysis unavailable' not in prompts[0] and 'Understand the whole message first' in prompts[0]
     response = await main.chat_stream(main.ChatStreamRequest(session_hash='talk', turn_id='goal', message='Add a goal to sleep by 11'))
     _ = [chunk async for chunk in response.body_iterator]
     analyzer.assert_awaited_once()
