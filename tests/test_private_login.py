@@ -88,7 +88,7 @@ def test_without_a_password_the_app_opens_only_on_known_hosts(temp_db, monkeypat
     monkeypatch.setattr(settings, 'PUBLIC_ORIGIN', 'https://mentor.example')
     monkeypatch.setattr(app.state, 'auth_db_path', temp_db.db_path, raising=False)
     with patch('app.main.memory_manager', temp_db):
-        for base in ('http://127.0.0.1:8000', 'https://laptop.tail1.ts.net', 'https://mentor.example'):
+        for base in ('http://127.0.0.1:8000', 'https://laptop.tail1.ts.net', 'https://mentor.example', 'http://192.168.29.250:5173'):
             client = TestClient(app, base_url=base)
             assert client.get('/api/auth/session').json() == {'authenticated': True, 'user_id': 12345, 'login_required': False}
             assert client.get('/api/sessions').status_code == 200
@@ -102,3 +102,5 @@ def test_without_a_password_the_app_opens_only_on_known_hosts(temp_db, monkeypat
         rebound = TestClient(app, base_url='http://attacker.example')
         assert rebound.get('/api/sessions').status_code == 403
         assert rebound.get('/api/auth/session').status_code == 403
+        # A public IP address is not a home network address.
+        assert TestClient(app, base_url='http://8.8.8.8').get('/api/sessions').status_code == 403

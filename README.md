@@ -14,7 +14,7 @@ Ordinary chat allows 30 seconds to start answer text, then shows Retry. Started 
 
 The mentor never messages first: scheduled check-ins and proactive nudges are off (`ACC_PROACTIVE_ENABLED=false`). It may offer a reminder during a chat; one tap downloads a calendar event for your phone, or "Approve" keeps it in the app.
 
-No password by default (`LOGIN_REQUIRED=false`). The app only answers on this laptop, a `.ts.net` (Tailscale) address, or `PUBLIC_ORIGIN`. **Anyone who can reach it can read everything, so never expose it through a public tunnel or Tailscale Funnel** without setting `LOGIN_REQUIRED=true` and running `python scripts/setup_owner_login.py`.
+No password by default (`LOGIN_REQUIRED=false`). The app only answers on this laptop, its private Wi-Fi IP (e.g. `192.168.x.x`), a `.ts.net` (Tailscale) address, or `PUBLIC_ORIGIN`. **Anyone who can reach it can read everything, so never expose it through a public tunnel or Tailscale Funnel** without setting `LOGIN_REQUIRED=true` and running `python scripts/setup_owner_login.py`.
 
 ## Voice
 

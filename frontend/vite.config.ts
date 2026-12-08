@@ -41,7 +41,7 @@ export default defineConfig({
       '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false },
       '/health': { target: 'http://127.0.0.1:8000', changeOrigin: false },
     },
-    // Phone access goes through Tailscale (https://<laptop>.<tailnet>.ts.net); see docs/PHONE_SETUP.md.
+    // Phone access: Tailscale (https://<laptop>.<tailnet>.ts.net) or the laptop's Wi-Fi IP (IPs are always allowed); see docs/PHONE_SETUP.md.
     allowedHosts: ['.ts.net'],
   },
 })

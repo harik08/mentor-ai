@@ -3,6 +3,7 @@ import asyncio
 from contextlib import closing
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import sqlite3
 import time
@@ -78,8 +79,17 @@ def require_known_host(request):
     allowed = {'localhost', '127.0.0.1', '::1', 'backend'}
     if settings.PUBLIC_ORIGIN:
         allowed.add((urlsplit(settings.PUBLIC_ORIGIN).hostname or '').lower())
-    if host not in allowed and not host.endswith('.ts.net'):
-        raise HTTPException(403, 'Open the app from this laptop or your private Tailscale address.')
+    if host not in allowed and not host.endswith('.ts.net') and not _is_private_ip(host):
+        raise HTTPException(403, 'Open the app from this laptop, its home Wi-Fi address, or your private Tailscale address.')
+
+
+def _is_private_ip(host):
+    # A literal private address (home Wi-Fi like 192.168.x.x) is safe to allow: a rebinding
+    # attack arrives with the attacker's host name, never a bare IP.
+    try:
+        return ipaddress.ip_address(host.strip('[]')).is_private
+    except ValueError:
+        return False
 
 
 async def require_owner(request: Request):

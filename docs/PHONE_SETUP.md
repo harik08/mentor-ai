@@ -29,6 +29,21 @@ Your laptop runs the app; your phone reaches it privately through **Tailscale**,
 3. For voice conversations, allow the microphone when asked, then tap the wave button.
 4. Optional: browser menu → **Add to Home Screen**, so it opens like an app.
 
+## Without Tailscale: same home Wi-Fi
+
+If the phone and laptop are on the same Wi-Fi, you can skip Tailscale:
+
+1. Double-click `start-mentor.bat`. The app window prints addresses like `http://192.168.29.250:5173`.
+2. One time, allow port 5173 through Windows Firewall (run in an **admin** PowerShell):
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Mentor AI (Wi-Fi)" -Direction Inbound -Protocol TCP -LocalPort 5173 -Action Allow -Profile Private,Public
+   ```
+
+3. On the phone, open that `http://192.168.x.x:5173` address.
+
+Limits: this is plain `http`, so phones **block the microphone** (voice mode), notifications and a proper "Add to Home Screen" app; text chat works. The address can change when the router restarts (reserve it in your router's DHCP settings to keep it fixed). Anyone on the same Wi-Fi can open the app, so only use this on your own home network.
+
 ## Keep the laptop reachable
 
 - Settings → System → Power: set **Sleep when plugged in** to **Never**; with the lid closed, choose **Do nothing** under "lid close action" (Control Panel → Power Options).
