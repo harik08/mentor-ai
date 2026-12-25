@@ -2,6 +2,7 @@
 import asyncio
 import json
 import sqlite3
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -59,17 +60,18 @@ def make(db, **kw):
 
 # -- detection: validation, dedup, caps ---------------------------------------
 def test_detect_validates_and_stores(db, monkeypatch):
+    future = (date.today() + timedelta(days=30)).isoformat()
     goal = db.add_user_goal(USER, "Get fit", "Health")
     llm(monkeypatch, {"suggestions": [
         item("habit", "  Run every   morning ", due_date="nonsense", time_of_day="7:5", for_goal="get fit"),
         item("bogus", "Something"), item("task", ""),
-        item("task", "Book dentist", due_date="2026-12-01", time_of_day="09:30")]})
+        item("task", "Book dentist", due_date=future, time_of_day="09:30")]})
     out = detect(db)
     assert [s["title"] for s in out] == ["Run every morning", "Book dentist"]
     first, second = out
     assert first["due_date"] == "" and first["time_of_day"] == ""
     assert first["goal_id"] == goal and first["goal_title"] == "Get fit" and first["status"] == "pending"
-    assert (second["due_date"], second["time_of_day"], second["goal_id"], second["goal_title"]) == ("2026-12-01", "09:30", None, "")
+    assert (second["due_date"], second["time_of_day"], second["goal_id"], second["goal_title"]) == (future, "09:30", None, "")
     assert first["source_quote"] == LONG[:200]
     assert set(first) == {"id", "kind", "title", "why", "category", "due_date", "time_of_day", "goal_id", "goal_title",
                           "status", "source_quote", "created_at", "result_id", "result_type"}

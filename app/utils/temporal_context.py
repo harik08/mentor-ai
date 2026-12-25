@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from contextlib import closing
 from app.config.paths import DB_PATH
+from app.utils.chat_time import duration, relative_day, today_line
 from app.utils.tz import now_ist_naive, parse_timestamp
 import sqlite3
 from typing import Optional, Dict, Any, List
@@ -63,11 +64,7 @@ def get_elapsed_time_descriptor(last_interaction_time: Optional[Any]) -> str:
             if hours == 1:
                 return "1 hour ago"
             return f"{hours} hours ago"
-        elif seconds < 172800: # < 48 hours
-            return "Yesterday"
-        else:
-            days = int(seconds // 86400)
-            return f"{days} days ago"
+        return f"{duration(diff)} ago"
     except Exception as e:
         logger.error(f"Error calculating elapsed time: {e}")
         return "Recent"
@@ -86,7 +83,7 @@ def describe_last_chat(last_interaction_time: Optional[Any], now: Optional[datet
             ago = f"{plural(days, 'day')} {plural(hours, 'hour')} ago"
         else:
             ago = f"{plural(hours, 'hour')} ago" if hours else "less than an hour ago"
-        when = last.strftime("%A %d %b, ") + last.strftime("%I:%M %p").lstrip("0") + " IST"
+        when = relative_day(last, now or get_ist_now()) + ", " + last.strftime("%A %d %b, ") + last.strftime("%I:%M %p").lstrip("0") + " IST"
         return f"{when} ({ago})"
     except Exception as e:
         logger.warning(f"Could not describe last chat time: {e}")
@@ -161,6 +158,9 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None, 
     if last_line:
         summary += f"- Last Time They Talked To You: {last_line}\n"
     
+    if today_line(now):
+        summary += f"- {today_line(now)}\n"
+
     if schedules:
         summary += "- Imminent / Overdue Schedule Items:\n"
         for item in schedules:
@@ -173,7 +173,11 @@ def get_temporal_summary(user_id: int, last_message_time: Optional[Any] = None, 
         "- Use this temporal context to understand the user's real-world environment naturally.\n"
         "- Do NOT cite raw timestamps, ISO strings, or system metrics to the user.\n"
         "- Adapt to the user's personal lifestyle and sleep/wake habits learned from memory, without making rigid generic assumptions.\n"
-        "- If returning after a long gap (e.g. days), welcome them back naturally as a friend would.\n"
+        "- Each of their messages starts with a [time] note added by the app, not typed by them. Use it to know what was said just now, "
+        "earlier today or days ago, and read 'today', 'tonight' and 'tomorrow' from the day that message was sent. Never write such a "
+        "note in your reply, and do not announce how long it has been unless it matters.\n"
+        "- If you do suggest something, never set it for a time that has already passed. The time notes are not a reason to plan their day: "
+        "a short greeting or update still gets a short reply.\n"
         "- When they ask when you last talked, or you mention it, use 'Last Time They Talked To You' exactly; never guess a day."
     )
     

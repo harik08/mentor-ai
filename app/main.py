@@ -26,6 +26,8 @@ from app.services.router import llm_router
 from app.services.daily_briefing_service import generate_daily_briefing
 from app.prompts.dynamic_prompt import generate_dynamic_prompt
 from app.memory import message_reader
+from app.utils import chat_time
+from app.utils.tz import now_ist_naive
 from app.services.cognitive_analyzer import CognitiveAnalyzer, prepare_actions, needs_action_analysis, accepts_reminder_offer
 from app.services.groq_service import groq_service
 from app.services import voice_service
@@ -558,7 +560,7 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
         async def load_analysis():
             if not (needs_action_analysis(req.message) or offer_accepted):
                 return CognitiveAnalyzer.conversation_state()
-            return await CognitiveAnalyzer.analyze_state(req.message, chat_history, temporal_context=temporal_summary)
+            return await CognitiveAnalyzer.analyze_state(req.message, chat_time.stamp_history(chat_history), temporal_context=temporal_summary)
 
         async def load_read():
             # Long messages (usually voice notes) get a careful read-through before the reply.
@@ -571,7 +573,11 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                 portrait_text = ""
             last_reply = next((m.get("content", "") for m in reversed(chat_history or [])
                                if m.get("role") in ("ai", "assistant")), "")
-            return await message_reader.read_message(req.message, portrait_text, last_reply)
+            now = now_ist_naive()
+            time_context = "\n".join(filter(None, [
+                f"TIME NOW: {chat_time.clock(now)} IST.", chat_time.today_line(now),
+                chat_time.gap_note(previous_interaction_at, now)]))
+            return await message_reader.read_message(req.message, portrait_text, last_reply, time_context)
 
         cognitive_state, semantic_history, web_search_context, message_notes = await asyncio.gather(
             load_analysis(), load_related_context(), load_web_context(), load_read()
@@ -661,6 +667,10 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
             message_notes=message_notes, user_message=req.message
         )
 
+        # The model sees when each message was sent; what is stored and shown stays exactly as written.
+        timed_history = chat_history if is_temporary else chat_time.stamp_history(chat_history)
+        timed_message = req.message if is_temporary else chat_time.stamp_latest(req.message, chat_history)
+
         # 6.5 Token Attribution Logging (§9 guardrail 3)
         try:
             from app.utils.tokens import count_tokens
@@ -713,9 +723,9 @@ async def _prepare_chat_stream(req: ChatStreamRequest, request_started: float):
                     async with asyncio.timeout(remaining) as startup:
                         first_content = False
                         async for chunk in llm_router.get_response_stream(
-                            user_message=req.message,
+                            user_message=timed_message,
                             system_prompt=full_prompt,
-                            chat_history=chat_history,
+                            chat_history=timed_history,
                             override_models=response_models,
                             # Think inside the reply: models that support it reason before answering.
                             reasoning_effort=settings.REASONING_EFFORT or None

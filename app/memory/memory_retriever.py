@@ -9,6 +9,7 @@ from app.config.settings import settings
 from app.memory.memory_manager import MemoryManager
 from app.accountability import store
 from app.services.task_service import TaskService
+from app.utils.chat_time import when
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -16,7 +17,8 @@ task_service = TaskService()
 
 def memory_line(item):
     source = {'owner': 'owner supplied', 'derived': 'AI interpretation of user messages', 'legacy': 'older memory; source unverified'}.get(item.get('source_kind'), 'source unverified')
-    return f"- {item['content']} [{source}; recorded {item.get('updated_at') or item.get('created_at') or 'date unknown'}]"
+    recorded = when(item.get('updated_at') or item.get('created_at')) or 'date unknown'
+    return f"- {item['content']} [{source}; recorded {recorded}]"
 
 
 def format_identity_memories(user_id: int, memory_manager: MemoryManager) -> str:

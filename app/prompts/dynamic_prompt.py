@@ -13,7 +13,7 @@ from app.memory.memory_retriever import format_identity_memories
 from app.utils.logger import get_logger
 
 from datetime import datetime, timezone
-from app.utils.tz import IST, parse_timestamp
+from app.utils.tz import parse_timestamp
 
 logger = get_logger(__name__)
 
@@ -174,10 +174,11 @@ MIN_DAY_STORY_WORDS = 8
 
 
 def _talked_about_day_today(memory_manager: MemoryManager, user_id: int, exclude_latest: bool) -> bool:
-    """True when the owner already wrote a real message today (IST) in any chat before the current one."""
+    """True when the owner already wrote a real message in their current day (4 AM to 4 AM) before this one."""
     import sqlite3
     from contextlib import closing
-    from app.utils.tz import today_ist
+    from app.utils.chat_time import chat_time, conversation_day
+    from app.utils.tz import now_ist_naive
     with closing(sqlite3.connect(memory_manager.db_path)) as conn:
         rows = conn.execute(
             "SELECT cm.content, cm.created_at FROM chat_messages cm JOIN chat_sessions cs ON cs.session_hash=cm.session_hash "
@@ -185,15 +186,14 @@ def _talked_about_day_today(memory_manager: MemoryManager, user_id: int, exclude
             "ORDER BY cm.id DESC LIMIT 40", (user_id,)).fetchall()
     if exclude_latest:
         rows = rows[1:]       # the message being answered is already saved
-    today = today_ist()
+    today = conversation_day(now_ist_naive())
     for content, created_at in rows:
-        try:
-            when = parse_timestamp(created_at, naive_timezone=timezone.utc).astimezone(IST)
-        except Exception:
+        moment = chat_time(created_at)
+        if not moment:
             continue
-        if when.date() < today:
+        if conversation_day(moment) < today:
             break
-        if when.date() == today and len((content or "").split()) >= MIN_DAY_STORY_WORDS:
+        if len((content or "").split()) >= MIN_DAY_STORY_WORDS:
             return True
     return False
 
@@ -226,7 +226,8 @@ def last_step_context(memory_manager: MemoryManager, user_id: int, session_hash:
     text = " ".join(row[0].split())
     if len(text) > LAST_STEP_CHARS:
         text = "..." + text[-LAST_STEP_CHARS:]   # the step is usually at the end
-    return ("[YOUR LAST REPLY IN ANOTHER CHAT — " + when.astimezone(IST).strftime("%a %d %b %H:%M") + " IST]\n" + text +
+    from app.utils.chat_time import when as describe
+    return ("[YOUR LAST REPLY IN ANOTHER CHAT — " + describe(row[1]) + "]\n" + text +
             "\nIf it gave them a step, follow up on it when it fits (did they do it?), once, without scolding.")
 
 
@@ -380,27 +381,14 @@ def generate_dynamic_prompt(
 
     try:
         from app.accountability import store as acc_store
-        from app.utils.tz import now_ist_naive
-        # Only inject re-entry guidance at the very start of a session, not during ongoing conversation
-        history_turns = len(per_chat_history or [])
-        if history_turns <= 1:
-            last_user_at = previous_interaction_at or acc_store.get_last_user_message_at(user_id, db_path=memory_manager.db_path)
-            if last_user_at:
-                last_dt = parse_timestamp(last_user_at, naive_timezone=timezone.utc).replace(tzinfo=None)
-                now_ist = now_ist_naive()
-                gap_hours = (now_ist - last_dt).total_seconds() / 3600.0
-                if gap_hours >= 168:
-                    volatile_parts.append(
-                        "[RE-ENTRY: 7+ DAYS SILENT] User is returning after a week gap. Answer their current message directly first, then briefly acknowledge the return and invite one simple next step. Never ignore their question or deliver an unsolicited lecture."
-                    )
-                elif gap_hours >= 72:
-                    volatile_parts.append(
-                        "[RE-ENTRY: 3+ DAYS SILENT] User is returning after a few days. Answer their message directly, then naturally acknowledge the return."
-                    )
-                elif gap_hours >= 36:
-                    volatile_parts.append(
-                        "[RE-ENTRY: 1+ DAY SILENT] User is returning after a day. Answer their message directly."
-                    )
+        from app.utils.chat_time import gap_note
+        # The caller knows when they last wrote, so a long silence is noticed inside an ongoing chat too.
+        last_user_at = previous_interaction_at
+        if not last_user_at and len(per_chat_history or []) <= 1:
+            last_user_at = acc_store.get_last_user_message_at(user_id, db_path=memory_manager.db_path)
+        note = gap_note(last_user_at)
+        if note:
+            volatile_parts.append(note)
     except Exception:
         pass
 
@@ -472,11 +460,13 @@ def generate_dynamic_prompt(
 
     if session_hash:
         try:
+            from app.utils.chat_time import when
             session_summaries = memory_manager.get_session_summaries(session_hash)
             if session_summaries:
                 s_lines = ["[SESSION SUMMARY]"]
                 for s in session_summaries:
-                    s_lines.append(f"- {s['summary']}")
+                    until = when(s.get("period_end"))
+                    s_lines.append(f"- {f'(up to {until}) ' if until else ''}{s['summary']}")
                 volatile_parts.append("\n".join(s_lines))
         except Exception:
             pass

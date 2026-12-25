@@ -43,6 +43,7 @@ REPLY PLAN: think like a wise mentor deciding how to answer this exact message, 
 - Tone and length: short and quiet, or full and thorough, and why that fits.
 
 Do not write the reply itself. Do not invent anything they did not say.
+Use the time given with their message to place "today", "tonight", "yesterday" and "tomorrow" on the right day, and to notice what has changed since they last wrote.
 
 WHAT YOU KNOW ABOUT THEM:
 {portrait}"""
@@ -52,7 +53,7 @@ def needs_read(text: str) -> bool:
     return len((text or "").split()) >= MIN_WORDS
 
 
-async def read_message(text: str, portrait_text: str = "", last_reply: str = "") -> str:
+async def read_message(text: str, portrait_text: str = "", last_reply: str = "", time_context: str = "") -> str:
     """Private notes on a long message, or '' when it is short or the read fails."""
     if not needs_read(text):
         return ""
@@ -60,6 +61,8 @@ async def read_message(text: str, portrait_text: str = "", last_reply: str = "")
     message = text[:MAX_MESSAGE_CHARS]
     if last_reply:
         message = f"(The mentor's previous reply, for context: {last_reply[-800:]})\n\nTHEIR MESSAGE:\n{message}"
+    if time_context:
+        message = f"{time_context}\n\n{message}"
     try:
         raw = await asyncio.wait_for(
             llm_router.get_response(
